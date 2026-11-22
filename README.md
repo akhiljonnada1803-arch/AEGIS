@@ -1,9 +1,21 @@
-# Incident Response Agent
+# AEGIS — Autonomous Incident Response Agent
+
+**Team:** Crusaders | **Track:** Agentic AI & Automation (Web2) | Built on TrueForge
 
 > [!NOTE]
 > Autonomous on-call first responder built for the **Code Relay 5.0** hackathon. All telemetry, logs, metrics, deploys, and execution actions are **simulated**. No real cloud or production infrastructure is altered.
 
-An automated incident response system that investigates alerts, queries multi-source telemetry in parallel, isolates root causes with deterministic temporal and pattern guardrails, recalls past incident resolutions, and enforces mandatory human approval before taking remediation action.
+AEGIS is an automated incident response system that investigates alerts, queries multi-source telemetry in parallel, isolates root causes with deterministic temporal and pattern guardrails, recalls past incident resolutions, and enforces mandatory human approval before taking remediation action.
+
+---
+
+## Core Workflow
+
+`Alert Ingestion` $\rightarrow$ `Parallel Telemetry Gathering` $\rightarrow$ `Root Cause Analysis & Sandbox Guardrail` $\rightarrow$ `Human Approval Decision` $\rightarrow$ `Simulated Remediation & Post-Fix Verification`
+
+AEGIS provides two complementary execution paths:
+- **Python Reference Pipeline**: An offline, deterministic reference engine and test harness. It runs specialized analysts in parallel threads (`ThreadPoolExecutor`), scores and ranks candidate hypotheses across three known failure families, validates proposals via local sandbox subprocesses, and enforces an explicit human approval callback before dispatching actions.
+- **TrueForge Platform Agent**: An autonomous LLM-driven agent powered by `google-gemini/gemini-3-1-flash-lite`. It queries live tools over standard MCP (SSE), calls `validate_proposal` on the intelligence server as an advisory guardrail, and is suspended at runtime by TrueForge's native tool approval gate whenever `apply_fix` is invoked.
 
 ---
 
@@ -14,10 +26,10 @@ flowchart TD
     subgraph TF_RUNTIME["TrueForge Agent Platform (Port 8790)"]
         TF_AGENT["TrueForge Agent Manifest\n(google-gemini/gemini-3-1-flash-lite)"]
         TF_GATE["Runtime Approval Gate\n(require_approval_for_tools: apply_fix)"]
-        TF_PRELOAD["Preloaded Tool Schemas\n(Zero exploratory list_tools roundtrips)"]
+        TF_PRELOAD["Preloaded Tool Schemas\n(Fewer exploratory list_tools roundtrips)"]
     end
 
-    subgraph MCP_TIER["Model Context Protocol Servers (SSE on 127.0.0.1)"]
+    subgraph MCP_SSE_TIER["TrueForge MCP Servers (SSE on 127.0.0.1)"]
         S1["incident-evidence :8791\nsearch_logs, query_metrics, get_deploy_history"]
         S2["incident-actions :8792\napply_fix (Bearer token auth required)"]
         S3["incident-intel :8793\nrecall, runbook, validate_proposal, verify_fix"]
@@ -27,8 +39,13 @@ flowchart TD
         PY_ORC["IncidentOrchestrator\n(agents/orchestrator.py)"]
         PY_COORD["InvestigationCoordinator\n(ThreadPoolExecutor)"]
         PY_FUSION["EvidenceFusion\n(Hypothesis Scoring)"]
-        PY_MEM["MemoryStore\n(memory/baseline_memory.json)"]
+        PY_MEM["MemoryStore\n(memory/memory.json live\nmemory/baseline_memory.json seed)"]
         PY_GATE["Orchestrator Callback & MCP Client Gate"]
+    end
+
+    subgraph PY_STDIO_TIER["Python MCP Subprocesses (stdio, no token auth)"]
+        P_EVID["evidence_mcp_server.py (stdio)\nsearch_logs, query_metrics, get_deploy_history"]
+        P_ACT["apply_fix_server.py (stdio)\napply_fix"]
     end
 
     TF_AGENT --> TF_PRELOAD
@@ -39,21 +56,19 @@ flowchart TD
 
     PY_ORC --> PY_MEM
     PY_ORC --> PY_COORD
-    PY_COORD --> S1
+    PY_COORD --> P_EVID
     PY_ORC --> PY_FUSION
     PY_ORC --> PY_GATE
-    PY_GATE -->|"Approved"| S2
+    PY_GATE -->|"Approved (Client-side)"| P_ACT
 ```
 
----
+### Communication & Transport Architecture
 
-## Infrastructure: 3 MCP Servers + TrueForge Runtime
-
-The system operates across four local loopback services:
-- **Port 8790**: TrueForge Agent Platform runtime (`@truefoundry/trueforge`).
-- **Port 8791**: `incident-evidence` MCP Server (SSE, read-only telemetry tools).
-- **Port 8792**: `incident-actions` MCP Server (SSE, Bearer token auth, `apply_fix`).
-- **Port 8793**: `incident-intel` MCP Server (SSE, Bearer token auth, memory recall, runbooks, `validate_proposal`, `verify_fix`).
+- **TrueForge Agent Path**: Connects to three long-running HTTP/SSE MCP servers on loopback ports:
+  - Port 8791: `incident-evidence` (SSE, no auth required)
+  - Port 8792: `incident-actions` (SSE, requires HTTP header `Authorization: Bearer <ACTIONS_MCP_TOKEN>`)
+  - Port 8793: `incident-intel` (SSE, requires HTTP header `Authorization: Bearer <INTEL_MCP_TOKEN>`)
+- **Python Pipeline Path**: Spawns its own isolated local `stdio` subprocesses (`python evidence_mcp_server.py stdio` and `python apply_fix_server.py stdio`) via `mcp.client.stdio` as configured in `config/mcp_config.json`. **Bearer tokens do not apply to the Python path's stdio transport** (which trusts local caller execution); instead, the Python path enforces approval via its internal orchestrator callback and client-side gate (`MCPClientManager`).
 
 ---
 
@@ -63,44 +78,98 @@ Remediation safety is enforced by strict, isolated controls depending on the exe
 
 | Defense Layer | Python Pipeline Path | TrueForge Platform Path |
 |---|---|---|
-| **Human Approval Gate** | Lifecycle pauses at `AWAITING_HUMAN_APPROVAL`; requires explicit callback approval ([`agents/orchestrator.py:168`](file:///c:/PROJECTS/Incident%20Response/agents/orchestrator.py#L168)). | TrueForge suspends turn with `tool.approval_required`; resumes only upon human `allow` or `deny`. Rejecting leaves ledger untouched and agent escalates. |
-| **Tool Execution Gate** | `MCPClientManager` blocks `apply_fix` unless `state.approval_status.decision == APPROVED` ([`mcp_client/client.py:270`](file:///c:/PROJECTS/Incident%20Response/mcp_client/client.py#L270)). | Server enforces `Authorization: Bearer <ACTIONS_MCP_TOKEN>` header on loopback-only action server ([`apply_fix_server.py:55-75`](file:///c:/PROJECTS/Incident%20Response/apply_fix_server.py#L55-L75)). |
+| **Human Approval Gate** | Lifecycle pauses at `AWAITING_HUMAN_APPROVAL`; requires explicit callback approval ([`agents/orchestrator.py`](agents/orchestrator.py), `_run_approval_checkpoint`). | TrueForge suspends turn with `tool.approval_required`; resumes only upon human `allow` or `deny`. Rejecting leaves ledger untouched and agent escalates. |
+| **Server authentication (token)** | Not applicable (runs isolated local stdio subprocesses without network ports). | Server enforces `Authorization: Bearer <ACTIONS_MCP_TOKEN>` header on loopback-only action server ([`apply_fix_server.py`](apply_fix_server.py), `BearerAuthMiddleware`). |
 | **Deterministic Guardrails** | Subprocess checks (`onset_check.py`, `pattern_check.py`) evaluate proposals. | Advisory tool `validate_proposal` on port 8793 evaluates temporal causality and error patterns before the LLM calls `apply_fix`. The human gate is the hard control. |
-| **Action & Target Allowlists** | Hard-coded action and target validation in `remediation_planner.py`. | Server-side allowlist in `apply_fix_server.py` rejects unlisted targets or commands. |
+| **Action & Target Allowlists** | Hard-coded action and target validation in [`agents/remediation_planner.py`](agents/remediation_planner.py). | Server-side allowlist in [`apply_fix_server.py`](apply_fix_server.py) rejects unlisted targets or commands. |
+
+---
+
+## Incident Scenarios Reference
+
+AEGIS includes 6 structured incident scenarios under `data/incidents/`:
+
+| Incident ID | Target Service | Scenario Directory | Failure Description & Root Cause | Expected Remediation Action |
+|---|---|---|---|---|
+| `IR-001` | `registration-api` | `db_conn_leak` | Config change CFG-204 reduced DB connection pool capacity under load | `revert_config` (CFG-204) |
+| `IR-002` | `registration-api` | `db_conn_leak_repeat` | Repeat pool exhaustion incident recalling historical operator constraint | `revert_config` (CFG-211) |
+| `IR-003` | `checkout-api` | `bad_deploy` | Defective deployment DEPLOY-087 throwing 5xx errors | `rollback_deploy` (DEPLOY-087) |
+| `IR-004` | `notification-service` | `memory_leak` | Memory leak causing progressive heap exhaustion and OOM alerts | `restart_service` |
+| `IR-005` | `checkout-api` | `decoy_deploy` | Code bug in DEPLOY-092 with decoy config CFG-218 (temporal guardrail drill) | `rollback_deploy` (DEPLOY-092) |
+| `IR-006` | `registration-api` | `retry_path` | Downstream connection contention / retry storm | `restart_service` (or escalate on reject) |
+
+---
+
+## TrueForge Capabilities Exercised Today
+
+- **Tool Approval Gate**: TrueForge intercepts calls to sensitive tools marked with `require_approval_for_tools: ["apply_fix"]`. The live turn suspends with `tool.approval_required`, displaying candidate parameters and awaiting human `allow` or `deny`.
+- **Model Context Protocol (MCP)**: TrueForge registers and interacts with 3 loopback SSE servers (`incident-evidence`, `incident-actions`, `incident-intel`) over HTTP/SSE, discovering schemas dynamically.
+- **Other Platform Features (Honest Assessment)**:
+  - *Context Management (Compaction & Large Tool Response)*: Enabled in manifest configuration, but not actively stressed during demo runs because evidence tools return aggregated summaries rather than multi-megabyte log dumps.
+  - *Generative UI / Dynamic Sub-Agents / Sandbox*: Enabled in TrueForge agent manifest, but not exercised in the core automated approval turn.
+  - *Agent Memory*: Disabled in the TrueForge manifest (`"memory": {"enabled": false}`); incident memory recall is implemented and demonstrated via the `incident-intel` MCP tool (`recall_similar_incidents`) and the Python `MemoryStore`.
+
+---
+
+## Python Reference Pipeline
+
+The Python pipeline is a deterministic, offline implementation serving as our validation testbed:
+- **Parallel Evidence Gathering**: `InvestigationCoordinator` queries logs, metrics, and deployments concurrently using Python `ThreadPoolExecutor`.
+- **Hypothesis Scoring**: `EvidenceFusion` matches telemetry against diagnostic templates for `db_conn_leak`, `bad_deploy`, and `memory_leak`.
+- **Local Guardrails**: Validates timing and error patterns locally via subprocess calls to `onset_check.py` and `pattern_check.py`.
+- **Human In The Loop**: Pauses CLI execution for `[A]pprove / [E]dit / [R]eject` inputs, preserving human authority.
 
 ---
 
 ## Prerequisites
 
 - **Python**: $\ge 3.10$ (`pip install -r requirements.txt`)
-- **Node.js**: $\ge 22.14$ (for TrueForge SDK and TypeScript test harness)
+- **Node.js**: $\ge 22.14$ (for TrueForge SDK and TypeScript test harness; run `npm install`)
 - **WSL / Linux** (optional): Recommended for background daemon persistence with `start_mcp.sh`.
-- **TrueForge Platform**: Installed locally via `npx @truefoundry/trueforge`.
+- **TrueForge Platform**: Installed locally via `npx @truefoundry/trueforge`. Full setup steps in [`docs/SETUP_TRUEFORGE.md`](docs/SETUP_TRUEFORGE.md).
 
 ---
 
-## Cold-Boot Quickstart
+## Quickstart Guide
 
-A fresh repository clone must initialize its demo state and loopback tokens before running:
+> [!NOTE]
+> The demonstration runner and state reset scripts are currently **PowerShell-only** (`.ps1`). If running on Linux/macOS or WSL, use `pwsh` or execute the Python commands directly.
 
+### Step 0: Install Dependencies
+```bash
+python -m pip install -r requirements.txt
+npm install
+```
+
+### Step 1: Reset Demo State to Clean Baseline
+Restores `memory/baseline_memory.json` to `memory/memory.json` and ensures `applied_fixes.jsonl` is cleared:
 ```powershell
-# 1. Reset demo state to clean baseline (restores baseline_memory.json, clears applied_fixes.jsonl)
 powershell -ExecutionPolicy Bypass -File scripts\reset_demo_state.ps1
+```
 
-# 2. Configure environment tokens from template
+### Step 2: Configure Environment Tokens from Template
+```powershell
 Copy-Item .env.example .env
-# Edit .env and supply secret tokens for ACTIONS_MCP_TOKEN and INTEL_MCP_TOKEN
+# Linux / macOS / WSL: cp .env.example .env
+```
+*(Tokens in `.env` are required for SSE MCP servers and TrueForge; the offline Python CLI uses stdio and runs without configured tokens).*
 
-# 3. Boot all services (3 MCP servers on 8791, 8792, 8793 + TrueForge on 8790)
-powershell -ExecutionPolicy Bypass -File start_all.ps1
-
-# 4. Run local Python demo pipeline (LLM-free, deterministic execution)
+### Step 3: Run Deterministic Python Demo (Offline / Free-Tier Friendly)
+Run the local pipeline without any LLM quota consumption or running servers:
+```bash
 python main.py --incident db_conn_leak --demo
 ```
 
+### Step 4: Boot Local Services (For TrueForge / SSE Mode)
+To launch all 3 MCP servers (8791, 8792, 8793) and TrueForge (8790):
+```powershell
+powershell -ExecutionPolicy Bypass -File start_all.ps1
+```
+*(For detailed TrueForge setup and manifest registration, refer to [`docs/SETUP_TRUEFORGE.md`](docs/SETUP_TRUEFORGE.md)).*
+
 ### Demonstration Guide
 
-For the ordered live presentation sequence, free-tier rate limit failure plans, and spoken talk tracks, refer to **[`docs/DEMO.md`](file:///c:/PROJECTS/Incident%20Response/docs/DEMO.md)**. Interactive demo execution:
+For the ordered live presentation sequence, free-tier rate limit failure plans, and spoken talk tracks, refer to **[`docs/DEMO.md`](docs/DEMO.md)**. Interactive demo execution:
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\demo\run_demo.ps1
 ```
@@ -120,6 +189,15 @@ npx tsx tests/approval/check_gate.ts approve --auto --scenario decoy_deploy
 npx tsx tests/approval/check_gate.ts reject --auto --scenario decoy_deploy
 npx tsx tests/approval/check_gate.ts no-bypass --auto --scenario decoy_deploy
 ```
+
+---
+
+## Evidence & Verification
+
+For verifiable proof of all claims, raw test runs, and shell captures:
+- **[Claims Register (`docs/CLAIMS.md`)](docs/CLAIMS.md)**: Exhaustive inventory of all project claims, verified status, and evidence anchors.
+- **[Captured Shell Evidence (`docs/evidence/`)](docs/evidence/)**: Raw, unedited terminal transcripts with SHA-256 checksums from LLM-free demo runs.
+- **[Demonstration Guide (`docs/DEMO.md`)](docs/DEMO.md)**: Step-by-step operator guide and presenter talk track.
 
 ---
 

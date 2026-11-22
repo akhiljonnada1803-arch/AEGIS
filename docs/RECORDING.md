@@ -1,6 +1,6 @@
 # Demo Video Recording Script (Target: 2:45 / Max: 3:00)
 
-**Project:** Incident Response Agent + TrueForge  
+**Project:** AEGIS (Incident Response Agent + TrueForge)  
 **Video Target Duration:** 2 minutes 45 seconds (Hard limit: 3 minutes 00 seconds)  
 **Resolution:** 1920x1080 (1080p, 60fps)  
 **Layout:** Dual-pane: PowerShell Terminal (Left) + TrueForge Web UI at `http://127.0.0.1:8790` (Right)  
@@ -21,7 +21,7 @@
 ## Scene-by-Scene Storyboard & Script
 
 ### Shot 1: The Problem & Clean Baseline (0:00 – 0:20 | 20s)
-- **Screen**: PowerShell terminal showing `c:\PROJECTS\Incident Response`.
+- **Screen**: PowerShell terminal showing `repo root`.
 - **Command Executed**:
   ```powershell
   .\scripts\demo\run_demo.ps1
@@ -32,11 +32,11 @@
   ====================================================================
     Incident Response Demo State Reset 
   ====================================================================
-  ✅ [BACKUP] Backed up memory.json -> C:\PROJECTS\Incident Response\data\backups\memory_backup_20261122_180601.json
-  ✅ [ARCHIVE] Archived 2 fixes to C:\PROJECTS\Incident Response\data\backups\applied_fixes_archive_20261122_180601.jsonl and reset applied_fixes.jsonl
+  ✅ [BACKUP] Backed up memory.json -> data\backups\memory_backup_20261122_180601.json
+  ✅ [ARCHIVE] Archived 2 fixes to data\backups\applied_fixes_archive_20261122_180601.jsonl and reset applied_fixes.jsonl
   ✅ [RESTORE] Restored baseline_memory.json (3 synthetic seed records) -> memory.json
-  ✅ [MOVED] Moved db_conn_leak/report.md -> C:\PROJECTS\Incident Response\data\backups\reports_20261122_180601\db_conn_leak\report.md
-  ✅ [MOVED] Moved db_conn_leak_repeat/report.md -> C:\PROJECTS\Incident Response\data\backups\reports_20261122_180601\db_conn_leak_repeat\report.md
+  ✅ [MOVED] Moved db_conn_leak/report.md -> data\backups\reports_20261122_180601\db_conn_leak\report.md
+  ✅ [MOVED] Moved db_conn_leak_repeat/report.md -> data\backups\reports_20261122_180601\db_conn_leak_repeat\report.md
   
   [DONE] Demo state reset completed successfully.
   ```

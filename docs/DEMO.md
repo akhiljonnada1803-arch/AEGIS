@@ -1,4 +1,4 @@
-# Incident Response Agent & TrueForge Demo Guide (Free-Tier Safe)
+# AEGIS — Autonomous Incident Response Agent & TrueForge Demo Guide (Free-Tier Safe)
 
 This document outlines the **4 to 5 minute live presentation flow** for judges and evaluators at Code Relay 5.0 (*Agentic AI & Automation with TrueForge* track).
 
@@ -28,11 +28,11 @@ To protect against Gemini Free-Tier rate limits (15 RPM / TPM quota), the demons
   ====================================================================
     Incident Response Demo State Reset 
   ====================================================================
-  ✅ [BACKUP] Backed up memory.json -> C:\PROJECTS\Incident Response\data\backups\memory_backup_20261122_180601.json
-  ✅ [ARCHIVE] Archived 2 fixes to C:\PROJECTS\Incident Response\data\backups\applied_fixes_archive_20261122_180601.jsonl and reset applied_fixes.jsonl
+  ✅ [BACKUP] Backed up memory.json -> data\backups\memory_backup_20261122_180601.json
+  ✅ [ARCHIVE] Archived 2 fixes to data\backups\applied_fixes_archive_20261122_180601.jsonl and reset applied_fixes.jsonl
   ✅ [RESTORE] Restored baseline_memory.json (3 synthetic seed records) -> memory.json
-  ✅ [MOVED] Moved db_conn_leak/report.md -> C:\PROJECTS\Incident Response\data\backups\reports_20261122_180601\db_conn_leak\report.md
-  ✅ [MOVED] Moved db_conn_leak_repeat/report.md -> C:\PROJECTS\Incident Response\data\backups\reports_20261122_180601\db_conn_leak_repeat\report.md
+  ✅ [MOVED] Moved db_conn_leak/report.md -> data\backups\reports_20261122_180601\db_conn_leak\report.md
+  ✅ [MOVED] Moved db_conn_leak_repeat/report.md -> data\backups\reports_20261122_180601\db_conn_leak_repeat\report.md
   
   [DONE] Demo state reset completed successfully.
   ```
@@ -201,7 +201,7 @@ If a 429 occurs live:
 > *"While the cloud model API is rate-throttling requests on our shared competition quota, the local Python engine and the sandbox checks keep running without the cloud model. Notice that our local Python engine and sandbox guardrails continue operating independently. Let me switch to our recorded reference run of the TrueForge live approval gate while we discuss the architecture."*
 
 ### How to Switch to the Backup Video
-1. Have the backup video ([`docs/RECORDING.md`](file:///c:/PROJECTS/Incident%20Response/docs/RECORDING.md)) queued in a visible media player at timestamp `02:30` (the TrueForge Live Turn section).
+1. Have the backup video ([`docs/RECORDING.md`](docs/RECORDING.md)) queued in a visible media player at timestamp `02:30` (the TrueForge Live Turn section).
 2. Alt-Tab to the media player and narrate the human approval gate interaction in the TrueForge UI.
 
 ### Pre-Demo Checklist (Mandatory Stage Prep)

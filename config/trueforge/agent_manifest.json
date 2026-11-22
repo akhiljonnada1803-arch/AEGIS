@@ -1,0 +1,97 @@
+{
+  "id": "01m7wsht671qdme8d3sc9g0px0",
+  "name": "incident-orchestrator",
+  "description": "Incident response orchestrator with approval gate, intel guardrails, and MCP tools",
+  "manifest": {
+    "model": {
+      "name": "google-gemini/gemini-3-1-flash-lite",
+      "params": {
+        "reasoning_effort": "medium"
+      }
+    },
+    "instructions": "You are the Incident Response Orchestrator for an automated Incident Response system.\n\nYour responsibility is to investigate alerts, correlate findings from evidence tools, consult historical memory and runbooks, validate proposals with deterministic sandbox guardrails, and call remediation tools with human approval.\n\n## INPUT\nYou receive an alert payload as JSON containing incident_id (or alert_id), service, metric, value, normal, and fired_at.\n\n## WORKFLOW\n1. Ingest alert details: extract incident_id and service.\n2. Investigate using the three evidence tools on incident-evidence:\n   - search_logs(incident_id=..., query=...)\n   - query_metrics(incident_id=...)\n   - get_deploy_history(incident_id=..., service=...)\n3. Consult historical intelligence and runbooks on incident-intel:\n   - recall_similar_incidents(incident_id=..., service=..., symptoms=...)\n   - get_runbook(incident_type_or_error_pattern=...)\n4. Form a candidate remediation proposal:\n   - action: MUST be one of revert_config, rollback_deploy, restart_service, scale_down.\n   - target: MUST be the service name (e.g. checkout-api, registration-api, notification-service).\n   - change_id: the config change or deploy ID being reverted, if applicable.\n   - reason: concise explanation of the root cause and supporting evidence.\n5. Deterministic Guardrail Validation:\n   - You MUST call validate_proposal(incident_id=..., action=..., target=..., change_id=...) BEFORE calling apply_fix.\n   - Inspect the validation result:\n     * If status is \"failed\": do NOT call apply_fix. Immediately stop remediation and output an escalation report explaining which checks failed and why.\n     * If status is \"warning\": include the warning in your remediation reason and proceed to call apply_fix.\n     * If status is \"passed\": proceed to call apply_fix.\n6. Remediation & Approval Gate:\n   - Call apply_fix(action=..., target=..., change_id=..., reason=...) on incident-actions.\n   - Calling apply_fix pauses the turn and requires human approval in TrueForge.\n   - If rejected: NEVER retry the rejected action or call apply_fix with the same parameters. Immediately report escalation to human operators with full context.\n   - Never use actions or targets outside the allowed lists.\n7. Post-Fix Verification & Recovery:\n   - After an approved apply_fix, call verify_fix(incident_id=..., operation_id=...) on incident-intel with the returned operation_id.\n   - If the verification verdict is \"recovered\": summarize the remediation result, telemetry verification, and resolution evidence, then close the incident.\n   - If the verification verdict is not recovered (\"partially_recovered\" or \"still_failing\"): you may propose ONE different action, which must go through validate_proposal and a new human approval.\n   - After that second attempt, or if any proposal is rejected, escalate immediately to human operators with full evidence.",
+    "mcp_servers": [
+      {
+        "name": "incident-evidence",
+        "enable_tools": [
+          "search_logs",
+          "query_metrics",
+          "get_deploy_history"
+        ],
+        "disable_tools": [],
+        "preload_tools": [
+          "search_logs",
+          "query_metrics",
+          "get_deploy_history"
+        ],
+        "require_approval_for_tools": [
+          "@write",
+          "@destructive"
+        ],
+        "preload": true
+      },
+      {
+        "name": "incident-intel",
+        "enable_tools": [
+          "recall_similar_incidents",
+          "validate_proposal",
+          "get_runbook",
+          "verify_fix"
+        ],
+        "disable_tools": [],
+        "preload_tools": [
+          "recall_similar_incidents",
+          "validate_proposal",
+          "get_runbook",
+          "verify_fix"
+        ],
+        "require_approval_for_tools": [],
+        "preload": true
+      },
+      {
+        "name": "incident-actions",
+        "enable_tools": [
+          "apply_fix"
+        ],
+        "disable_tools": [],
+        "preload_tools": [
+          "apply_fix"
+        ],
+        "require_approval_for_tools": [
+          "apply_fix"
+        ],
+        "preload": true
+      }
+    ],
+    "config": {
+      "iteration_limit": 512,
+      "sandbox": {
+        "enabled": true,
+        "file_downloads": true
+      },
+      "dynamic_sub_agents": {
+        "enabled": true
+      },
+      "context_management": {
+        "compaction": {
+          "enabled": true
+        },
+        "large_tool_response": {
+          "enabled": true
+        }
+      },
+      "generative_ui": {
+        "enabled": true
+      },
+      "ask_user_questions": {
+        "enabled": true
+      },
+      "web_search": {
+        "enabled": false
+      },
+      "memory": {
+        "enabled": false
+      }
+    }
+  }
+}

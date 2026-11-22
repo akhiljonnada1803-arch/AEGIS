@@ -1,0 +1,23 @@
+{
+  "mcp_servers": [
+    {
+      "name": "incident-actions",
+      "url": "http://127.0.0.1:8792/sse",
+      "auth_type": "header",
+      "header_name": "Authorization",
+      "header_value_template": "Bearer <ACTIONS_MCP_TOKEN>"
+    },
+    {
+      "name": "incident-evidence",
+      "url": "http://127.0.0.1:8791/sse",
+      "auth_type": "none"
+    },
+    {
+      "name": "incident-intel",
+      "url": "http://127.0.0.1:8793/sse",
+      "auth_type": "header",
+      "header_name": "Authorization",
+      "header_value_template": "Bearer <INTEL_MCP_TOKEN>"
+    }
+  ]
+}

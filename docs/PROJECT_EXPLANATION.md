@@ -51,14 +51,14 @@ This system executes multi-source investigations in parallel, isolates root caus
 
 | Property | Implementation & Controls | Real Code Location |
 |---|---|---|
-| **Simulated Remediation** | Remediation actions evaluate against local simulated telemetry models; append-only JSONL logging. | [`data/incidents/*/outcomes.json`](file:///c:/PROJECTS/Incident%20Response/data/incidents/bad_deploy/outcomes.json), [`apply_fix_server.py`](file:///c:/PROJECTS/Incident%20Response/apply_fix_server.py#L38-L52) |
-| **State Machine Spine** | 18 discrete, strictly validated states prevent arbitrary jumping or race conditions. | [`state.py:24-43`](file:///c:/PROJECTS/Incident%20Response/state.py#L24-L43) |
-| **Parallel Investigation** | Concurrently queries logs, metrics, and deployments in a `ThreadPoolExecutor` with fault isolation. | [`agents/investigation_coordinator.py:53-75`](file:///c:/PROJECTS/Incident%20Response/agents/investigation_coordinator.py#L53-L75) |
-| **Defense-in-Depth Gates** | Disjoint approval layers for Python pipeline (callback + MCP client gate) and TrueForge path (approval gate + allowlist + Bearer auth). | [`agents/orchestrator.py:168`](file:///c:/PROJECTS/Incident%20Response/agents/orchestrator.py#L168), [`mcp_client/client.py:270`](file:///c:/PROJECTS/Incident%20Response/mcp_client/client.py#L270), [`apply_fix_server.py:55-75`](file:///c:/PROJECTS/Incident%20Response/apply_fix_server.py#L55-L75) |
-| **Deterministic Guardrails** | Temporal causality window heuristics and error pattern checkers validate proposals before execution. | [`state.py:48-93`](file:///c:/PROJECTS/Incident%20Response/state.py#L48-L93), [`sandbox/onset_check.py`](file:///c:/PROJECTS/Incident%20Response/sandbox/onset_check.py) |
-| **Incident Memory** | Recalls past resolutions using Jaccard word-level signature similarity. | [`memory/memory_store.py:65-98`](file:///c:/PROJECTS/Incident%20Response/memory/memory_store.py#L65-L98) |
-| **Model Context Protocol (MCP)** | Standardized tool exposure across 3 SSE loopback servers on ports 8791, 8792, and 8793. | [`evidence_mcp_server.py`](file:///c:/PROJECTS/Incident%20Response/evidence_mcp_server.py), [`apply_fix_server.py`](file:///c:/PROJECTS/Incident%20Response/apply_fix_server.py), [`incident_intel_server.py`](file:///c:/PROJECTS/Incident%20Response/incident_intel_server.py) |
-| **Audit Trail & Redaction** | All MCP calls logged to `mcp_audit.jsonl` with token/secret redaction. | [`mcp_client/client.py:290-320`](file:///c:/PROJECTS/Incident%20Response/mcp_client/client.py#L290-L320) |
+| **Simulated Remediation** | Remediation actions evaluate against local simulated telemetry models; append-only JSONL logging. | [`data/incidents/*/outcomes.json`](data/incidents/bad_deploy/outcomes.json), [`apply_fix_server.py`](apply_fix_server.py) |
+| **State Machine Spine** | 18 discrete, strictly validated states prevent arbitrary jumping or race conditions. | [`state.py:24-43`](state.py) |
+| **Parallel Investigation** | Concurrently queries logs, metrics, and deployments in a `ThreadPoolExecutor` with fault isolation. | [`agents/investigation_coordinator.py:53-75`](agents/investigation_coordinator.py) |
+| **Defense-in-Depth Gates** | Disjoint approval layers for Python pipeline (callback + MCP client gate) and TrueForge path (approval gate + allowlist + Bearer auth). | [`agents/orchestrator.py:168`](agents/orchestrator.py), [`mcp_client/client.py:270`](mcp_client/client.py), [`apply_fix_server.py:55-75`](apply_fix_server.py) |
+| **Deterministic Guardrails** | Temporal causality window heuristics and error pattern checkers validate proposals before execution. | [`state.py:48-93`](state.py), [`sandbox/onset_check.py`](sandbox/onset_check.py) |
+| **Incident Memory** | Recalls past resolutions using Jaccard word-level signature similarity. | [`memory/memory_store.py:65-98`](memory/memory_store.py) |
+| **Model Context Protocol (MCP)** | Standardized tool exposure across 3 SSE loopback servers on ports 8791, 8792, and 8793. | [`evidence_mcp_server.py`](evidence_mcp_server.py), [`apply_fix_server.py`](apply_fix_server.py), [`incident_intel_server.py`](incident_intel_server.py) |
+| **Audit Trail & Redaction** | All MCP calls logged to `mcp_audit.jsonl` with token/secret redaction. | [`mcp_client/client.py:290-320`](mcp_client/client.py) |
 
 ---
 
@@ -113,7 +113,7 @@ flowchart TD
 ### 2. The Python Pipeline Path (Deterministic Core)
 - Executed locally via `python main.py --incident <scenario> [--demo] [--mcp]`.
 - Implements a synchronous orchestrator with a parallel `ThreadPoolExecutor` for telemetry analysis.
-- Evaluates evidence against pre-compiled diagnostic hypothesis templates (`KNOWN_HYPOTHESIS_TEMPLATES` in [`agents/evidence_fusion.py`](file:///c:/PROJECTS/Incident%20Response/agents/evidence_fusion.py#L35-L95)).
+- Evaluates evidence against pre-compiled diagnostic hypothesis templates (`KNOWN_HYPOTHESIS_TEMPLATES` in [`agents/evidence_fusion.py`](agents/evidence_fusion.py)).
 - Enforces human approval through an injected callback (`make_demo_approval_callback` or interactive CLI prompt).
 - When `--mcp` is passed, routes through `MCPClientManager` with an internal state check that blocks execution if `state.approval_status.decision != APPROVED`.
 
@@ -205,7 +205,7 @@ Incident Response/
 
 ## 4. State Machine: The Spine of the System
 
-**File:** [`state.py:24-43`](file:///c:/PROJECTS/Incident%20Response/state.py#L24-L43)
+**File:** [`state.py:24-43`](state.py)
 
 The lifecycle of an incident is modeled as a strictly validated finite state machine comprising **18 discrete states**. Transitions are checked against `ALLOWED_TRANSITIONS`; any invalid state progression raises a `ValueError`.
 
@@ -265,7 +265,7 @@ stateDiagram-v2
 
 ## 5. Entry Points & CLI Workflow
 
-**File:** [`main.py`](file:///c:/PROJECTS/Incident%20Response/main.py)
+**File:** [`main.py`](main.py)
 
 The CLI entry point parses command-line flags and routes execution to the `IncidentOrchestrator`:
 
@@ -291,7 +291,7 @@ python main.py --incident db_conn_leak --mcp --demo
 
 ### Supported Incident Scenario Mapping
 
-[`main.py:33-40`](file:///c:/PROJECTS/Incident%20Response/main.py#L33-L40) defines the known incident directory mapping:
+[`main.py:33-40`](main.py) defines the known incident directory mapping:
 - `db_conn_leak` $\to$ `data/incidents/db_conn_leak`
 - `db_conn_leak_repeat` $\to$ `data/incidents/db_conn_leak_repeat`
 - `bad_deploy` $\to$ `data/incidents/bad_deploy`
@@ -303,7 +303,7 @@ python main.py --incident db_conn_leak --mcp --demo
 
 ## 6. The Core Orchestrator
 
-**File:** [`agents/orchestrator.py`](file:///c:/PROJECTS/Incident%20Response/agents/orchestrator.py)
+**File:** [`agents/orchestrator.py`](agents/orchestrator.py)
 
 The `IncidentOrchestrator` controls execution flow through a linear pipeline with an inner **bounded retry loop** surrounding remediation planning, sandbox validation, approval, execution, and verification.
 
@@ -328,12 +328,12 @@ The `IncidentOrchestrator` controls execution flow through a linear pipeline wit
 
 ## 7. Parallel Investigation Layer
 
-**File:** [`agents/investigation_coordinator.py`](file:///c:/PROJECTS/Incident%20Response/agents/investigation_coordinator.py)
+**File:** [`agents/investigation_coordinator.py`](agents/investigation_coordinator.py)
 
 To minimize investigation latency, the coordinator dispatches the three analyst routines concurrently using `concurrent.futures.ThreadPoolExecutor(max_workers=3)`.
 
 ### Fault Isolation & Timeout Handling
-- **Timeout Bound**: Each analyst has an execution budget of 5.0 seconds ([`investigation_coordinator.py:32`](file:///c:/PROJECTS/Incident%20Response/agents/investigation_coordinator.py#L32)).
+- **Timeout Bound**: Each analyst has an execution budget of 5.0 seconds ([`investigation_coordinator.py:32`](agents/investigation_coordinator.py)).
 - **Exception Isolation**: If an analyst raises an unhandled exception, it is caught and wrapped into an `AnalystExecutionResult(success=False, error=...)`. The remaining analysts continue uninterrupted.
 - **Degraded Scoring**: If metrics collection fails or times out, the system penalizes hypothesis confidence by 15% (`confidence *= 0.85`), but proceeds using logs and deployment history.
 
@@ -343,7 +343,7 @@ To minimize investigation latency, the coordinator dispatches the three analyst 
 
 Each analyst supports **dual-mode execution**: it queries the MCP evidence server if an MCP client is active, and falls back to local file parsing otherwise.
 
-### 1. Log Analyst ([`agents/log_analyst.py`](file:///c:/PROJECTS/Incident%20Response/agents/log_analyst.py))
+### 1. Log Analyst ([`agents/log_analyst.py`](agents/log_analyst.py))
 - **MCP Tool**: `search_logs(incident_id, query, limit)`
 - **Local Fallback**: Scans `app.log` line-by-line for 5 known error patterns:
   - `connection pool exhausted`
@@ -353,7 +353,7 @@ Each analyst supports **dual-mode execution**: it queries the MCP evidence serve
   - `HikariPool`
 - Extracts first-seen timestamp, last-seen timestamp, error count, and top signature.
 
-### 2. Metrics Analyst ([`agents/metrics_analyst.py`](file:///c:/PROJECTS/Incident%20Response/agents/metrics_analyst.py))
+### 2. Metrics Analyst ([`agents/metrics_analyst.py`](agents/metrics_analyst.py))
 - **MCP Tool**: `query_metrics(incident_id, metric, threshold)`
 - **Local Fallback**: Evaluates `metrics.csv` against per-metric threshold ceilings:
   - `error_rate_pct` > 2.0%
@@ -363,23 +363,23 @@ Each analyst supports **dual-mode execution**: it queries the MCP evidence serve
   - `latency_p99_ms` > 500 ms
 - Identifies earliest anomaly timestamp and peak values.
 
-### 3. Deploy Analyst ([`agents/deploy_analyst.py`](file:///c:/PROJECTS/Incident%20Response/agents/deploy_analyst.py))
+### 3. Deploy Analyst ([`agents/deploy_analyst.py`](agents/deploy_analyst.py))
 - **MCP Tool**: `get_deploy_history(incident_id, service, window_minutes)`
 - **Deploy Window Difference**:
-  - **Python Local Analyst**: Filters events within a tight **30-minute pre-alert window** ([`deploy_analyst.py:39`](file:///c:/PROJECTS/Incident%20Response/agents/deploy_analyst.py#L39)).
-  - **TrueForge Evidence MCP Server**: Uses a default **240-minute window (4 hours)** ([`evidence_mcp_server.py:245`](file:///c:/PROJECTS/Incident%20Response/evidence_mcp_server.py#L245)).
+  - **Python Local Analyst**: Filters events within a tight **30-minute pre-alert window** ([`deploy_analyst.py:39`](agents/deploy_analyst.py)).
+  - **TrueForge Evidence MCP Server**: Uses a default **240-minute window (4 hours)** ([`evidence_mcp_server.py:245`](evidence_mcp_server.py)).
   - *Design Rationale*: The MCP server window is widened so LLM agents can discover slow-accumulating issues (such as gradual memory leaks configured hours before failure), whereas the Python pipeline relies on focused 30-minute lookbacks for immediate crash signatures.
 
 ---
 
 ## 9. Evidence Fusion & Hypothesis Scoring
 
-**File:** [`agents/evidence_fusion.py`](file:///c:/PROJECTS/Incident%20Response/agents/evidence_fusion.py)
+**File:** [`agents/evidence_fusion.py`](agents/evidence_fusion.py)
 
 `EvidenceFusion` corroborates evidence across analysts to score and rank root cause hypotheses.
 
 ### Diagnostic Hypothesis Templates
-The Python pipeline defines templates exclusively for 3 incident types in `KNOWN_HYPOTHESIS_TEMPLATES` ([`evidence_fusion.py:35-95`](file:///c:/PROJECTS/Incident%20Response/agents/evidence_fusion.py#L35-L95)):
+The Python pipeline defines templates exclusively for 3 incident types in `KNOWN_HYPOTHESIS_TEMPLATES` ([`evidence_fusion.py:35-95`](agents/evidence_fusion.py)):
 1. `db_conn_leak`: Config reduction (H1, 0.85), code leak (H2, 0.70), traffic spike (H3, 0.35), downstream timeout (H4, 0.30).
 2. `bad_deploy`: Bad code deploy (H1, 0.85), config breakage (H2, 0.70), database failure (H3, 0.35).
 3. `memory_leak`: Unbounded heap growth (H1, 0.85), memory regression deploy (H2, 0.70), traffic surge (H3, 0.30).
@@ -402,12 +402,12 @@ The Python pipeline defines templates exclusively for 3 incident types in `KNOWN
 
 ## 10. Deterministic Sandbox & Causality Windows
 
-**Files:** [`sandbox/onset_check.py`](file:///c:/PROJECTS/Incident%20Response/sandbox/onset_check.py), [`state.py:48-93`](file:///c:/PROJECTS/Incident%20Response/state.py#L48-L93)
+**Files:** [`sandbox/onset_check.py`](sandbox/onset_check.py), [`state.py:48-93`](state.py)
 
 To prevent hallucinations and speculative fixes, remediation proposals are verified by out-of-process deterministic sandbox scripts before reaching human approvers.
 
 ### Onset Causality Windows
-Temporal causality requires that a suspect configuration or deployment change occurred **before** error onset ($\Delta t \ge 0$), and within a heuristic window determined by `get_causality_window_seconds()` ([`state.py:65-81`](file:///c:/PROJECTS/Incident%20Response/state.py#L65-L81)):
+Temporal causality requires that a suspect configuration or deployment change occurred **before** error onset ($\Delta t \ge 0$), and within a heuristic window determined by `get_causality_window_seconds()` ([`state.py:65-81`](state.py)):
 
 | Incident & Change Type | Allowable Window | Reason |
 |---|:---:|---|
@@ -417,7 +417,7 @@ Temporal causality requires that a suspect configuration or deployment change oc
 | Default Unclassified Window | **600 s (10 min)** | Standard baseline window for generic incidents. |
 
 ### Skipping Causality on Omitted `change_id`
-In [`incident_intel_server.py:308-326`](file:///c:/PROJECTS/Incident%20Response/incident_intel_server.py#L308-L326), Check C evaluates temporal causality by finding the change matching `change_id` in `deploys.json`.
+In [`incident_intel_server.py:308-326`](incident_intel_server.py), Check C evaluates temporal causality by finding the change matching `change_id` in `deploys.json`.
 - When `change_id` is specified (mandatory for `revert_config` and `rollback_deploy`), temporal causality is strictly enforced.
 - When `change_id` is omitted (standard for `restart_service` or `scale_down`), the temporal causality check is **automatically skipped** and noted as not applicable, allowing service restarts without an associated deploy event.
 
@@ -425,7 +425,7 @@ In [`incident_intel_server.py:308-326`](file:///c:/PROJECTS/Incident%20Response/
 
 ## 11. Remediation Planning & Action Rules
 
-**File:** [`agents/remediation_planner.py`](file:///c:/PROJECTS/Incident%20Response/agents/remediation_planner.py)
+**File:** [`agents/remediation_planner.py`](agents/remediation_planner.py)
 
 Remediation proposals are constrained to an explicit allowlist of four deterministic actions:
 
@@ -472,7 +472,7 @@ The system provides dual, isolated approval mechanisms depending on the executio
 
 ## 13. Remediation Execution & Simulation Model
 
-**Files:** [`apply_fix_server.py`](file:///c:/PROJECTS/Incident%20Response/apply_fix_server.py), [`data/incidents/*/outcomes.json`](file:///c:/PROJECTS/Incident%20Response/data/incidents/bad_deploy/outcomes.json)
+**Files:** [`apply_fix_server.py`](apply_fix_server.py), [`data/incidents/*/outcomes.json`](data/incidents/bad_deploy/outcomes.json)
 
 Remediation actions do not modify production infrastructure. When `apply_fix` executes:
 1. Validates `action` $\in$ `{"revert_config", "rollback_deploy", "restart_service", "scale_down"}`.
@@ -515,7 +515,7 @@ Each incident scenario contains an `outcomes.json` file defining deterministic t
 
 ## 14. Post-Remediation Telemetry Verification
 
-**Files:** [`agents/verifier.py`](file:///c:/PROJECTS/Incident%20Response/agents/verifier.py), [`incident_intel_server.py:440-498`](file:///c:/PROJECTS/Incident%20Response/incident_intel_server.py#L440-L498)
+**Files:** [`agents/verifier.py`](agents/verifier.py), [`incident_intel_server.py:440-498`](incident_intel_server.py)
 
 Following remediation execution, the verifier inspects post-fix telemetry against the recovery threshold:
 - `RECOVERED`: Metric dropped below threshold (e.g., error rate 0.35% < 2.0%). Advances to `FINAL_REPORT` $\to$ `CLOSED`.
@@ -526,7 +526,7 @@ Following remediation execution, the verifier inspects post-fix telemetry agains
 
 ## 15. Incident Memory & Similarity Deduplication
 
-**File:** [`memory/memory_store.py`](file:///c:/PROJECTS/Incident%20Response/memory/memory_store.py)
+**File:** [`memory/memory_store.py`](memory/memory_store.py)
 
 The memory system persists incident resolutions to prevent redundant investigation of recurring incidents.
 
@@ -538,7 +538,7 @@ $$\text{Score} = 0.70 \times \text{Jaccard}(Q_{\text{sig}}, R_{\text{sig}}) + 0.
 - Storing an existing `incident_id` updates the record in-place, preventing memory file bloat.
 
 ### Baseline Seed Records
-To ensure tests and demos operate cleanly without cross-contaminating scenario IDs, [`memory/baseline_memory.json`](file:///c:/PROJECTS/Incident%20Response/memory/baseline_memory.json) contains synthetic historical records:
+To ensure tests and demos operate cleanly without cross-contaminating scenario IDs, [`memory/baseline_memory.json`](memory/baseline_memory.json) contains synthetic historical records:
 - `HIST-101`: Database connection pool exhaustion (`revert_config`)
 - `HIST-102`: Memory leak on worker pool (`restart_service`)
 - `HIST-103`: Bad deploy regression on gateway (`rollback_deploy`)
@@ -547,7 +547,7 @@ To ensure tests and demos operate cleanly without cross-contaminating scenario I
 
 ## 16. Markdown Incident Reporting
 
-**File:** [`agents/report_writer.py`](file:///c:/PROJECTS/Incident%20Response/agents/report_writer.py)
+**File:** [`agents/report_writer.py`](agents/report_writer.py)
 
 The report writer generates persistent Markdown documentation in the incident directory:
 1. **`report.md`**: Generated upon successful resolution (`CLOSED`). Details incident summary, complete timeline, evidence items, hypothesis rankings, sandbox validation output, approver decision notes, and post-fix health metrics.
@@ -620,7 +620,7 @@ tests/
 
 ## 20. TrueForge SDK & Approval-Gate Testing
 
-**Directory:** [`tests/approval/`](file:///c:/PROJECTS/Incident%20Response/tests/approval/)
+**Directory:** [`tests/approval/`](tests/approval/)
 
 A dedicated TypeScript test harness validates the autonomous TrueForge agent running at `http://127.0.0.1:8790`:
 
@@ -687,24 +687,24 @@ Every assertion, file path, line range, and configuration parameter in this docu
 
 | Document Section | Repo Source File | Verified Lines / Attributes |
 |---|---|---|
-| **Section 1: Key Properties** | [`state.py`](file:///c:/PROJECTS/Incident%20Response/state.py) | L24-43 (18 states enum `IncidentStatus`) |
-| | [`apply_fix_server.py`](file:///c:/PROJECTS/Incident%20Response/apply_fix_server.py) | L38-52 (allowlists), L55-75 (`BearerAuthMiddleware`) |
-| **Section 2: Architecture** | [`agents/orchestrator.py`](file:///c:/PROJECTS/Incident%20Response/agents/orchestrator.py) | L168 (`_handle_approval_loop`), L230-260 (retry loop) |
-| | [`mcp_client/client.py`](file:///c:/PROJECTS/Incident%20Response/mcp_client/client.py) | L270 (ACTION approval gate), L290-320 (audit log & redaction) |
-| **Section 4: State Machine** | [`state.py`](file:///c:/PROJECTS/Incident%20Response/state.py) | L24-43 (18 states verified), L145-175 (`ALLOWED_TRANSITIONS`) |
-| **Section 5: Entry Point** | [`main.py`](file:///c:/PROJECTS/Incident%20Response/main.py) | L33-40 (`INCIDENT_DIR_MAP` covering all 6 scenarios) |
-| **Section 7: Investigation** | [`agents/investigation_coordinator.py`](file:///c:/PROJECTS/Incident%20Response/agents/investigation_coordinator.py) | L32 (`timeout_per_agent_s=5.0`), L53-75 (`ThreadPoolExecutor`) |
-| **Section 8: Deploy Window** | [`agents/deploy_analyst.py`](file:///c:/PROJECTS/Incident%20Response/agents/deploy_analyst.py) | L39 (30-minute pre-alert window) |
-| | [`evidence_mcp_server.py`](file:///c:/PROJECTS/Incident%20Response/evidence_mcp_server.py) | L245 (`window_minutes: int = 240`) |
+| **Section 1: Key Properties** | [`state.py`](state.py) | L24-43 (18 states enum `IncidentStatus`) |
+| | [`apply_fix_server.py`](apply_fix_server.py) | L38-52 (allowlists), L55-75 (`BearerAuthMiddleware`) |
+| **Section 2: Architecture** | [`agents/orchestrator.py`](agents/orchestrator.py) | L168 (`_handle_approval_loop`), L230-260 (retry loop) |
+| | [`mcp_client/client.py`](mcp_client/client.py) | L270 (ACTION approval gate), L290-320 (audit log & redaction) |
+| **Section 4: State Machine** | [`state.py`](state.py) | L24-43 (18 states verified), L145-175 (`ALLOWED_TRANSITIONS`) |
+| **Section 5: Entry Point** | [`main.py`](main.py) | L33-40 (`INCIDENT_DIR_MAP` covering all 6 scenarios) |
+| **Section 7: Investigation** | [`agents/investigation_coordinator.py`](agents/investigation_coordinator.py) | L32 (`timeout_per_agent_s=5.0`), L53-75 (`ThreadPoolExecutor`) |
+| **Section 8: Deploy Window** | [`agents/deploy_analyst.py`](agents/deploy_analyst.py) | L39 (30-minute pre-alert window) |
+| | [`evidence_mcp_server.py`](evidence_mcp_server.py) | L245 (`window_minutes: int = 240`) |
 | **Section 9: Confidence Scores** | Fresh runs of `main.py --demo` | 98% (`db_conn_leak`), 98% (`bad_deploy`), 88% (`memory_leak`), 0% (`retry_path`) |
-| | [`agents/evidence_fusion.py`](file:///c:/PROJECTS/Incident%20Response/agents/evidence_fusion.py) | L35-95 (`KNOWN_HYPOTHESIS_TEMPLATES` only covers 3 families) |
-| **Section 10: Causality Windows** | [`state.py`](file:///c:/PROJECTS/Incident%20Response/state.py) | L48-81 (`300s`, `900s`, `14400s`, `600s` heuristics) |
-| | [`incident_intel_server.py`](file:///c:/PROJECTS/Incident%20Response/incident_intel_server.py) | L308-326 (omitting `change_id` skips causality check) |
-| **Section 13: Simulated Outcomes** | [`data/incidents/*/outcomes.json`](file:///c:/PROJECTS/Incident%20Response/data/incidents/bad_deploy/outcomes.json) | L1-5 (`_comment`: "SIMULATED outcome model") |
-| **Section 15: Memory Store** | [`memory/memory_store.py`](file:///c:/PROJECTS/Incident%20Response/memory/memory_store.py) | L65-98 (Jaccard + containment scoring formula) |
-| | [`memory/baseline_memory.json`](file:///c:/PROJECTS/Incident%20Response/memory/baseline_memory.json) | Synthetic records `HIST-101`, `HIST-102`, `HIST-103` |
-| **Section 17: MCP Servers** | [`start_mcp.sh`](file:///c:/PROJECTS/Incident%20Response/start_mcp.sh) | Ports 8791 (evidence), 8792 (actions), 8793 (intel) |
-| **Section 18: Scenarios** | [`data/incidents/*/alert.json`](file:///c:/PROJECTS/Incident%20Response/data/incidents/db_conn_leak/alert.json) | Verified IDs `IR-001` through `IR-006` and services |
+| | [`agents/evidence_fusion.py`](agents/evidence_fusion.py) | L35-95 (`KNOWN_HYPOTHESIS_TEMPLATES` only covers 3 families) |
+| **Section 10: Causality Windows** | [`state.py`](state.py) | L48-81 (`300s`, `900s`, `14400s`, `600s` heuristics) |
+| | [`incident_intel_server.py`](incident_intel_server.py) | L308-326 (omitting `change_id` skips causality check) |
+| **Section 13: Simulated Outcomes** | [`data/incidents/*/outcomes.json`](data/incidents/bad_deploy/outcomes.json) | L1-5 (`_comment`: "SIMULATED outcome model") |
+| **Section 15: Memory Store** | [`memory/memory_store.py`](memory/memory_store.py) | L65-98 (Jaccard + containment scoring formula) |
+| | [`memory/baseline_memory.json`](memory/baseline_memory.json) | Synthetic records `HIST-101`, `HIST-102`, `HIST-103` |
+| **Section 17: MCP Servers** | [`start_mcp.sh`](start_mcp.sh) | Ports 8791 (evidence), 8792 (actions), 8793 (intel) |
+| **Section 18: Scenarios** | [`data/incidents/*/alert.json`](data/incidents/db_conn_leak/alert.json) | Verified IDs `IR-001` through `IR-006` and services |
 | **Section 19: Test Count** | `python -m unittest discover` | Exactly 60 tests (28 core + 19 intel + 13 integration) |
 | **Section 20: TrueForge Agent** | `GET /api/v1/agents/{id}` | Model: `google-gemini/gemini-3-1-flash-lite`, port 8790 |
 
