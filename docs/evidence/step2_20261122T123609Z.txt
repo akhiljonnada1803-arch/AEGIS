@@ -1,0 +1,239 @@
+
+ + ========================================================================
+  STEP 2: Python Memory Story (Local Multi-Agent Pipeline)
+========================================================================
+💡 WHAT THIS DEMONSTRATES:
+   Run 1 (db_conn_leak) resolves through parallel investigation and stores approver preferences. Run 2 (db_conn_leak_repeat) instantly recalls past lessons to inform resolution — running 100% locally with zero cloud LLM quota consumption.
+🎯 WHAT TO EXPECT:
+   Run 1 investigates and resolves IR-001. Run 2 matches past signature and retrieves human preference note 'Approved with rolling restart constraint'.
+
+
+--- [Run 1/2: Initial Incident (db_conn_leak)] ---
+
+powershell : [11/22/26 18:06:16] INFO     MCP connection to                connection.py:117
+At line:2 char:1
++ powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\demo\run ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([11/22/26 18:06...nnection.py:117:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+                             'incident-evidence' established                   
+                             successfully. Server info:                        
+                             name='incident-evidence'                          
+                             title=None version=''                             
+                             description=None                                  
+                             website_url=None icons=None                       
+[11/22/26 18:06:18] INFO     MCP connection to                connection.py:117
+                             'incident-actions' established                    
+                             successfully. Server info:                        
+                             name='incident-actions'                           
+                             title=None version=''                             
+                             description=None                                  
+                             website_url=None icons=None                       
+
+=================================================================
+  🚨 INCIDENT RESPONSE AGENT — Starting Lifecycle
+  Scenario: db_conn_leak (data/incidents/db_conn_leak)
+=================================================================
+
+
+╔══════════════════════════════════════════════════════════╗
+║  🔴 APPROVAL CHECKPOINT — IR-001                         ║
+╠══════════════════════════════════════════════════════════╣
+║  Service:     registration-api
+║  Alert:       registration-api-error-rate-high
+║  Root Cause:  Config change reduced connection pool (98% conf)
+║  Action:      revert_config (Risk: MEDIUM)
+║  Change ID:   CFG-204
+║  Description: Revert configuration change CFG-204 to resto
+║  Blast:       Brief connection reset on target service (~2
+║  💡 Memory:   Approver previously preferred: 'Approved with rolling re'
+╠══════════════════════════════════════════════════════════╣
+║  [A]pprove   [E]dit   [R]eject                            ║
+╚══════════════════════════════════════════════════════════╝
+
+[DEMO] Decision: APPROVE proposed remediation.
+
+=================================================================
+  INCIDENT LIFECYCLE COMPLETED — Status: CLOSED
+=================================================================
+
+[OK] Final Incident Report written to data\incidents\db_conn_leak\report.md
+
+====================================================================
+  INCIDENT RESOLUTION REPORT — IR-001
+====================================================================
+
+**Service:** registration-api
+**Severity:** P1
+**Status:** FINAL_REPORT
+**Alert:** University registration portal error rate 21.3% (normal <1%). Peak course registration period.
+**Report Generated:** 2026-11-22T12:36:19Z
+
+── TIMELINE ────────────────────────────────────────────────────────
+  2026-11-22T12:36:18.126607+00:00  [orchestrator] Alert received: registration-api-error-rate-high on registration-api
+  2026-11-22T12:36:18.126694+00:00  [orchestrator] MCP client active: 4 external tools discovered
+  2026-11-22T12:36:18.126716+00:00  [orchestrator] MCP tools selected for incident: ['search_logs', 'query_metrics', 'get_deploy_history', 'apply_fix']
+  2026-11-22T12:36:18.126735+00:00  [orchestrator] Transitioned to INITIALIZE_INCIDENT
+  2026-11-22T12:36:18.127964+00:00  [orchestrator] Memory recall: Matched historical incident HIST-101 (revert_config)
+  2026-11-22T12:36:18.128044+00:00  [orchestrator] Transitioned to PARALLEL_INVESTIGATION
+  2026-11-22T12:36:18.171739+00:00  [orchestrator] Investigation completed: logs=True, metrics=True, deploys=True
+  2026-11-22T12:36:18.171771+00:00  [orchestrator] Transitioned to EVIDENCE_FUSION
+  2026-11-22T12:36:18.380490+00:00  [orchestrator] Transitioned to ROOT_CAUSE_ANALYSIS
+  2026-11-22T12:36:18.380521+00:00  [orchestrator] Leading root cause selected: Config change reduced connection pool (confidence 98%)
+  2026-11-22T12:36:18.380530+00:00  [orchestrator] Transitioned to REMEDIATION_PLANNING: Planning attempt #1
+  2026-11-22T12:36:18.380612+00:00  [orchestrator] Transitioned to SANDBOX_VALIDATION
+  2026-11-22T12:36:18.749916+00:00  [orchestrator] Transitioned to AWAITING_HUMAN_APPROVAL
+  2026-11-22T12:36:19.250243+00:00  [orchestrator] Transitioned to APPROVED: Approved by Senior-Engineer
+  2026-11-22T12:36:19.250273+00:00  [orchestrator] Transitioned to SIMULATED_EXECUTION
+  2026-11-22T12:36:19.261015+00:00  [mcp_remediation_executor] Simulated remediation applied: revert_config on registration-api (CFG-204)
+  2026-11-22T12:36:19.261062+00:00  [orchestrator] Transitioned to VERIFICATION
+  2026-11-22T12:36:19.261106+00:00  [orchestrator] Verification result: recovered (error_rate_pct dropped to 0.35 (below recovery threshold of 2.0). Full recovery verified.)
+  2026-11-22T12:36:19.261113+00:00  [orchestrator] Transitioned to RECOVERED
+  2026-11-22T12:36:19.261122+00:00  [orchestrator] Transitioned to FINAL_REPORT
+
+── ROOT CAUSE ANALYSIS ─────────────────────────────────────────────
+  Primary Cause: Config change reduced connection pool (Confidence: 98%)
+  Summary:       Config change reduced connection pool (Confidence: 98%)
+
+  Candidate Hypotheses:
+    - [✓ RANKED (98%)] Config change reduced connection pool
+    - [✓ RANKED (35%)] Traffic spike exceeding database capacity
+    - [✓ RANKED (5%)] Downstream service timeout / payment gateway outage
+    - [✗ ELIMINATED] Bad code deploy introduced connection leak
+        Reason: No deploy occurred in the pre-alert window
+
+── EVIDENCE SUMMARY ────────────────────────────────────────────────
+  • [SUPPORTING] (logs) Log analysis observed 129 errors; dominant signature: 'HikariPool'
+  • [SUPPORTING] (metrics) Metric anomaly detected: error_rate_pct (peak 24.0), db_connections_active (peak 10.0), cpu_pct (peak 44.8), request_rate_rpm (peak 540.0)
+  • [SUPPORTING] (deploys) Suspect change detected: config_change [CFG-204] at 2026-11-20T08:58:00Z ('Reduced DB connection pool size for cost optimisation trial.')
+
+── ACTIONS TAKEN & APPROVAL ────────────────────────────────────────
+  Approver: Senior-Engineer (Decision: APPROVED)
+  Decision Notes: Approved with rolling restart constraint
+  Action Executed: revert_config on registration-api [CFG-204]
+  Execution Status: simulated_applied (Operation: bbc6f957-77c3-4a5e-a657-757b802b6586)
+
+── VERIFICATION & HEALTH ───────────────────────────────────────────
+  Verdict: RECOVERED
+  Metric Checked: error_rate_pct = 0.35 (Threshold: 2.0)
+  Details: error_rate_pct dropped to 0.35 (below recovery threshold of 2.0). Full recovery verified.
+
+── LESSONS LEARNED & RECOMMENDATIONS ───────────────────────────────
+  1. Introduce automated pre-commit config validation on pool/batch sizes.
+  2. Configure alerting on active connection saturation > 80% to catch leaks early.
+  3. Retain runbook and past approver notes in incident memory for rapid triage.
+
+====================================================================
+
+--- [Run 2/2: Recurrent Incident (db_conn_leak_repeat)] ---
+
+[11/22/26 18:06:27] INFO     MCP connection to                connection.py:117
+                             'incident-evidence' established                   
+                             successfully. Server info:                        
+                             name='incident-evidence'                          
+                             title=None version=''                             
+                             description=None                                  
+                             website_url=None icons=None                       
+[11/22/26 18:06:29] INFO     MCP connection to                connection.py:117
+                             'incident-actions' established                    
+                             successfully. Server info:                        
+                             name='incident-actions'                           
+                             title=None version=''                             
+                             description=None                                  
+                             website_url=None icons=None                       
+
+=================================================================
+  🚨 INCIDENT RESPONSE AGENT — Starting Lifecycle
+  Scenario: db_conn_leak_repeat (data/incidents/db_conn_leak_repeat)
+=================================================================
+
+
+╔══════════════════════════════════════════════════════════╗
+║  🔴 APPROVAL CHECKPOINT — IR-002                         ║
+╠══════════════════════════════════════════════════════════╣
+║  Service:     registration-api
+║  Alert:       registration-api-error-rate-high
+║  Root Cause:  Config change reduced connection pool (98% conf)
+║  Action:      revert_config (Risk: MEDIUM)
+║  Change ID:   CFG-211
+║  Description: Revert configuration change CFG-211 to resto
+║  Blast:       Brief connection reset on target service (~2
+║  💡 Memory:   Approver previously preferred: 'Approved with rolling re'
+╠══════════════════════════════════════════════════════════╣
+║  [A]pprove   [E]dit   [R]eject                            ║
+╚══════════════════════════════════════════════════════════╝
+
+[DEMO] Decision: APPROVE proposed remediation.
+
+=================================================================
+  INCIDENT LIFECYCLE COMPLETED — Status: CLOSED
+=================================================================
+
+[OK] Final Incident Report written to data\incidents\db_conn_leak_repeat\report.md
+
+====================================================================
+  INCIDENT RESOLUTION REPORT — IR-002
+====================================================================
+
+**Service:** registration-api
+**Severity:** P1
+**Status:** FINAL_REPORT
+**Alert:** University registration portal error rate 19.8% (normal <1%). Recurrence of earlier pool exhaustion pattern. Second config change reducing pool size detected.
+**Report Generated:** 2026-11-22T12:36:30Z
+
+── TIMELINE ────────────────────────────────────────────────────────
+  2026-11-22T12:36:29.092530+00:00  [orchestrator] Alert received: registration-api-error-rate-high on registration-api
+  2026-11-22T12:36:29.092614+00:00  [orchestrator] MCP client active: 4 external tools discovered
+  2026-11-22T12:36:29.092630+00:00  [orchestrator] MCP tools selected for incident: ['search_logs', 'query_metrics', 'get_deploy_history', 'apply_fix']
+  2026-11-22T12:36:29.092647+00:00  [orchestrator] Transitioned to INITIALIZE_INCIDENT
+  2026-11-22T12:36:29.094185+00:00  [orchestrator] Memory recall: Matched historical incident IR-001 (revert_config)
+  2026-11-22T12:36:29.094250+00:00  [orchestrator] Transitioned to PARALLEL_INVESTIGATION
+  2026-11-22T12:36:29.129520+00:00  [orchestrator] Investigation completed: logs=True, metrics=True, deploys=True
+  2026-11-22T12:36:29.129557+00:00  [orchestrator] Transitioned to EVIDENCE_FUSION
+  2026-11-22T12:36:29.336202+00:00  [orchestrator] Transitioned to ROOT_CAUSE_ANALYSIS
+  2026-11-22T12:36:29.336224+00:00  [orchestrator] Leading root cause selected: Config change reduced connection pool (confidence 98%)
+  2026-11-22T12:36:29.336234+00:00  [orchestrator] Transitioned to REMEDIATION_PLANNING: Planning attempt #1
+  2026-11-22T12:36:29.336311+00:00  [orchestrator] Transitioned to SANDBOX_VALIDATION
+  2026-11-22T12:36:29.743808+00:00  [orchestrator] Transitioned to AWAITING_HUMAN_APPROVAL
+  2026-11-22T12:36:30.244134+00:00  [orchestrator] Transitioned to APPROVED: Approved by Senior-Engineer
+  2026-11-22T12:36:30.244164+00:00  [orchestrator] Transitioned to SIMULATED_EXECUTION
+  2026-11-22T12:36:30.254124+00:00  [mcp_remediation_executor] Simulated remediation applied: revert_config on registration-api (CFG-211)
+  2026-11-22T12:36:30.254164+00:00  [orchestrator] Transitioned to VERIFICATION
+  2026-11-22T12:36:30.254200+00:00  [orchestrator] Verification result: recovered (error_rate_pct dropped to 0.35 (below recovery threshold of 2.0). Full recovery verified.)
+  2026-11-22T12:36:30.254212+00:00  [orchestrator] Transitioned to RECOVERED
+  2026-11-22T12:36:30.254220+00:00  [orchestrator] Transitioned to FINAL_REPORT
+
+── ROOT CAUSE ANALYSIS ─────────────────────────────────────────────
+  Primary Cause: Config change reduced connection pool (Confidence: 98%)
+  Summary:       Config change reduced connection pool (Confidence: 98%)
+
+  Candidate Hypotheses:
+    - [✓ RANKED (98%)] Config change reduced connection pool
+    - [✓ RANKED (35%)] Traffic spike exceeding database capacity
+    - [✓ RANKED (5%)] Downstream service timeout / payment gateway outage
+    - [✗ ELIMINATED] Bad code deploy introduced connection leak
+        Reason: No deploy occurred in the pre-alert window
+
+── EVIDENCE SUMMARY ────────────────────────────────────────────────
+  • [SUPPORTING] (logs) Log analysis observed 52 errors; dominant signature: 'HikariPool'
+  • [SUPPORTING] (metrics) Metric anomaly detected: error_rate_pct (peak 23.1), cpu_pct (peak 44.6), request_rate_rpm (peak 540.0)
+  • [SUPPORTING] (deploys) Suspect change detected: config_change [CFG-211] at 2026-11-20T14:12:00Z ('Second attempt at pool-size cost optimisation — reduced further to 5 connections.')
+
+── ACTIONS TAKEN & APPROVAL ────────────────────────────────────────
+  Approver: Senior-Engineer (Decision: APPROVED)
+  Decision Notes: Approved with rolling restart constraint
+  Action Executed: revert_config on registration-api [CFG-211]
+  Execution Status: simulated_applied (Operation: 2875600b-20cd-429f-a065-2e0b533e6511)
+
+── VERIFICATION & HEALTH ───────────────────────────────────────────
+  Verdict: RECOVERED
+  Metric Checked: error_rate_pct = 0.35 (Threshold: 2.0)
+  Details: error_rate_pct dropped to 0.35 (below recovery threshold of 2.0). Full recovery verified.
+
+── LESSONS LEARNED & RECOMMENDATIONS ───────────────────────────────
+  1. Introduce automated pre-commit config validation on pool/batch sizes.
+  2. Configure alerting on active connection saturation > 80% to catch leaks early.
+  3. Retain runbook and past approver notes in incident memory for rapid triage.
+
+====================================================================

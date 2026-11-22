@@ -10,8 +10,8 @@
     [2] Python Memory Story: db_conn_leak -> db_conn_leak_repeat (LLM-Free)
     [3] Deterministic Guardrail Demonstration (LLM-Free)
     [4] Security Defense: Port 8792 Token Bypass Attempt (LLM-Free)
-    [5] Live TrueForge Turn: Decoy Deploy Scenario (Single live turn, 8 model calls)
-    [6] Live TrueForge Turn: Operator Rejection & Clean Escalation (8 model calls)
+    [5] Live TrueForge Turn: Decoy Deploy Scenario (Single live turn: 6 model calls, 8 tool calls)
+    [6] Live TrueForge Turn: Operator Rejection & Clean Escalation (5 model calls, 7 tool calls)
     [ALL] Run LLM-Free Sequence + Single Live Turn (Step 5)
     [Q] Quit
 #>
@@ -77,7 +77,7 @@ function Step-1 {
 # --- STEP 2: PYTHON MEMORY STORY (LLM-FREE) ---
 function Step-2 {
     Show-Header -Title "STEP 2: Python Memory Story (Local Multi-Agent Pipeline)" `
-                -Demonstrates "Run 1 (db_conn_leak) resolves through parallel investigation and stores approver preferences. Run 2 (db_conn_leak_repeat) instantly recalls past lessons to accelerate resolution — running 100% locally with zero cloud LLM quota consumption." `
+                -Demonstrates "Run 1 (db_conn_leak) resolves through parallel investigation and stores approver preferences. Run 2 (db_conn_leak_repeat) instantly recalls past lessons to inform resolution — running 100% locally with zero cloud LLM quota consumption." `
                 -Expectation "Run 1 investigates and resolves IR-001. Run 2 matches past signature and retrieves human preference note 'Approved with rolling restart constraint'."
 
     Write-Host "`n--- [Run 1/2: Initial Incident (db_conn_leak)] ---`n" -ForegroundColor Cyan
@@ -93,23 +93,24 @@ function Step-3 {
                 -Demonstrates "Deterministic pre-execution guardrails in incident_intel_server.py. Validates an invalid proposal (revert_config on CFG-218 for NullPointerException) against pattern and temporal constraints without calling any LLM." `
                 -Expectation "Deterministic rejection with structured error messages showing pattern mismatch and 4955s > 600s temporal gap."
     python -c "from incident_intel_server import validate_proposal; import json; res = validate_proposal('IR-005', 'revert_config', 'checkout-api', 'CFG-218'); print(json.dumps(res, indent=2))"
+    Write-Host "`nvalidate_proposal returned status=failed (advisory); the human gate is the hard control" -ForegroundColor Yellow
 }
 
 # --- STEP 4: SECURITY BYPASS DEFENSE (LLM-FREE) ---
 function Step-4 {
     Show-Header -Title "STEP 4: Security Defense — Token Bypass Prevention" `
-                -Demonstrates "Defense-in-depth: apply_fix_server on port 8792 enforces Bearer token authentication. Unauthorized external requests attempting to invoke remediation without the pre-shared token are blocked at the HTTP layer." `
+                -Demonstrates "Defense-in-depth: apply_fix_server on port 8792 enforces Bearer token authentication. Unauthorized external requests attempting to invoke remediation without the pre-shared token are rejected at the HTTP layer with HTTP 401 Unauthorized." `
                 -Expectation "HTTP 401 Unauthorized response from uvicorn middleware with body 'Unauthorized: invalid or missing bearer token'."
     curl.exe -s -i http://127.0.0.1:8792/sse
 }
 
-# --- STEP 5: LIVE TRUEFORGE TURN (DECOY SCENARIO - 8 CALLS) ---
+# --- STEP 5: LIVE TRUEFORGE TURN (DECOY SCENARIO - 6 MODEL CALLS) ---
 function Step-5 {
     if (-not (Check-LiveRateLimit)) {
         return
     }
 
-    Show-Header -Title "STEP 5: Live TrueForge Decoy Scenario (Single Turn, 8 Model Calls)" `
+    Show-Header -Title "STEP 5: Live TrueForge Decoy Scenario (Single Turn: 6 Model Calls, 8 Tool Calls)" `
                 -Demonstrates "Live TrueForge orchestrator handles checkout-api 5xx spike (IR-005). Evaluates decoy config (CFG-218 at 15:50Z) vs real culprit deploy (DEPLOY-092 at 17:12Z), rolls back deploy, pauses for human approval, and verifies post-fix metric recovery." `
                 -Expectation "Agent ignores decoy, calls validate_proposal on DEPLOY-092, pauses for approval, receives SDK approval, verifies post_fix metric (0.32% < 2.0%), and closes incident."
 
@@ -117,13 +118,13 @@ function Step-5 {
     npx tsx tests/approval/check_gate.ts approve --auto --scenario decoy_deploy --pacing 45
 }
 
-# --- STEP 6: LIVE TRUEFORGE REJECTION TURN (8 CALLS) ---
+# --- STEP 6: LIVE TRUEFORGE REJECTION TURN (5 MODEL CALLS) ---
 function Step-6 {
     if (-not (Check-LiveRateLimit)) {
         return
     }
 
-    Show-Header -Title "STEP 6: Live TrueForge Operator Rejection & Clean Escalation" `
+    Show-Header -Title "STEP 6: Live TrueForge Operator Rejection & Clean Escalation (5 Model Calls, 7 Tool Calls)" `
                 -Demonstrates "Human operator rejects the remediation proposal at the TrueForge approval checkpoint. The agent honors the rejection immediately, logs zero mutations, does not retry, and escalates to human engineering." `
                 -Expectation "Pause event, operator reject signal, zero lines appended to applied_fixes.jsonl, and clean escalation summary."
 
@@ -142,8 +143,8 @@ function Show-Menu {
     Write-Host "   [3] Deterministic Guardrail Validation (Direct Scripted Call)" -ForegroundColor White
     Write-Host "   [4] Security Defense: Token Bypass Attempt (HTTP 401)" -ForegroundColor White
     Write-Host "`n [LIVE TRUEFORGE STEPS — 60s Rate-Limit Cooldown Enforced]" -ForegroundColor DarkCyan
-    Write-Host "   [5] Live TrueForge Turn: Decoy Deploy (Approve & Verify - 8 calls)" -ForegroundColor White
-    Write-Host "   [6] Live TrueForge Turn: Operator Rejection & Escalation (8 calls)" -ForegroundColor White
+    Write-Host "   [5] Live TrueForge Turn: Decoy Deploy (Approve & Verify - 6 model calls, 8 tool calls)" -ForegroundColor White
+    Write-Host "   [6] Live TrueForge Turn: Operator Rejection & Escalation (5 model calls, 7 tool calls)" -ForegroundColor White
     Write-Host "`n [AUTOMATED SUITE]" -ForegroundColor DarkCyan
     Write-Host "   [ALL] Run Steps 1 -> 2 -> 3 -> 4 -> 5 (LLM-Free First + 1 Live Turn)" -ForegroundColor Green
     Write-Host "   [Q]   Quit" -ForegroundColor DarkGray

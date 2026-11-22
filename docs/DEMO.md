@@ -25,9 +25,15 @@ To protect against Gemini Free-Tier rate limits (15 RPM / TPM quota), the demons
 - **Command:** `powershell -ExecutionPolicy Bypass -File scripts\demo\run_demo.ps1 -Step 1`
 - **Actual Output:**
   ```text
-  ✅ [BACKUP] Backed up memory.json -> ...\data\backups\memory_backup_<timestamp>.json
-  ✅ [ARCHIVE] Archived <count> fixes to ...\applied_fixes_archive_<timestamp>.jsonl and reset applied_fixes.jsonl
+  ====================================================================
+    Incident Response Demo State Reset 
+  ====================================================================
+  ✅ [BACKUP] Backed up memory.json -> C:\PROJECTS\Incident Response\data\backups\memory_backup_20261122_180601.json
+  ✅ [ARCHIVE] Archived 2 fixes to C:\PROJECTS\Incident Response\data\backups\applied_fixes_archive_20261122_180601.jsonl and reset applied_fixes.jsonl
   ✅ [RESTORE] Restored baseline_memory.json (3 synthetic seed records) -> memory.json
+  ✅ [MOVED] Moved db_conn_leak/report.md -> C:\PROJECTS\Incident Response\data\backups\reports_20261122_180601\db_conn_leak\report.md
+  ✅ [MOVED] Moved db_conn_leak_repeat/report.md -> C:\PROJECTS\Incident Response\data\backups\reports_20261122_180601\db_conn_leak_repeat\report.md
+  
   [DONE] Demo state reset completed successfully.
   ```
 
@@ -36,19 +42,67 @@ To protect against Gemini Free-Tier rate limits (15 RPM / TPM quota), the demons
 - **Actual Output Excerpts:**
   - Run 1 (`db_conn_leak`):
     ```text
-    Leading root cause selected: Config change reduced connection pool (confidence 98%)
+    ╔══════════════════════════════════════════════════════════╗
+    ║  🔴 APPROVAL CHECKPOINT — IR-001                         ║
+    ╠══════════════════════════════════════════════════════════╣
+    ║  Service:     registration-api
+    ║  Alert:       registration-api-error-rate-high
+    ║  Root Cause:  Config change reduced connection pool (98% conf)
+    ║  Action:      revert_config (Risk: MEDIUM)
+    ║  Change ID:   CFG-204
+    ║  Description: Revert configuration change CFG-204 to resto
+    ║  Blast:       Brief connection reset on target service (~2
+    ║  💡 Memory:   Approver previously preferred: 'Approved with rolling re'
+    ╠══════════════════════════════════════════════════════════╣
+    ║  [A]pprove   [E]dit   [R]eject                            ║
+    ╚══════════════════════════════════════════════════════════╝
+    
     [DEMO] Decision: APPROVE proposed remediation.
-    [mcp_remediation_executor] Simulated remediation applied: revert_config on registration-api (CFG-204)
-    Verification result: recovered (error_rate_pct dropped to 0.35 (below recovery threshold of 2.0). Full recovery verified.)
+    
+    =================================================================
+      INCIDENT LIFECYCLE COMPLETED — Status: CLOSED
+    =================================================================
+    
     [OK] Final Incident Report written to data\incidents\db_conn_leak\report.md
     ```
   - Run 2 (`db_conn_leak_repeat`):
     ```text
-    [orchestrator] Memory recall: Matched historical incident HIST-101 (revert_config)
-    Decision Notes: Approved with rolling restart constraint
-    Leading root cause selected: Config change reduced connection pool (confidence 98%)
-    [mcp_remediation_executor] Simulated remediation applied: revert_config on registration-api (CFG-211)
-    Verification result: recovered (error_rate_pct dropped to 0.35...)
+    ╔══════════════════════════════════════════════════════════╗
+    ║  🔴 APPROVAL CHECKPOINT — IR-002                         ║
+    ╠══════════════════════════════════════════════════════════╣
+    ║  Service:     registration-api
+    ║  Alert:       registration-api-error-rate-high
+    ║  Root Cause:  Config change reduced connection pool (98% conf)
+    ║  Action:      revert_config (Risk: MEDIUM)
+    ║  Change ID:   CFG-211
+    ║  Description: Revert configuration change CFG-211 to resto
+    ║  Blast:       Brief connection reset on target service (~2
+    ║  💡 Memory:   Approver previously preferred: 'Approved with rolling re'
+    ╠══════════════════════════════════════════════════════════╣
+    ║  [A]pprove   [E]dit   [R]eject                            ║
+    ╚══════════════════════════════════════════════════════════╝
+    
+    [DEMO] Decision: APPROVE proposed remediation.
+    
+    =================================================================
+      INCIDENT LIFECYCLE COMPLETED — Status: CLOSED
+    =================================================================
+    
+    [OK] Final Incident Report written to data\incidents\db_conn_leak_repeat\report.md
+    
+    ── TIMELINE & ACTIONS EXCERPT ──────────────────────────────────────
+      [orchestrator] Memory recall: Matched historical incident IR-001 (revert_config)
+    
+    ── ACTIONS TAKEN & APPROVAL ────────────────────────────────────────
+      Approver: Senior-Engineer (Decision: APPROVED)
+      Decision Notes: Approved with rolling restart constraint
+      Action Executed: revert_config on registration-api [CFG-211]
+      Execution Status: simulated_applied (Operation: 2875600b-20cd-429f-a065-2e0b533e6511)
+    
+    ── VERIFICATION & HEALTH ───────────────────────────────────────────
+      Verdict: RECOVERED
+      Metric Checked: error_rate_pct = 0.35 (Threshold: 2.0)
+      Details: error_rate_pct dropped to 0.35 (below recovery threshold of 2.0). Full recovery verified.
     ```
 
 ### Step 3: Scripted Deterministic Guardrail Demo (LLM-Free)
@@ -62,12 +116,38 @@ To protect against Gemini Free-Tier rate limits (15 RPM / TPM quota), the demons
       "action": "revert_config",
       "target": "checkout-api",
       "change_id": "CFG-218",
+      "derived_dominant_error": "NullPointerException",
+      "derived_error_onset": "2026-11-20T17:12:35Z",
+      "derived_change_time": "2026-11-20T15:50:00Z",
       "delta_seconds": 4955,
+      "checks": {
+        "change_id_check": {
+          "passes": true,
+          "change_id": "CFG-218",
+          "timestamp": "2026-11-20T15:50:00Z"
+        },
+        "pattern_check": {
+          "passes": false,
+          "match_reason": "Dominant error matched pattern key: 'nullpointerexception'",
+          "allowed_actions": [
+            "rollback_deploy"
+          ]
+        },
+        "onset_check": {
+          "passes": false,
+          "delta_seconds": 4955,
+          "verdict": "Timing gap too large (4955s > 600s); change not causal"
+        }
+      },
+      "summary": "Proposal failed guardrail checks: Pattern mismatch: action 'revert_config' is not sanctioned for dominant error 'NullPointerException'. Allowed actions: ['rollback_deploy']; Temporal mismatch: delta 4955s outside allowable causality window (600s). Change occurred at 2026-11-20T15:50:00Z, error onset at 2026-11-20T17:12:35Z.",
       "failed_reasons": [
         "Pattern mismatch: action 'revert_config' is not sanctioned for dominant error 'NullPointerException'. Allowed actions: ['rollback_deploy']",
         "Temporal mismatch: delta 4955s outside allowable causality window (600s). Change occurred at 2026-11-20T15:50:00Z, error onset at 2026-11-20T17:12:35Z."
-      ]
+      ],
+      "warnings": []
     }
+    
+    validate_proposal returned status=failed (advisory); the human gate is the hard control
     ```
   - Timing check: the change preceded the first error by 4955 s (about 83 minutes), which violates the allowable 600 s causality window.
 
@@ -78,9 +158,11 @@ To protect against Gemini Free-Tier rate limits (15 RPM / TPM quota), the demons
   - Returns:
     ```http
     HTTP/1.1 401 Unauthorized
+    date: Sun, 22 Nov 2026 12:36:44 GMT
     server: uvicorn
     content-type: application/json
-
+    content-length: 58
+    
     {"error": "Unauthorized: invalid or missing bearer token"}
     ```
 

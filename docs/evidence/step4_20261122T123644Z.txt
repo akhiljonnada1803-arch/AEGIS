@@ -1,0 +1,16 @@
+
+ + ========================================================================
+  STEP 4: Security Defense — Token Bypass Prevention
+========================================================================
+💡 WHAT THIS DEMONSTRATES:
+   Defense-in-depth: apply_fix_server on port 8792 enforces Bearer token authentication. Unauthorized external requests attempting to invoke remediation without the pre-shared token are rejected at the HTTP layer with HTTP 401 Unauthorized.
+🎯 WHAT TO EXPECT:
+   HTTP 401 Unauthorized response from uvicorn middleware with body 'Unauthorized: invalid or missing bearer token'.
+
+HTTP/1.1 401 Unauthorized
+date: Sun, 22 Nov 2026 12:36:44 GMT
+server: uvicorn
+content-type: application/json
+content-length: 58
+
+{"error": "Unauthorized: invalid or missing bearer token"}

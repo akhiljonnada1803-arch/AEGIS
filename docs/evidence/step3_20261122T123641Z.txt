@@ -1,0 +1,47 @@
+
+ + ========================================================================
+  STEP 3: Scripted Deterministic Guardrail Demonstration
+========================================================================
+💡 WHAT THIS DEMONSTRATES:
+   Deterministic pre-execution guardrails in incident_intel_server.py. Validates an invalid proposal (revert_config on CFG-218 for NullPointerException) against pattern and temporal constraints without calling any LLM.
+🎯 WHAT TO EXPECT:
+   Deterministic rejection with structured error messages showing pattern mismatch and 4955s > 600s temporal gap.
+
+{
+  "success": true,
+  "status": "failed",
+  "action": "revert_config",
+  "target": "checkout-api",
+  "change_id": "CFG-218",
+  "derived_dominant_error": "NullPointerException",
+  "derived_error_onset": "2026-11-20T17:12:35Z",
+  "derived_change_time": "2026-11-20T15:50:00Z",
+  "delta_seconds": 4955,
+  "checks": {
+    "change_id_check": {
+      "passes": true,
+      "change_id": "CFG-218",
+      "timestamp": "2026-11-20T15:50:00Z"
+    },
+    "pattern_check": {
+      "passes": false,
+      "match_reason": "Dominant error matched pattern key: 'nullpointerexception'",
+      "allowed_actions": [
+        "rollback_deploy"
+      ]
+    },
+    "onset_check": {
+      "passes": false,
+      "delta_seconds": 4955,
+      "verdict": "Timing gap too large (4955s > 600s); change not causal"
+    }
+  },
+  "summary": "Proposal failed guardrail checks: Pattern mismatch: action 'revert_config' is not sanctioned for dominant error 'NullPointerException'. Allowed actions: ['rollback_deploy']; Temporal mismatch: delta 4955s outside allowable causality window (600s). Change occurred at 2026-11-20T15:50:00Z, error onset at 2026-11-20T17:12:35Z.",
+  "failed_reasons": [
+    "Pattern mismatch: action 'revert_config' is not sanctioned for dominant error 'NullPointerException'. Allowed actions: ['rollback_deploy']",
+    "Temporal mismatch: delta 4955s outside allowable causality window (600s). Change occurred at 2026-11-20T15:50:00Z, error onset at 2026-11-20T17:12:35Z."
+  ],
+  "warnings": []
+}
+
+validate_proposal returned status=failed (advisory); the human gate is the hard control

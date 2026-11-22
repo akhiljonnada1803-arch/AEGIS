@@ -1,0 +1,19 @@
+
+ + ========================================================================
+  STEP 1: Reset Demo State & Telemetry Hygiene
+========================================================================
+💡 WHAT THIS DEMONSTRATES:
+   Automatic archiving of applied fixes, restoring clean baseline incident memory, and wiping test artifacts.
+🎯 WHAT TO EXPECT:
+   0 lines in applied_fixes.jsonl, 3 synthetic baseline memory entries restored, and all previous reports archived safely.
+
+====================================================================
+  Incident Response Demo State Reset 
+====================================================================
+✅ [BACKUP] Backed up memory.json -> C:\PROJECTS\Incident Response\data\backups\memory_backup_20261122_180601.json
+✅ [ARCHIVE] Archived 2 fixes to C:\PROJECTS\Incident Response\data\backups\applied_fixes_archive_20261122_180601.jsonl and reset applied_fixes.jsonl
+✅ [RESTORE] Restored baseline_memory.json (3 synthetic seed records) -> memory.json
+✅ [MOVED] Moved db_conn_leak/report.md -> C:\PROJECTS\Incident Response\data\backups\reports_20261122_180601\db_conn_leak\report.md
+✅ [MOVED] Moved db_conn_leak_repeat/report.md -> C:\PROJECTS\Incident Response\data\backups\reports_20261122_180601\db_conn_leak_repeat\report.md
+
+[DONE] Demo state reset completed successfully.
