@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   start_mcp_servers.ps1 - Starts the Incident Response MCP Servers for TrueForge.
 .DESCRIPTION
@@ -28,6 +28,21 @@ if (Test-Path $EnvFile) {
         if (-not [System.Environment]::GetEnvironmentVariable($k, "Process")) {
             [System.Environment]::SetEnvironmentVariable($k, $v, "Process")
         }
+    }
+}
+
+if (-not $Stop -and -not $Status) {
+    $actionsToken = [System.Environment]::GetEnvironmentVariable("ACTIONS_MCP_TOKEN", "Process")
+    $intelToken = [System.Environment]::GetEnvironmentVariable("INTEL_MCP_TOKEN", "Process")
+    $placeholderActions = "your_actions_mcp_token_here"
+    $placeholderIntel = "your_intel_mcp_token_here"
+
+    if ([string]::IsNullOrWhiteSpace($actionsToken) -or $actionsToken -eq $placeholderActions -or
+        [string]::IsNullOrWhiteSpace($intelToken) -or $intelToken -eq $placeholderIntel) {
+        Write-Host "`n[SECURITY ERROR] Cannot start MCP servers:" -ForegroundColor Red
+        Write-Host "  ACTIONS_MCP_TOKEN or INTEL_MCP_TOKEN is unset, empty, or still set to the placeholder in .env.example." -ForegroundColor Red
+        Write-Host "  Please set genuine secret tokens in your .env file or environment before starting servers.`n" -ForegroundColor Yellow
+        exit 1
     }
 }
 

@@ -57,9 +57,14 @@ npx @truefoundry/trueforge
 ```
 
 TrueForge will start and listen on `http://127.0.0.1:8790`. Verify health with:
-```bash
-curl http://127.0.0.1:8790/api/v1/agents
-```
+- **PowerShell**:
+  ```powershell
+  Invoke-RestMethod -Uri "http://127.0.0.1:8790/api/v1/agents" -Method Get
+  ```
+- **Bash / Linux**:
+  ```bash
+  curl http://127.0.0.1:8790/api/v1/agents
+  ```
 *(Verified: returns HTTP 200 with list of agents).*
 
 ---
@@ -128,11 +133,16 @@ python scripts/dev/update_agent_manifest.py
 To create a fresh agent using the manifest template:
 1. Copy `config/trueforge/agent_manifest.json`.
 2. Send a `POST` request to `http://127.0.0.1:8790/api/v1/agents`:
-```bash
-curl -X POST http://127.0.0.1:8790/api/v1/agents \
-  -H "Content-Type: application/json" \
-  -d @config/trueforge/agent_manifest.json
-```
+- **PowerShell**:
+  ```powershell
+  Invoke-RestMethod -Uri "http://127.0.0.1:8790/api/v1/agents" -Method Post -ContentType "application/json" -InFile "config\trueforge\agent_manifest.json"
+  ```
+- **Bash / Linux**:
+  ```bash
+  curl -X POST http://127.0.0.1:8790/api/v1/agents \
+    -H "Content-Type: application/json" \
+    -d @config/trueforge/agent_manifest.json
+  ```
 *(Note: Creating a new agent purely via raw `curl POST` without previous UI project initialization is marked as **not verified**; updating an existing agent via `scripts/dev/update_agent_manifest.py` is fully verified).*
 
 ---
@@ -144,3 +154,4 @@ Verify the entire setup by checking the automated TrueForge approval gate test h
 npx tsx tests/approval/check_gate.ts approve --auto --scenario decoy_deploy
 ```
 *(Verified: triggers turn on port 8790, detects `tool.approval_required` on `apply_fix`, approves, and verifies execution).*
+

@@ -17,7 +17,17 @@ for m in matches:
 
 print("\n=== 2. TRUEFORGE EXISTING SESSIONS AUDIT ===")
 try:
-    url = "http://127.0.0.1:8790/api/v1/sessions?agent_id=01m7wsht671qdme8d3sc9g0px0&limit=10"
+    # Dynamically look up incident-orchestrator agent ID
+    agent_id = "01m7wsht671qdme8d3sc9g0px0"
+    try:
+        ag_data = json.loads(urllib.request.urlopen("http://127.0.0.1:8790/api/v1/agents").read().decode("utf-8")).get("data", [])
+        for ag in ag_data:
+            if ag.get("name") == "incident-orchestrator":
+                agent_id = ag.get("id")
+                break
+    except Exception:
+        pass
+    url = f"http://127.0.0.1:8790/api/v1/sessions?agent_id={agent_id}&limit=10"
     req = urllib.request.urlopen(url)
     data = json.loads(req.read().decode("utf-8"))
     sessions = data.get("data", [])

@@ -1,7 +1,26 @@
 import json
+import sys
 import urllib.request
 
-url = "http://127.0.0.1:8790/api/v1/agents/01m7wsht671qdme8d3sc9g0px0"
+BASE_URL = "http://127.0.0.1:8790"
+
+
+def get_agent_id() -> str:
+    # Accept explicit agent ID from CLI if provided
+    args = [a for a in sys.argv[1:] if not a.startswith("-")]
+    if args:
+        return args[0].strip()
+
+    # Otherwise look up "incident-orchestrator" dynamically by name
+    req = urllib.request.Request(f"{BASE_URL}/api/v1/agents", headers={"Accept": "application/json"})
+    with urllib.request.urlopen(req) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+        agents = data.get("data", [])
+        for ag in agents:
+            if ag.get("name") == "incident-orchestrator":
+                return ag.get("id")
+    raise RuntimeError(f"Could not find agent with name 'incident-orchestrator' on TrueForge at {BASE_URL}")
+
 
 instructions = """You are the Incident Response Orchestrator for an automated Incident Response system.
 
@@ -38,8 +57,7 @@ You receive an alert payload as JSON containing incident_id (or alert_id), servi
 7. Post-Fix Verification & Recovery:
    - After an approved apply_fix, call verify_fix(incident_id=..., operation_id=...) on incident-intel with the returned operation_id.
    - If the verification verdict is "recovered": summarize the remediation result, telemetry verification, and resolution evidence, then close the incident.
-   - If the verification verdict is not recovered ("partially_recovered" or "still_failing"): you may propose ONE different action, which must go through validate_proposal and a new human approval.
-   - After that second attempt, or if any proposal is rejected, escalate immediately to human operators with full evidence."""
+   - If the verification verdict is not recovered ("partially_recovered" or "still_failing"): you may propose ONE different action, which must go through validate_proposal and a new human approval.\n   - After that second attempt, or if any proposal is rejected, escalate immediately to human operators with full evidence."""
 
 payload = {
     "description": "Incident response orchestrator with approval gate, intel guardrails, and MCP tools",
@@ -84,14 +102,34 @@ payload = {
     }
 }
 
-req = urllib.request.Request(
-    url,
-    data=json.dumps(payload).encode("utf-8"),
-    headers={"Content-Type": "application/json"},
-    method="PUT"
-)
-with urllib.request.urlopen(req) as resp:
-    res = json.loads(resp.read().decode("utf-8"))
-    print("Updated manifest successfully:")
-    print("Agent ID:", res.get("data", {}).get("id"))
-    print("Enabled Intel tools:", [s["enable_tools"] for s in res.get("data", {}).get("manifest", {}).get("mcp_servers", []) if s["name"] == "incident-intel"])
+if __name__ == "__main__":
+    agent_id = get_agent_id()
+    print(f"Located agent 'incident-orchestrator' (ID: {agent_id})")
+    url = f"{BASE_URL}/api/v1/agents/{agent_id}"
+
+    # If --verify-only or --get-only passed, perform GET verification only (no PUT)
+    if "--verify-only" in sys.argv or "--get-only" in sys.argv:
+        req = urllib.request.Request(url, headers={"Accept": "application/json"})
+        with urllib.request.urlopen(req) as resp:
+            res = json.loads(resp.read().decode("utf-8"))
+            print(f"GET verification against {url}: HTTP {resp.status}")
+            print("Agent Name:", res.get("data", {}).get("name"))
+            print("Model:", res.get("data", {}).get("manifest", {}).get("model", {}).get("name"))
+            print("Require Approval Tools:", [
+                s.get("require_approval_for_tools")
+                for s in res.get("data", {}).get("manifest", {}).get("mcp_servers", [])
+                if s.get("name") == "incident-actions"
+            ])
+        sys.exit(0)
+
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="PUT"
+    )
+    with urllib.request.urlopen(req) as resp:
+        res = json.loads(resp.read().decode("utf-8"))
+        print("Updated manifest successfully:")
+        print("Agent ID:", res.get("data", {}).get("id"))
+        print("Enabled Intel tools:", [s["enable_tools"] for s in res.get("data", {}).get("manifest", {}).get("mcp_servers", []) if s["name"] == "incident-intel"])

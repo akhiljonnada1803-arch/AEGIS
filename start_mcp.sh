@@ -11,8 +11,13 @@ if [ -z "$ACTIONS_MCP_TOKEN" ] && [ -f "$DIR/.env" ]; then
     set +a
 fi
 
-if [ -z "$ACTIONS_MCP_TOKEN" ]; then
-    echo "ERROR: ACTIONS_MCP_TOKEN is not set. Please set it in your environment or provide a .env file." >&2
+PLACEHOLDER_ACTIONS="your_actions_mcp_token_here"
+PLACEHOLDER_INTEL="your_intel_mcp_token_here"
+
+if [ -z "$ACTIONS_MCP_TOKEN" ] || [ "$ACTIONS_MCP_TOKEN" = "$PLACEHOLDER_ACTIONS" ] || \
+   [ -z "$INTEL_MCP_TOKEN" ] || [ "$INTEL_MCP_TOKEN" = "$PLACEHOLDER_INTEL" ]; then
+    echo "[SECURITY ERROR] Cannot start MCP servers: ACTIONS_MCP_TOKEN or INTEL_MCP_TOKEN is unset, empty, or still set to the placeholder in .env.example." >&2
+    echo "Please set genuine secret tokens in your .env file or environment before starting servers." >&2
     exit 1
 fi
 
