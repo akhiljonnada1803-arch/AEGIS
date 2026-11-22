@@ -63,10 +63,10 @@ Data retrieved directly from TrueForge API endpoints (`GET /api/v1/sessions` and
 | **3** | **"block invalid actions"** | `README.md:68` | `validate_proposal` outputs status `"failed"`; LLM is instructed not to call `apply_fix`. | **Partially verified** (Tool is advisory) | `validate_proposal` is advisory; the human approval gate is the hard control. |
 | **4** | **"5 of 6" / "5 of the 6"** | `PRD Sec 10`; `SUBMISSION_CHECKLIST.md:39` | Manifest has 5 features enabled, but turn transcripts show only 2 exercised by the LLM (`Tool Approval`, `MCP Tools`). | **Contradicted** (if claimed for TrueForge) | The TrueForge agent exercises Tool Approval and MCP tools; the Python pipeline is described separately as the deterministic reference engine and offline fallback. Python features are not counted as TrueForge capabilities. |
 | **5** | **"parallel sub-agents"** | `README.md:28`; `PRD Sec 10` | Python `investigation_coordinator.py` runs a 3-thread pool. TrueForge runs a single orchestrator executing tools sequentially in `main` thread. | **Partially verified** (Python path only) | In the Python pipeline, `investigation_coordinator.py` queries logs, metrics, and deploys across three threads. In TrueForge, the single orchestrator executes tools sequentially. |
-| **6** | **"8 model calls"** | `run_demo.ps1:13`; `docs/DEMO.md:9` | Session `01m81es16bv5dfan2sv1fscgj8` shows 6 model calls and 8 tool calls. Session `01m81efmtg7m3zvvc8m6xp89mf` shows 5 model calls and 7 tool calls. | **Contradicted** | A live turn takes about 6-7 model calls and 8 tool calls, roughly 35-50k input tokens in total (varies by run). |
+| **6** | **"8 model calls"** | `run_demo.ps1:13`; `docs/DEMO.md:9` | Measured stability runs (8 live turns): single-fix turns take 6–7 model calls (~48–60k input tokens); multi-stage re-plan turns take ~10 model calls (~81–90k input tokens). | **Updated** | A live turn takes 6–10 model calls (~48–60k input tokens for single-fix turns; ~81–90k tokens for multi-stage turns), emitting a brief before approval and a 6-section report upon verification. |
 | **7** | **"96/100"** | `docs/SUBMISSION_CHECKLIST.md:92` | Section 5 included numeric self-assessments. | **Removed** | Numeric self-scores removed from checklist; requirements evaluated as Met / Partial / Not met. |
 | **8** | **"accelerat"** | `docs/DEMO.md:14`; `run_demo.ps1:80` | `memory_store.py` matches past incidents and recalls human preference. TrueForge agent only reads baseline records. | **Partially verified** (Python path only) | Python path stores incidents and approver decisions and shows the earlier approver preference on a repeat incident; the TrueForge agent can only read seed memory. |
-| **9** | **"eliminates hallucination" / "catches hallucination"** | `docs/RECORDING.md:52`; `PROJECT_EXPLANATION.md:390` | `validate_proposal` verifies temporal onset ($\le 600\text{s}$) and pattern matching out-of-process. | **Partially verified** (Replaced marketing rhetoric) | In 3 of 3 runs the agent chose the real deploy; the decoy proposal's failure on pattern and timing is shown by a direct `validate_proposal` call; the change preceded errors by +4955s. |
+| **9** | **"eliminates hallucination" / "catches hallucination"** | `docs/RECORDING.md:52`; `PROJECT_EXPLANATION.md:390` | In live decoy runs, the agent selects the real deploy directly without proposing revert_config first. Deterministic validation is shown by a direct `validate_proposal` call; the agent invokes `validate_proposal` as an advisory guardrail (0 skips observed out of 8 stability runs); server-side enforcement on `apply_fix` is not implemented yet. | **Clarified** | In all live test runs the agent chose the real deploy; the decoy proposal's failure on pattern and timing is shown by a direct `validate_proposal` call; the change preceded errors by +4955s. The agent can skip validation; server-side enforcement is not yet implemented. |
 | **10** | **"never breached" / Context Summarization** | `docs/CLAIMS.md:178`; `PRD Sec 10` | `evidence_mcp_server.py:search_logs` aggregates regex counts. Native context compaction never triggered because turn stayed under 8.5k single-call tokens. | **Partially verified** | Evidence tools return aggregated counts and sample lines instead of raw logs; large-log handling is not demonstrated. |
 | **11** | **"guarantee"** | `docs/DEMO.md:77`; `PROJECT_EXPLANATION.md:52` | Scripted and test assertions enforce behavior within test boundaries. | **Partially verified** (Replaced absolute word) | Replaced "guarantee" with factual descriptions of isolated test environments (`APPLIED_FIXES_PATH`) and structural code controls. |
 | **12** | **"enterprise-grade" / "production-grade"** | Demo notes / PRD addenda | System is designed for a simulated hackathon environment with local loopback binding. | **Partially verified** (Replaced marketing rhetoric) | Removed "enterprise-grade" and "production-grade" descriptors; stated explicitly that system operates on synthetic data over loopback services. |
@@ -75,7 +75,7 @@ Data retrieved directly from TrueForge API endpoints (`GET /api/v1/sessions` and
 | **15** | **Post-Fix Verification** | `README.md:128`; `RECORDING.md:88` | `verify_fix` evaluates telemetry using static outcome models in `data/incidents/*/outcomes.json`. | **Verified** | `verify_fix` reads a scripted simulated outcome model. |
 | **16** | **HTTP 401 Enforcement** | `docs/DEMO.md:50`; `apply_fix_server.py:55` | `GET http://127.0.0.1:8792/sse` without Bearer token returns HTTP 401 `{"error": "Unauthorized: invalid or missing bearer token"}`. | **Verified** | The action server enforces pre-shared Bearer tokens on loopback only, returning HTTP 401 if missing or invalid. |
 | **17** | **Zero Ledger Pollution** | `README.md:88` | Pre- and post-test line count of `applied_fixes.jsonl`: 0 lines, SHA-256 hash `E3B0C442...` identical. | **Verified** | Test suite sets `APPLIED_FIXES_PATH` to temporary directories; `applied_fixes.jsonl` remains at 0 records. |
-| **18** | **Automated Test Count** | `README.md:112`; `PROJECT_EXPLANATION.md:588` | `python -m unittest discover` runs exactly 60 tests (28 core + 19 intel + 13 integration). | **Verified** | Exactly 60 automated unit and integration tests passing in ~13 seconds. |
+| **18** | **Automated Test Count** | `README.md:112`; `PROJECT_EXPLANATION.md:588` | `python -m unittest discover` runs exactly 62 tests (28 core + 21 intel + 13 integration). | **Verified** | Exactly 62 automated unit and integration tests passing in ~18 seconds. |
 
 ---
 
@@ -88,7 +88,7 @@ Data retrieved directly from TrueForge API endpoints (`GET /api/v1/sessions` and
 
 ### 2. Memory Improvement on Repeat Incidents
 - **Challenged Claim:** "The TrueForge agent learns from past incidents."
-- **Evidence:** Agent manifest `01m7wsht671qdme8d3sc9g0px0` has `"memory": {"enabled": false}`. `incident-intel` exposes only read-only `recall_similar_incidents`.
+- **Evidence:** Agent manifest `01m7wsht671qdme8d3sc9g0px0` has `"memory": {"enabled": false}`. `incident-intel` exposes five read-only tools: `recall_similar_incidents`, `validate_proposal`, `rank_root_causes`, `get_runbook`, `verify_fix`.
 - **Factual Wording:** Python path stores incidents and approver decisions and shows the earlier approver preference on a repeat incident; the TrueForge agent can only read seed memory.
 
 ### 3. Absolute Security Claims ("un-bypassable")
@@ -98,13 +98,13 @@ Data retrieved directly from TrueForge API endpoints (`GET /api/v1/sessions` and
 
 ### 4. Model Call Counts Per Turn
 - **Challenged Claim:** "A live turn takes 8 model calls."
-- **Evidence:** Real turn data: 6 model calls and 8 tool calls in approve mode; 5 model calls and 7 tool calls in reject mode.
-- **Factual Wording:** About 6-7 model calls and 8 tool calls per live turn, roughly 35-50k input tokens in total (varies by run).
+- **Evidence:** Real turn data from stability runs: 6–7 model calls in single-fix turns; ~10 model calls in multi-stage retry turns.
+- **Factual Wording:** About 6–10 model calls and 8–12 tool calls per live turn, roughly 48–90k input tokens in total depending on whether re-planning occurs.
 
 ### 5. Cumulative Token Usage
 - **Challenged Claim:** "Turn context is ~8,000 tokens."
-- **Evidence:** Single-call context peaks at ~8,282 tokens, but cumulative input tokens across the 6 iterations of turn `01m81es175f76xrmvmptjq7r15` equal 42,717 tokens.
-- **Factual Wording:** Peak single-call context is ~8.3k tokens; cumulative input tokens across all iterations in a turn total 35-50k tokens.
+- **Evidence:** Single-call context peaks at ~8–9k tokens, but cumulative input tokens across iterations in a turn total 48–60k tokens for single-fix and 81–90k tokens for multi-stage turns.
+- **Factual Wording:** Peak single-call context is ~8.5k tokens; cumulative input tokens across all iterations in a turn total 48–90k tokens.
 
 ### 6. Log Compaction
 - **Challenged Claim:** "Context engineering compacts large logs."

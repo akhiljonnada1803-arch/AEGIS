@@ -179,6 +179,7 @@
     validate_proposal returned status=failed (advisory); the human gate is the hard control
     ```
   - Highlight: the change preceded the first error by 4955 s (about 83 minutes), which violates the 600 s causality window.
+  - Note: Deterministic validation is demonstrated here via direct `validate_proposal` call. In live turns the agent calls it as an advisory guardrail (0 skips observed out of 8 runs in stability testing); server-side enforcement on `apply_fix` is not implemented yet.
 - **Narration**:
   > *"Before any remediation reaches a human, deterministic guardrails inspect the proposal. If an LLM considers an unrelated config change, our advisory temporal check detects that the change preceded the first error by 4955 s (about 83 minutes), outside the 600-second window, and returns a failed status with explicit pattern and temporal mismatch reasons."*
 
@@ -188,14 +189,15 @@
 - **Screen**: Split screen: Terminal on left triggering the alert; Browser on right open to TrueForge UI (`http://127.0.0.1:8790`).
 - **Command Executed**:
   ```powershell
-  # Select [5] Live TrueForge Turn: Decoy Deploy (Approve & Verify - 6-7 model calls, 8 tool calls)
+  # Select [5] Live TrueForge Turn: Decoy Deploy (Approve & Verify - 6-7 model calls, 8-9 tool calls, ~50-55k tokens; multi-stage turns ~10 calls, ~85k tokens)
   ```
 - **Visual**:
   1. Terminal sends alert `IR-005` (`checkout-api` error rate spike).
   2. In the TrueForge browser UI, the turn initializes:
-     - Preloaded MCP tools discover logs, metrics, and deploys.
+     - Preloaded MCP tools discover logs, metrics, deploys, and five tools on `incident-intel` (including `rank_root_causes`).
      - Agent investigates, identifies the decoy `CFG-218` but correctly singles out `DEPLOY-092` (v4.12.0) deployed 35 seconds before error onset.
-     - Agent calls `validate_proposal` -> receives `status: "passed"`.
+     - Agent calls `rank_root_causes` and `validate_proposal` -> receives `status: "passed"`.
+     - Agent writes the structured incident brief in chat (Summary, Timeline, Ranked Causes with confidence labels, Proposed Action, Risk & Impact from validate_proposal, Verdict).
   3. Turn enters **PAUSED** state:
      - The TrueForge Human Approval modal pops up on screen displaying:
        - Tool: `incident-actions:apply_fix`
@@ -204,7 +206,7 @@
   5. The turn resumes immediately:
      - `apply_fix` writes exactly 1 record to `applied_fixes.jsonl`.
      - Agent calls `verify_fix` -> metric drops from 24.8% to 0.32% (`recovered`).
-     - Agent outputs final resolution and closes incident.
+     - Agent outputs a complete six-section final report and closes incident.
 - **Narration**:
   > *"Now for the live TrueForge agent. On the right, an alert fires for checkout-api. The agent calls our evidence MCP tools in parallel, spots the real bad deploy while ignoring the decoy, and validates its proposal through the guardrail. At the critical remediation step, TrueForge halts execution. Production is protected behind compulsory Tool Approval. The operator reviews the evidence, clicks Approve in the web UI, and the fix is safely applied. The agent verifies that error rates dropped back to 0.32% and closes the incident."*
 

@@ -6,7 +6,7 @@ This document outlines the **4 to 5 minute live presentation flow** for judges a
 
 ## 1. Demo Schedule & Stage Plan (4–5 Minutes)
 
-To protect against Gemini Free-Tier rate limits (15 RPM / TPM quota), the demonstration strictly front-loads all **LLM-free local architectural steps**, followed by **AT MOST ONE live TrueForge turn** (`decoy_deploy`, which executes about 6-7 model calls and 8 tool calls per live turn, roughly 35-50k input tokens in total).
+To protect against Gemini Free-Tier rate limits (15 RPM / TPM quota), the demonstration strictly front-loads all **LLM-free local architectural steps**, followed by **AT MOST ONE live TrueForge turn** (`decoy_deploy`, which executes 6-7 model calls and 8-9 tool calls, roughly 48-60k input tokens in total; multi-stage re-plan turns execute ~10 calls and 81-90k tokens).
 
 | Time | Step | Action | Command / Target | What to Say (Talk Track) |
 | :--- | :---: | :--- | :--- | :--- |
@@ -14,7 +14,7 @@ To protect against Gemini Free-Tier rate limits (15 RPM / TPM quota), the demons
 | **0:30 - 1:45** | **2** | Python Memory Story | `run_demo.ps1` $\to$ **[2]** | *"Notice that our core Python pipeline runs 100% locally with zero cloud API consumption. In run 1, registration-api experiences a connection pool leak. The agent investigates, plans a fix, and stores the scripted approver's preferences. In run 2, when the issue recurs, the agent recalls past memory and retrieves past constraints."* |
 | **1:45 - 2:30** | **3** | Deterministic Guardrails (LLM-Free) | `run_demo.ps1` $\to$ **[3]** | *"We do not allow LLMs to execute dangerous actions unchecked. Step 3 demonstrates our sandbox guardrails running out-of-process without LLM calls. An invalid proposal is deterministically blocked by pattern mismatch and temporal causality checks."* |
 | **2:30 - 3:00** | **4** | Security Defense: Port 8792 401 | `run_demo.ps1` $\to$ **[4]** | *"Our action server enforces defense-in-depth: port 8792 requires Bearer token authentication. Any attempt to bypass TrueForge and call apply_fix directly without the secret token receives an immediate HTTP 401 Unauthorized."* |
-| **3:00 - 4:15** | **5** | Single Live TrueForge Turn (Decoy) | `run_demo.ps1` $\to$ **[5]** | *"Now we demonstrate the live TrueForge Agent Harness. We run the decoy_deploy scenario (about 6-7 model calls and 8 tool calls per live turn, roughly 35-50k input tokens in total). Notice the telemetry contains a decoy config change 1.5 hours prior. The agent ignores the decoy, correlates logs with DEPLOY-092, validates the rollback, pauses at the human approval checkpoint, and verifies recovery via post-fix metrics."* |
+| **3:00 - 4:15** | **5** | Single Live TrueForge Turn (Decoy) | `run_demo.ps1` $\to$ **[5]** | *"Now we demonstrate the live TrueForge Agent Harness. We run the decoy_deploy scenario (6-7 model calls and 8-9 tool calls, ~48-60k input tokens in total). Notice the telemetry contains a decoy config change 1.5 hours prior. The agent ignores the decoy, correlates logs with DEPLOY-092, validates the rollback, emits a structured brief, pauses at the human approval checkpoint, and verifies recovery via post-fix metrics."* |
 | **4:15 - 5:00** | **—** | Wrap-Up & Evaluation | Review Artifacts | *"We have demonstrated deterministic guardrails, zero-token local memory recall, a bearer token on the loopback-only action server (authentication, not approval), and human-in-the-loop pause gates under TrueForge."* |
 
 ---
@@ -157,6 +157,7 @@ To protect against Gemini Free-Tier rate limits (15 RPM / TPM quota), the demons
     validate_proposal returned status=failed (advisory); the human gate is the hard control
     ```
   - Timing check: the change preceded the first error by 4955 s (about 83 minutes), which violates the allowable 600 s causality window.
+  - Note: Deterministic validation is demonstrated here via a direct `validate_proposal` call. In live turns, the agent calls `validate_proposal` as an advisory guardrail tool before `apply_fix` (0 skips observed out of 8 runs in stability testing); server-side enforcement on `apply_fix` is not implemented yet.
 
 ### Step 4: Security Defense — Port 8792 Token Bypass (LLM-Free)
 - **Command:** `powershell -ExecutionPolicy Bypass -File scripts\demo\run_demo.ps1 -Step 4`
@@ -173,15 +174,18 @@ To protect against Gemini Free-Tier rate limits (15 RPM / TPM quota), the demons
     {"error": "Unauthorized: invalid or missing bearer token"}
     ```
 
-### Step 5: Live TrueForge Decoy Run (Single Turn, ~6-7 Model Calls, 8 Tool Calls)
+### Step 5: Live TrueForge Decoy Run (Single Turn, 6-7 Model Calls, 8-9 Tool Calls, ~50-55k Input Tokens)
 - **Command:** `powershell -ExecutionPolicy Bypass -File scripts\demo\run_demo.ps1 -Step 5`
 - **Expected Output:**
-  - TrueForge agent discovers tools on `incident-evidence`, `incident-intel`, and `incident-actions`.
-  - Investigates `IR-005`. Validates `rollback_deploy` on `DEPLOY-092`.
-  - Pauses turn in `[APPROVAL REQUIRED]` state.
+  - TrueForge agent discovers tools across 3 servers (including five on `incident-intel`: `recall_similar_incidents`, `validate_proposal`, `rank_root_causes`, `get_runbook`, `verify_fix`).
+  - Investigates `IR-005` using `search_logs`, `query_metrics`, and `get_deploy_history`.
+  - Ranks causes using `rank_root_causes` and validates `rollback_deploy` on `DEPLOY-092`.
+  - Emits a structured incident brief directly in chat.
+  - Pauses turn in `[APPROVAL REQUIRED]` state at the native approval gate (`apply_fix`).
   - Auto-approved via TrueForge SDK or manual UI click.
   - Calls `verify_fix(IR-005, operation_id)`.
-  - Metric drops to `0.32%` (verdict: `recovered`). Incident closed.
+  - Metric drops to `0.32%` (verdict: `recovered`).
+  - Outputs a complete six-section final report. Incident closed.
 
 ---
 

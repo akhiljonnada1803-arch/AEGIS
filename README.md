@@ -32,7 +32,7 @@ flowchart TD
     subgraph MCP_SSE_TIER["TrueForge MCP Servers (SSE on 127.0.0.1)"]
         S1["incident-evidence :8791\nsearch_logs, query_metrics, get_deploy_history"]
         S2["incident-actions :8792\napply_fix (Bearer token auth required)"]
-        S3["incident-intel :8793\nrecall, runbook, validate_proposal, verify_fix"]
+        S3["incident-intel :8793\nrecall, runbook, validate_proposal, rank_root_causes, verify_fix"]
     end
 
     subgraph PY_PIPELINE["Deterministic Python Pipeline (CLI & Tests)"]
@@ -178,10 +178,10 @@ powershell -ExecutionPolicy Bypass -File scripts\demo\run_demo.ps1
 
 ## Running Verification Tests
 
-The repository includes a comprehensive 60-test automated suite covering orchestrator logic, intelligence tools, and MCP client RBAC:
+The repository includes a comprehensive 62-test automated suite covering orchestrator logic, intelligence tools, and MCP client RBAC:
 
 ```bash
-# Run all 60 Python unit & integration tests
+# Run all 62 Python unit & integration tests
 python -m unittest discover -s tests -p "test_*.py"
 
 # Run automated TrueForge approval gate tests (requires running TrueForge on :8790)
@@ -204,7 +204,8 @@ For verifiable proof of all claims, raw test runs, and shell captures:
 ## Known Limitations
 
 1. **Simulation Model**: All remediation actions append to `applied_fixes.jsonl`; `verify_fix` reads a scripted simulated outcome model in `data/incidents/*/outcomes.json`.
-2. **Diagnostic Templates**: The Python pipeline diagnostic engine (`evidence_fusion.py`) only defines hypothesis templates for three scenario families (`db_conn_leak`, `bad_deploy`, and `memory_leak`) and escalates on other incident families (for example `decoy_deploy`, `retry_path`).
-3. **Investigation Windows**: The TrueForge evidence tool looks back 240 minutes; the Python deploy analyst uses 30 minutes and can miss slow-onset changes (known limitation, not a design choice).
-4. **Loopback Binding**: MCP servers and TrueForge bind strictly to `127.0.0.1` and are not intended for unauthenticated public network exposure.
-5. **Free-Tier Model Quotas & Calls**: The TrueForge agent runs on `google-gemini/gemini-3-1-flash-lite`. A live turn takes about 6-7 model calls and 8 tool calls, roughly 35-50k input tokens in total (varies by run). Demo scripts enforce a 60-second cooldown between live turns.
+2. **Deterministic Guardrail Scope**: Deterministic validation is shown by a direct `validate_proposal` call before `apply_fix`. On the TrueForge path, the agent calls `validate_proposal` as an advisory guardrail (0 skips observed out of 8 runs in stability testing); server-side enforcement on `apply_fix` is not implemented yet.
+3. **Diagnostic Templates**: The Python pipeline diagnostic engine (`evidence_fusion.py`) defines hypothesis templates for three scenario families (`db_conn_leak`, `bad_deploy`, and `memory_leak`) and exposes them via `rank_root_causes`. For untemplated incident families (`decoy_deploy`, `retry_path`), it returns `templates_available: false` and the agent generates grounded candidate estimates directly.
+4. **Investigation Windows**: The TrueForge evidence tool looks back 240 minutes; the Python deploy analyst uses 30 minutes and can miss slow-onset changes (known limitation, not a design choice).
+5. **Loopback Binding**: MCP servers and TrueForge bind strictly to `127.0.0.1` and are not intended for unauthenticated public network exposure.
+6. **Free-Tier Model Quotas & Measured Turn Cost**: The TrueForge agent runs on `google-gemini/gemini-3-1-flash-lite`. In measured stability runs, single-fix turns take 6–7 model calls and ~48–60k input tokens, while multi-stage re-plan turns take ~10 model calls and ~81–90k input tokens. The agent emits a structured incident brief before pausing at the approval gate, and a six-section final report after verification. Demo scripts enforce a 65-second cooldown between live turns.

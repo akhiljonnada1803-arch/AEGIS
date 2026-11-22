@@ -77,7 +77,7 @@ flowchart TD
     subgraph MCP_TIER["Model Context Protocol (SSE / Loopback)"]
         S1["incident-evidence :8791\nsearch_logs, query_metrics, get_deploy_history"]
         S2["incident-actions :8792\napply_fix (Bearer token auth required)"]
-        S3["incident-intel :8793\nrecall, runbook, validate_proposal, verify_fix"]
+        S3["incident-intel :8793\nrecall, runbook, validate_proposal, rank_root_causes, verify_fix"]
     end
 
     subgraph PY_PIPELINE["Deterministic Python Pipeline (CLI / Tests)"]
@@ -105,9 +105,12 @@ flowchart TD
 ### 1. The TrueForge Path (Autonomous LLM Agent)
 - Runs on the TrueForge Agent Platform hosted at `http://127.0.0.1:8790`.
 - Driven by `google-gemini/gemini-3-1-flash-lite` configured with `reasoning_effort: medium`.
-- Interacts with 3 MCP tool servers registered via SSE transport on ports 8791, 8792, and 8793.
-- When proposing a remediation, the agent calls `validate_proposal` on port 8793 as an advisory deterministic sanity-check.
-- When proposing `apply_fix`, the TrueForge platform suspends the turn in a `paused` state (`tool.approval_required`), requiring explicit human authorization (`allow` or `deny`) via the TrueForge UI or SDK.
+- Interacts with 3 MCP tool servers registered via SSE transport on ports 8791, 8792, and 8793 (including five tools on `incident-intel`: `recall_similar_incidents`, `validate_proposal`, `rank_root_causes`, `get_runbook`, `verify_fix`).
+- In measured stability runs, single-fix turns take 6–7 model calls (~48–60k input tokens), while multi-stage re-plan turns take ~10 model calls (~81–90k input tokens).
+- When proposing a remediation, the agent calls `validate_proposal` on port 8793 as an advisory deterministic sanity-check (0 skips observed out of 8 runs in stability testing; server-side enforcement on `apply_fix` is not implemented yet).
+- Before calling `apply_fix`, the agent outputs a structured incident brief directly in the chat.
+- Calling `apply_fix` triggers the TrueForge platform runtime approval gate (`require_approval_for_tools: ["apply_fix"]`), which suspends the turn in a `paused` state (`tool.approval_required`), requiring human authorization (`allow` or `deny`).
+- Following fix execution and post-fix verification (`verify_fix`), the agent outputs a complete six-section final report.
 - The action server (`apply_fix_server.py`) additionally validates incoming requests against a local Bearer token (`ACTIONS_MCP_TOKEN`).
 
 ### 2. The Python Pipeline Path (Deterministic Core)
@@ -153,7 +156,7 @@ Incident Response/
 │
 ├── evidence_mcp_server.py              ← MCP Server :8791 (search_logs, query_metrics, get_deploy_history)
 ├── apply_fix_server.py                 ← MCP Server :8792 (apply_fix with Bearer auth & allowlists)
-├── incident_intel_server.py            ← MCP Server :8793 (recall, runbook, validate_proposal, verify_fix)
+├── incident_intel_server.py            ← MCP Server :8793 (recall, runbook, validate_proposal, rank_root_causes, verify_fix)
 │
 ├── memory/
 │   ├── memory_store.py                 ← Incident signature similarity & deduplication engine
@@ -192,9 +195,9 @@ Incident Response/
 │   ├── RECORDING.md                    ← 7-shot reference video storyboard
 │   └── PROJECT_EXPLANATION.md          ← This document
 │
-└── tests/                              ← Complete automated test suite (60 tests)
+└── tests/                              ← Complete automated test suite (62 tests)
     ├── test_incident_agent.py          ← 28 core orchestrator & pipeline unit tests
-    ├── test_intel_mcp.py               ← 19 incident-intel MCP tool tests
+    ├── test_intel_mcp.py               ← 21 incident-intel MCP tool tests
     ├── test_mcp_integration.py         ← 13 MCP client, RBAC, schema, and security tests
     └── approval/
         ├── run_alert.ts                ← TrueForge SDK turn runner & event streamer
@@ -563,7 +566,7 @@ The project operates three specialized Model Context Protocol (MCP) servers usin
 |---|:---:|:---:|:---:|---|
 | `incident-evidence` | `8791` | SSE | None (Read-only) | `search_logs`, `query_metrics`, `get_deploy_history` |
 | `incident-actions` | `8792` | SSE | `Bearer <ACTIONS_MCP_TOKEN>` | `apply_fix` |
-| `incident-intel` | `8793` | SSE | `Bearer <ACTIONS_MCP_TOKEN>` | `recall_similar_incidents`, `get_runbook`, `validate_proposal`, `verify_fix` |
+| `incident-intel` | `8793` | SSE | `Bearer <ACTIONS_MCP_TOKEN>` | `recall_similar_incidents`, `get_runbook`, `validate_proposal`, `rank_root_causes`, `verify_fix` |
 
 ---
 
@@ -585,7 +588,7 @@ The repository includes **6 fully specified incident scenarios** under `data/inc
 ## 19. Verification Test Suites
 
 Automated unit and integration tests are executed via `python -m unittest discover -s tests -p "test_*.py"`.
-**Total Test Count:** **60 tests, 0 failures**.
+**Total Test Count:** **62 tests, 0 failures**.
 
 ```
 tests/
@@ -599,11 +602,12 @@ tests/
 │   - Orchestrator happy path, timeout recovery, demo-edit loop, demo-reject escalation
 │   - Unknown incident scenario fallback to escalation
 │
-├── test_intel_mcp.py        (19 Tests)
+├── test_intel_mcp.py        (21 Tests)
 │   - Runbook retrieval, path traversal protection, unknown runbook handling
 │   - Historical memory recall, ambiguous service handling
 │   - validate_proposal: valid db_conn_leak, valid bad_deploy, missing change_id,
-│     inconsistent action, change_id not found, ambiguous service
+│     inconsistent action, change_id not found, ambiguous service, action specifications lookup
+│   - rank_root_causes: diagnostic hypothesis ranking across all 6 scenarios (templated & untemplated)
 │   - Causality window boundary heuristics (300s, 900s, 14400s, 600s)
 │   - verify_fix: correct fix, wrong action, partial fix, missing outcomes, missing file
 │
@@ -705,6 +709,6 @@ Every assertion, file path, line range, and configuration parameter in this docu
 | | [`memory/baseline_memory.json`](memory/baseline_memory.json) | Synthetic records `HIST-101`, `HIST-102`, `HIST-103` |
 | **Section 17: MCP Servers** | [`start_mcp.sh`](start_mcp.sh) | Ports 8791 (evidence), 8792 (actions), 8793 (intel) |
 | **Section 18: Scenarios** | [`data/incidents/*/alert.json`](data/incidents/db_conn_leak/alert.json) | Verified IDs `IR-001` through `IR-006` and services |
-| **Section 19: Test Count** | `python -m unittest discover` | Exactly 60 tests (28 core + 19 intel + 13 integration) |
+| **Section 19: Test Count** | `python -m unittest discover` | Exactly 62 tests (28 core + 21 intel + 13 integration) |
 | **Section 20: TrueForge Agent** | `GET /api/v1/agents/{id}` | Model: `google-gemini/gemini-3-1-flash-lite`, port 8790 |
 
