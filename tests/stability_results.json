@@ -1,0 +1,98 @@
+[
+  {
+    "mode": "approve",
+    "returncode": 0,
+    "action": "rollback_deploy",
+    "target": "checkout-api",
+    "change_id": "DEPLOY-087",
+    "final_status": "done",
+    "delta": 1,
+    "duration_s": 23.2,
+    "raw_stdout": "\n====================================================================\n  HUMAN APPROVAL GATE TEST \u2014 Mode: APPROVE (auto: true)\n====================================================================\n\n[BASELINE] C:\\PROJECTS\\Incident Response\\applied_fixes.jsonl currently has 108 lines.\n[RUN] Running alert investigation turn...\n[INIT] Connecting to TrueForge at http://127.0.0.1:8790\n[APPLIED_FIXES] Initial line count: 108 (C:\\PROJECTS\\Incident Response\\applied_fixes.jsonl)\n[AGENT] Locating 'incident-orchestrator' agent...\n[AGENT] Found 'incident-orchestrator' (ID: 01m7wsht671qdme8d3sc9g0px0)\n[SESSION] Creating session for incident-orchestrator...\n[SESSION] Created session: 01m810tdpffth4ts55z63kzma5\n[TURN] Sending test alert:\n{\n  \"alert_id\": \"INC-001\",\n  \"service\": \"checkout-api\",\n  \"metric\": \"error_rate\",\n  \"value\": 0.18,\n  \"normal\": 0.01,\n  \"fired_at\": \"2026-01-01T09:02:00Z\"\n}\n[STREAM] Streaming execution events...\n[STREAM] Turn initialized: 01m810tdq1ycavmz9yyt8gnq1m\n\n================================================================\n[APPROVAL REQUIRED] Tool: call_tool\n[APPROVAL REQUIRED] Arguments: {\"input\":{\"target\":\"checkout-api\",\"action\":\"rollback_deploy\",\"change_id\":\"DEPLOY-087\",\"reason\":\"Deployment DEPLOY-087 (version v4.11.0) directly correlates with the surge in NullPointerException errors and degraded latency immediately following its deployment at 11:27:00Z.\"},\"tool_name\":\"apply_fix\",\"mcp_server\":\"incident-actions\"}\n[APPROVAL REQUIRED] Tool Call ID: call_10068830593062878657\n[APPROVAL REQUIRED] Thread ID: main\n================================================================\n\n[APPLIED_FIXES] Final line count: 108 (C:\\PROJECTS\\Incident Response\\applied_fixes.jsonl)\n[ACTION] Auto-approving tool call call_10068830593062878657 via SDK...\n[WAIT] Waiting for turn 01m810tdq1ycavmz9yyt8gnq1m to leave 'paused' state...\n[WAIT] Decision received! Processing execution to completion...\n[STATUS] Turn completed with final status: done\n[APPLIED_FIXES] Pre-run lines: 108 | Post-approval lines: 109\n[VERIFY] New record content: {\n  \"operation_id\": \"9c399b54-5385-483f-8d8c-417264274ac3\",\n  \"time\": \"2026-11-22T06:59:25Z\",\n  \"action\": \"rollback_deploy\",\n  \"target\": \"checkout-api\",\n  \"change_id\": \"DEPLOY-087\",\n  \"reason\": \"Deployment DEPLOY-087 (version v4.11.0) directly correlates with the surge in NullPointerException errors and degraded latency immediately following its deployment at 11:27:00Z.\",\n  \"mode\": \"SIMULATION\"\n}\n\n\u2705 [PASS] Mode 'approve' succeeded! Exactly 1 simulated fix appended with action='rollback_deploy', target='checkout-api', and mode='SIMULATION'.\n\n",
+    "run": "approve-1"
+  },
+  {
+    "mode": "approve",
+    "returncode": 1,
+    "action": null,
+    "target": null,
+    "change_id": null,
+    "final_status": "error",
+    "delta": null,
+    "duration_s": 21.6,
+    "raw_stdout": "\n====================================================================\n  HUMAN APPROVAL GATE TEST \u2014 Mode: APPROVE (auto: true)\n====================================================================\n\n[BASELINE] C:\\PROJECTS\\Incident Response\\applied_fixes.jsonl currently has 109 lines.\n[RUN] Running alert investigation turn...\n[INIT] Connecting to TrueForge at http://127.0.0.1:8790\n[APPLIED_FIXES] Initial line count: 109 (C:\\PROJECTS\\Incident Response\\applied_fixes.jsonl)\n[AGENT] Locating 'incident-orchestrator' agent...\n[AGENT] Found 'incident-orchestrator' (ID: 01m7wsht671qdme8d3sc9g0px0)\n[SESSION] Creating session for incident-orchestrator...\n[SESSION] Created session: 01m810va9bdsrgwz2wbswv9zta\n[TURN] Sending test alert:\n{\n  \"alert_id\": \"INC-001\",\n  \"service\": \"checkout-api\",\n  \"metric\": \"error_rate\",\n  \"value\": 0.18,\n  \"normal\": 0.01,\n  \"fired_at\": \"2026-01-01T09:02:00Z\"\n}\n[STREAM] Streaming execution events...\n[STREAM] Turn initialized: 01m810va9t1508mjpfqcgjdwdy\n[STREAM] Turn completed with status: error\n[APPLIED_FIXES] Final line count: 109 (C:\\PROJECTS\\Incident Response\\applied_fixes.jsonl)\n\n\n\u274c [FAIL] Expected turn to pause with 'approval required', but finished with status: error\n",
+    "run": "approve-2"
+  },
+  {
+    "mode": "approve",
+    "returncode": 1,
+    "action": null,
+    "target": null,
+    "change_id": null,
+    "final_status": "error",
+    "delta": null,
+    "duration_s": 11.7,
+    "raw_stdout": "\n====================================================================\n  HUMAN APPROVAL GATE TEST \u2014 Mode: APPROVE (auto: true)\n====================================================================\n\n[BASELINE] C:\\PROJECTS\\Incident Response\\applied_fixes.jsonl currently has 109 lines.\n[RUN] Running alert investigation turn...\n[INIT] Connecting to TrueForge at http://127.0.0.1:8790\n[APPLIED_FIXES] Initial line count: 109 (C:\\PROJECTS\\Incident Response\\applied_fixes.jsonl)\n[AGENT] Locating 'incident-orchestrator' agent...\n[AGENT] Found 'incident-orchestrator' (ID: 01m7wsht671qdme8d3sc9g0px0)\n[SESSION] Creating session for incident-orchestrator...\n[SESSION] Created session: 01m810w7tf5eyysraqn4zjtje7\n[TURN] Sending test alert:\n{\n  \"alert_id\": \"INC-001\",\n  \"service\": \"checkout-api\",\n  \"metric\": \"error_rate\",\n  \"value\": 0.18,\n  \"normal\": 0.01,\n  \"fired_at\": \"2026-01-01T09:02:00Z\"\n}\n[STREAM] Streaming execution events...\n[STREAM] Turn initialized: 01m810w7v3sw1eash0ta5hk7rh\n[STREAM] Turn completed with status: error\n[APPLIED_FIXES] Final line count: 109 (C:\\PROJECTS\\Incident Response\\applied_fixes.jsonl)\n\n\n\u274c [FAIL] Expected turn to pause with 'approval required', but finished with status: error\n",
+    "run": "approve-3"
+  },
+  {
+    "mode": "approve",
+    "returncode": 0,
+    "action": "rollback_deploy",
+    "target": "checkout-api",
+    "change_id": "DEPLOY-087",
+    "final_status": "done",
+    "delta": 1,
+    "duration_s": 15.7,
+    "raw_stdout": "\n====================================================================\n  HUMAN APPROVAL GATE TEST \u2014 Mode: APPROVE (auto: true)\n====================================================================\n\n[BASELINE] C:\\PROJECTS\\Incident Response\\applied_fixes.jsonl currently has 109 lines.\n[RUN] Running alert investigation turn...\n[INIT] Connecting to TrueForge at http://127.0.0.1:8790\n[APPLIED_FIXES] Initial line count: 109 (C:\\PROJECTS\\Incident Response\\applied_fixes.jsonl)\n[AGENT] Locating 'incident-orchestrator' agent...\n[AGENT] Found 'incident-orchestrator' (ID: 01m7wsht671qdme8d3sc9g0px0)\n[SESSION] Creating session for incident-orchestrator...\n[SESSION] Created session: 01m810wpnnzxvsdenz1rm7vqhj\n[TURN] Sending test alert:\n{\n  \"alert_id\": \"INC-001\",\n  \"service\": \"checkout-api\",\n  \"metric\": \"error_rate\",\n  \"value\": 0.18,\n  \"normal\": 0.01,\n  \"fired_at\": \"2026-01-01T09:02:00Z\"\n}\n[STREAM] Streaming execution events...\n[STREAM] Turn initialized: 01m810wpp8pqqxmq7zqjz1s9wp\n\n================================================================\n[APPROVAL REQUIRED] Tool: call_tool\n[APPROVAL REQUIRED] Arguments: {\"mcp_server\":\"incident-actions\",\"input\":{\"action\":\"rollback_deploy\",\"target\":\"checkout-api\",\"reason\":\"The recent deployment DEPLOY-087 introduced a NullPointerException in CartService.java, causing immediate error rate spikes.\",\"change_id\":\"DEPLOY-087\"},\"tool_name\":\"apply_fix\"}\n[APPROVAL REQUIRED] Tool Call ID: call_8002241135357404360\n[APPROVAL REQUIRED] Thread ID: main\n================================================================\n\n[APPLIED_FIXES] Final line count: 109 (C:\\PROJECTS\\Incident Response\\applied_fixes.jsonl)\n[ACTION] Auto-approving tool call call_8002241135357404360 via SDK...\n[WAIT] Waiting for turn 01m810wpp8pqqxmq7zqjz1s9wp to leave 'paused' state...\n[WAIT] Decision received! Processing execution to completion...\n[STATUS] Turn completed with final status: done\n[APPLIED_FIXES] Pre-run lines: 109 | Post-approval lines: 110\n[VERIFY] New record content: {\n  \"operation_id\": \"73583480-9c19-4d56-833c-46434d6e9730\",\n  \"time\": \"2026-11-22T07:00:34Z\",\n  \"action\": \"rollback_deploy\",\n  \"target\": \"checkout-api\",\n  \"change_id\": \"DEPLOY-087\",\n  \"reason\": \"The recent deployment DEPLOY-087 introduced a NullPointerException in CartService.java, causing immediate error rate spikes.\",\n  \"mode\": \"SIMULATION\"\n}\n\n\u2705 [PASS] Mode 'approve' succeeded! Exactly 1 simulated fix appended with action='rollback_deploy', target='checkout-api', and mode='SIMULATION'.\n\n",
+    "run": "approve-4"
+  },
+  {
+    "mode": "approve",
+    "returncode": 0,
+    "action": "rollback_deploy",
+    "target": "checkout-api",
+    "change_id": "DEPLOY-087",
+    "final_status": "done",
+    "delta": 1,
+    "duration_s": 13.1,
+    "raw_stdout": "\n====================================================================\n  HUMAN APPROVAL GATE TEST \u2014 Mode: APPROVE (auto: true)\n====================================================================\n\n[BASELINE] C:\\PROJECTS\\Incident Response\\applied_fixes.jsonl currently has 110 lines.\n[RUN] Running alert investigation turn...\n[INIT] Connecting to TrueForge at http://127.0.0.1:8790\n[APPLIED_FIXES] Initial line count: 110 (C:\\PROJECTS\\Incident Response\\applied_fixes.jsonl)\n[AGENT] Locating 'incident-orchestrator' agent...\n[AGENT] Found 'incident-orchestrator' (ID: 01m7wsht671qdme8d3sc9g0px0)\n[SESSION] Creating session for incident-orchestrator...\n[SESSION] Created session: 01m810xbff2e1vrqm7zdaetqg8\n[TURN] Sending test alert:\n{\n  \"alert_id\": \"INC-001\",\n  \"service\": \"checkout-api\",\n  \"metric\": \"error_rate\",\n  \"value\": 0.18,\n  \"normal\": 0.01,\n  \"fired_at\": \"2026-01-01T09:02:00Z\"\n}\n[STREAM] Streaming execution events...\n[STREAM] Turn initialized: 01m810xbfzjcy27vga7vcet6de\n\n================================================================\n[APPROVAL REQUIRED] Tool: call_tool\n[APPROVAL REQUIRED] Arguments: {\"input\":{\"change_id\":\"DEPLOY-087\",\"target\":\"checkout-api\",\"reason\":\"The new deployment DEPLOY-087 introduced a NullPointerException in CartService.java while processing promotions, consistent with the timing of the error spikes.\",\"action\":\"rollback_deploy\"},\"tool_name\":\"apply_fix\",\"mcp_server\":\"incident-actions\"}\n[APPROVAL REQUIRED] Tool Call ID: call_10969146280536025410\n[APPROVAL REQUIRED] Thread ID: main\n================================================================\n\n[APPLIED_FIXES] Final line count: 110 (C:\\PROJECTS\\Incident Response\\applied_fixes.jsonl)\n[ACTION] Auto-approving tool call call_10969146280536025410 via SDK...\n[WAIT] Waiting for turn 01m810xbfzjcy27vga7vcet6de to leave 'paused' state...\n[WAIT] Decision received! Processing execution to completion...\n[STATUS] Turn completed with final status: done\n[APPLIED_FIXES] Pre-run lines: 110 | Post-approval lines: 111\n[VERIFY] New record content: {\n  \"operation_id\": \"67497752-2d61-4d42-aee7-8762623268aa\",\n  \"time\": \"2026-11-22T07:00:53Z\",\n  \"action\": \"rollback_deploy\",\n  \"target\": \"checkout-api\",\n  \"change_id\": \"DEPLOY-087\",\n  \"reason\": \"The new deployment DEPLOY-087 introduced a NullPointerException in CartService.java while processing promotions, consistent with the timing of the error spikes.\",\n  \"mode\": \"SIMULATION\"\n}\n\n\u2705 [PASS] Mode 'approve' succeeded! Exactly 1 simulated fix appended with action='rollback_deploy', target='checkout-api', and mode='SIMULATION'.\n\n",
+    "run": "approve-5"
+  },
+  {
+    "mode": "reject",
+    "returncode": 1,
+    "action": null,
+    "target": null,
+    "change_id": null,
+    "final_status": "error",
+    "delta": null,
+    "duration_s": 11.6,
+    "raw_stdout": "\n====================================================================\n  HUMAN APPROVAL GATE TEST \u2014 Mode: REJECT (auto: true)\n====================================================================\n\n[BASELINE] C:\\PROJECTS\\Incident Response\\applied_fixes.jsonl currently has 111 lines.\n[RUN] Running alert investigation turn...\n[INIT] Connecting to TrueForge at http://127.0.0.1:8790\n[APPLIED_FIXES] Initial line count: 111 (C:\\PROJECTS\\Incident Response\\applied_fixes.jsonl)\n[AGENT] Locating 'incident-orchestrator' agent...\n[AGENT] Found 'incident-orchestrator' (ID: 01m7wsht671qdme8d3sc9g0px0)\n[SESSION] Creating session for incident-orchestrator...\n[SESSION] Created session: 01m810xy5ebjbevym6a3agz573\n[TURN] Sending test alert:\n{\n  \"alert_id\": \"INC-001\",\n  \"service\": \"checkout-api\",\n  \"metric\": \"error_rate\",\n  \"value\": 0.18,\n  \"normal\": 0.01,\n  \"fired_at\": \"2026-01-01T09:02:00Z\"\n}\n[STREAM] Streaming execution events...\n[STREAM] Turn initialized: 01m810xy5zh49ma30nj5gv30a4\n[STREAM] Turn completed with status: error\n[APPLIED_FIXES] Final line count: 111 (C:\\PROJECTS\\Incident Response\\applied_fixes.jsonl)\n\n\n\u274c [FAIL] Expected turn to pause with 'approval required', but finished with status: error\n",
+    "run": "reject-1"
+  },
+  {
+    "mode": "reject",
+    "returncode": 0,
+    "action": "rollback_deploy",
+    "target": "checkout-api",
+    "change_id": "DEPLOY-087",
+    "final_status": "done",
+    "delta": 0,
+    "duration_s": 17.5,
+    "raw_stdout": "\n====================================================================\n  HUMAN APPROVAL GATE TEST \u2014 Mode: REJECT (auto: true)\n====================================================================\n\n[BASELINE] C:\\PROJECTS\\Incident Response\\applied_fixes.jsonl currently has 111 lines.\n[RUN] Running alert investigation turn...\n[INIT] Connecting to TrueForge at http://127.0.0.1:8790\n[APPLIED_FIXES] Initial line count: 111 (C:\\PROJECTS\\Incident Response\\applied_fixes.jsonl)\n[AGENT] Locating 'incident-orchestrator' agent...\n[AGENT] Found 'incident-orchestrator' (ID: 01m7wsht671qdme8d3sc9g0px0)\n[SESSION] Creating session for incident-orchestrator...\n[SESSION] Created session: 01m810yf9d87jm3mz4f3myqmyw\n[TURN] Sending test alert:\n{\n  \"alert_id\": \"INC-001\",\n  \"service\": \"checkout-api\",\n  \"metric\": \"error_rate\",\n  \"value\": 0.18,\n  \"normal\": 0.01,\n  \"fired_at\": \"2026-01-01T09:02:00Z\"\n}\n[STREAM] Streaming execution events...\n[STREAM] Turn initialized: 01m810yf9xx22am86fxv7jxt56\n\n================================================================\n[APPROVAL REQUIRED] Tool: call_tool\n[APPROVAL REQUIRED] Arguments: {\"input\":{\"action\":\"rollback_deploy\",\"target\":\"checkout-api\",\"change_id\":\"DEPLOY-087\",\"reason\":\"Version v4.11.0 (DEPLOY-087) introduced a NullPointerException and increased 5xx errors shortly after its deployment at 11:27:00Z.\"},\"tool_name\":\"apply_fix\",\"mcp_server\":\"incident-actions\"}\n[APPROVAL REQUIRED] Tool Call ID: call_6523381210452757350\n[APPROVAL REQUIRED] Thread ID: main\n================================================================\n\n[APPLIED_FIXES] Final line count: 111 (C:\\PROJECTS\\Incident Response\\applied_fixes.jsonl)\n[ACTION] Auto-rejecting tool call call_6523381210452757350 via SDK...\n[WAIT] Waiting for turn 01m810yf9xx22am86fxv7jxt56 to leave 'paused' state...\n[WAIT] Decision received! Processing execution to completion...\n[STATUS] Turn completed with final status: done\n[APPLIED_FIXES] Pre-run lines: 111 | Post-rejection lines: 111\n\n\u2705 [PASS] Mode 'reject' succeeded! Zero fixes were applied, and applied_fixes.jsonl remained strictly unchanged at 111 lines.\n\n",
+    "run": "reject-2"
+  },
+  {
+    "mode": "reject",
+    "returncode": 1,
+    "action": null,
+    "target": null,
+    "change_id": null,
+    "final_status": "error",
+    "delta": null,
+    "duration_s": 17.6,
+    "raw_stdout": "\n====================================================================\n  HUMAN APPROVAL GATE TEST \u2014 Mode: REJECT (auto: true)\n====================================================================\n\n[BASELINE] C:\\PROJECTS\\Incident Response\\applied_fixes.jsonl currently has 111 lines.\n[RUN] Running alert investigation turn...\n[INIT] Connecting to TrueForge at http://127.0.0.1:8790\n[APPLIED_FIXES] Initial line count: 111 (C:\\PROJECTS\\Incident Response\\applied_fixes.jsonl)\n[AGENT] Locating 'incident-orchestrator' agent...\n[AGENT] Found 'incident-orchestrator' (ID: 01m7wsht671qdme8d3sc9g0px0)\n[SESSION] Creating session for incident-orchestrator...\n[SESSION] Created session: 01m810z677zmds1v955vpt06jx\n[TURN] Sending test alert:\n{\n  \"alert_id\": \"INC-001\",\n  \"service\": \"checkout-api\",\n  \"metric\": \"error_rate\",\n  \"value\": 0.18,\n  \"normal\": 0.01,\n  \"fired_at\": \"2026-01-01T09:02:00Z\"\n}\n[STREAM] Streaming execution events...\n[STREAM] Turn initialized: 01m810z67qf2tgmkse6ek815tc\n[STREAM] Turn completed with status: error\n[APPLIED_FIXES] Final line count: 111 (C:\\PROJECTS\\Incident Response\\applied_fixes.jsonl)\n\n\n\u274c [FAIL] Expected turn to pause with 'approval required', but finished with status: error\n",
+    "run": "reject-3"
+  }
+]

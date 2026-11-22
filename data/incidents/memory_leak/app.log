@@ -1,0 +1,122 @@
+2026-11-20T14:30:01Z [INFO]  notification-service: Health check OK — mem=60% gc_pause=45ms uptime=16h30m
+2026-11-20T14:30:04Z [INFO]  notification-service: Batch email job started — batch_id=BATCH-7701 recipients=2000 template=semester-registration-reminder
+2026-11-20T14:30:05Z [INFO]  notification-service: Processing email batch BATCH-7701 chunk=1/4 (500 recipients)
+2026-11-20T14:30:08Z [INFO]  notification-service: Email chunk 1/4 sent — BATCH-7701 delivered=499 failed=1
+2026-11-20T14:35:00Z [INFO]  notification-service: Health check OK — mem=61% gc_pause=48ms
+2026-11-20T14:35:03Z [INFO]  notification-service: Processing email batch BATCH-7701 chunk=2/4 (500 recipients)
+2026-11-20T14:35:06Z [INFO]  notification-service: Email chunk 2/4 sent — BATCH-7701 delivered=500 failed=0
+2026-11-20T14:40:00Z [INFO]  notification-service: Health check OK — mem=63% gc_pause=52ms
+2026-11-20T14:40:04Z [INFO]  notification-service: Processing email batch BATCH-7701 chunk=3/4 (500 recipients)
+2026-11-20T14:40:07Z [INFO]  notification-service: Email chunk 3/4 sent — BATCH-7701 delivered=498 failed=2
+2026-11-20T14:45:00Z [INFO]  notification-service: Health check OK — mem=64% gc_pause=55ms
+2026-11-20T14:45:03Z [INFO]  notification-service: Processing email batch BATCH-7701 chunk=4/4 (500 recipients)
+2026-11-20T14:45:06Z [INFO]  notification-service: Email chunk 4/4 sent — BATCH-7701 delivered=499 failed=1 total_delivered=1996
+2026-11-20T14:45:07Z [INFO]  notification-service: Batch BATCH-7701 complete. Total: 2000 sent, 4 failed. Duration=15m3s
+2026-11-20T14:46:00Z [INFO]  notification-service: Batch email job started — batch_id=BATCH-7702 recipients=2000 template=exam-schedule-notification
+2026-11-20T14:46:03Z [INFO]  notification-service: Processing email batch BATCH-7702 chunk=1/4 (500 recipients)
+2026-11-20T14:46:06Z [INFO]  notification-service: Email chunk 1/4 sent — BATCH-7702 delivered=500 failed=0
+2026-11-20T14:50:00Z [INFO]  notification-service: Health check OK — mem=66% gc_pause=61ms
+2026-11-20T14:50:03Z [INFO]  notification-service: Processing email batch BATCH-7702 chunk=2/4 (500 recipients)
+2026-11-20T14:50:08Z [WARN]  notification-service: GC pause exceeded 60ms threshold — pause=68ms heap=66%
+2026-11-20T14:50:09Z [INFO]  notification-service: Email chunk 2/4 sent — BATCH-7702 delivered=499 failed=1
+2026-11-20T14:55:00Z [INFO]  notification-service: Health check OK — mem=67% gc_pause=68ms
+2026-11-20T14:55:03Z [INFO]  notification-service: Processing email batch BATCH-7702 chunk=3/4 (500 recipients)
+2026-11-20T14:55:07Z [WARN]  notification-service: GC pause exceeded 60ms threshold — pause=79ms heap=68%
+2026-11-20T14:55:09Z [INFO]  notification-service: Email chunk 3/4 sent — BATCH-7702 delivered=498 failed=2
+2026-11-20T15:00:00Z [INFO]  notification-service: Health check OK — mem=69% gc_pause=79ms
+2026-11-20T15:00:03Z [INFO]  notification-service: Processing email batch BATCH-7702 chunk=4/4 (500 recipients)
+2026-11-20T15:00:06Z [WARN]  notification-service: GC pause exceeded 60ms threshold — pause=94ms heap=70%
+2026-11-20T15:00:08Z [INFO]  notification-service: Email chunk 4/4 sent — BATCH-7702 delivered=497 failed=3 total_delivered=1994
+2026-11-20T15:00:09Z [INFO]  notification-service: Batch BATCH-7702 complete. Duration=14m9s
+2026-11-20T15:01:00Z [INFO]  notification-service: Batch email job started — batch_id=BATCH-7703 recipients=2000 template=tuition-payment-reminder
+2026-11-20T15:01:04Z [INFO]  notification-service: Processing email batch BATCH-7703 chunk=1/4 (500 recipients)
+2026-11-20T15:05:00Z [INFO]  notification-service: Health check OK — mem=71% gc_pause=94ms
+2026-11-20T15:05:03Z [WARN]  notification-service: GC pause exceeded 60ms threshold — pause=112ms heap=72%
+2026-11-20T15:05:05Z [INFO]  notification-service: Email chunk 1/4 sent — BATCH-7703 delivered=499 failed=1
+2026-11-20T15:05:06Z [INFO]  notification-service: Processing email batch BATCH-7703 chunk=2/4 (500 recipients)
+2026-11-20T15:10:00Z [INFO]  notification-service: Health check OK — mem=72% gc_pause=112ms
+2026-11-20T15:10:04Z [WARN]  notification-service: GC pause exceeded 100ms threshold — pause=138ms heap=74%
+2026-11-20T15:10:06Z [INFO]  notification-service: Email chunk 2/4 sent — BATCH-7703 delivered=497 failed=3
+2026-11-20T15:10:07Z [INFO]  notification-service: Processing email batch BATCH-7703 chunk=3/4 (500 recipients)
+2026-11-20T15:15:00Z [WARN]  notification-service: Health check DEGRADED — mem=74% gc_pause=138ms (high)
+2026-11-20T15:15:03Z [WARN]  notification-service: GC pause exceeded 100ms threshold — pause=167ms heap=76%
+2026-11-20T15:15:06Z [INFO]  notification-service: Email chunk 3/4 sent — BATCH-7703 delivered=496 failed=4
+2026-11-20T15:15:07Z [INFO]  notification-service: Processing email batch BATCH-7703 chunk=4/4 (500 recipients)
+2026-11-20T15:20:00Z [WARN]  notification-service: Health check DEGRADED — mem=75% gc_pause=167ms (high)
+2026-11-20T15:20:03Z [WARN]  notification-service: GC pause exceeded 150ms threshold — pause=205ms heap=77%
+2026-11-20T15:20:06Z [INFO]  notification-service: Email chunk 4/4 sent — BATCH-7703 delivered=491 failed=9 total_delivered=1983
+2026-11-20T15:20:07Z [WARN]  notification-service: Batch BATCH-7703 complete with elevated failure rate. Duration=19m7s
+2026-11-20T15:21:00Z [INFO]  notification-service: Batch email job started — batch_id=BATCH-7704 recipients=2000 template=library-fine-reminder
+2026-11-20T15:25:00Z [WARN]  notification-service: Health check DEGRADED — mem=77% gc_pause=205ms (critical)
+2026-11-20T15:25:04Z [WARN]  notification-service: GC pause exceeded 200ms threshold — pause=251ms heap=79%
+2026-11-20T15:30:00Z [WARN]  notification-service: Health check DEGRADED — mem=79% gc_pause=251ms (critical)
+2026-11-20T15:30:04Z [WARN]  notification-service: GC pause exceeded 200ms threshold — pause=310ms heap=81%
+2026-11-20T15:35:00Z [WARN]  notification-service: Health check DEGRADED — mem=81% gc_pause=310ms (critical)
+2026-11-20T15:35:04Z [WARN]  notification-service: Heap usage exceeding 80% — triggering full GC
+2026-11-20T15:35:05Z [WARN]  notification-service: Full GC completed — freed 320MB pause=398ms remaining_heap=78%
+2026-11-20T15:40:00Z [WARN]  notification-service: Health check DEGRADED — mem=82% gc_pause=398ms (critical)
+2026-11-20T15:40:04Z [WARN]  notification-service: GC pause exceeded 300ms threshold — pause=502ms heap=84%
+2026-11-20T15:40:05Z [WARN]  notification-service: Heap usage exceeding 80% — triggering full GC
+2026-11-20T15:40:06Z [WARN]  notification-service: Full GC completed — freed only 95MB pause=502ms remaining_heap=82% (GC becoming ineffective)
+2026-11-20T15:45:00Z [WARN]  notification-service: Health check DEGRADED — mem=84% gc_pause=502ms (critical)
+2026-11-20T15:45:04Z [WARN]  notification-service: Heap usage exceeding 80% — triggering full GC
+2026-11-20T15:45:05Z [WARN]  notification-service: Full GC completed — freed only 44MB pause=710ms remaining_heap=84% (GC barely effective)
+2026-11-20T15:50:00Z [WARN]  notification-service: Health check DEGRADED — mem=86% gc_pause=710ms (critical)
+2026-11-20T15:50:03Z [WARN]  notification-service: Heap usage exceeding 85% — triggering full GC
+2026-11-20T15:50:04Z [WARN]  notification-service: Full GC completed — freed only 11MB pause=1240ms remaining_heap=86% — GC overhead limit approaching
+2026-11-20T15:55:00Z [ERROR] notification-service: Health check CRITICAL — mem=89% gc_pause=1240ms
+2026-11-20T15:55:03Z [ERROR] notification-service: java.lang.OutOfMemoryError: GC overhead limit exceeded
+	at com.university.notifications.email.TemplateRenderer.render(TemplateRenderer.java:218)
+	at com.university.notifications.email.EmailBatchProcessor.processChunk(EmailBatchProcessor.java:134)
+	at com.university.notifications.BatchJob.run(BatchJob.java:72)
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136)
+2026-11-20T15:55:05Z [ERROR] notification-service: java.lang.OutOfMemoryError: GC overhead limit exceeded
+	at com.university.notifications.email.TemplateRenderer.render(TemplateRenderer.java:218)
+	at com.university.notifications.email.EmailBatchProcessor.processChunk(EmailBatchProcessor.java:134)
+2026-11-20T15:55:07Z [ERROR] notification-service: java.lang.OutOfMemoryError: GC overhead limit exceeded
+	at com.university.notifications.email.TemplateRenderer.render(TemplateRenderer.java:218)
+	at com.university.notifications.email.EmailBatchProcessor.processChunk(EmailBatchProcessor.java:134)
+2026-11-20T16:00:00Z [ERROR] notification-service: Health check CRITICAL — mem=94% gc_pause=3800ms — OOM errors active
+2026-11-20T16:00:02Z [ERROR] notification-service: java.lang.OutOfMemoryError: GC overhead limit exceeded
+	at com.university.notifications.email.TemplateRenderer.render(TemplateRenderer.java:218)
+	at com.university.notifications.email.EmailBatchProcessor.processChunk(EmailBatchProcessor.java:134)
+	at com.university.notifications.BatchJob.run(BatchJob.java:72)
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1136)
+2026-11-20T16:00:04Z [ERROR] notification-service: java.lang.OutOfMemoryError: GC overhead limit exceeded
+	at com.university.notifications.email.TemplateRenderer.render(TemplateRenderer.java:218)
+	at com.university.notifications.email.EmailBatchProcessor.processChunk(EmailBatchProcessor.java:134)
+2026-11-20T16:00:05Z [ERROR] notification-service: java.lang.OutOfMemoryError: GC overhead limit exceeded
+	at com.university.notifications.email.TemplateRenderer.render(TemplateRenderer.java:218)
+	at com.university.notifications.email.EmailBatchProcessor.processChunk(EmailBatchProcessor.java:134)
+2026-11-20T16:00:06Z [ERROR] notification-service: java.lang.OutOfMemoryError: GC overhead limit exceeded
+	at com.university.notifications.email.TemplateRenderer.render(TemplateRenderer.java:218)
+	at com.university.notifications.email.EmailBatchProcessor.processChunk(EmailBatchProcessor.java:134)
+2026-11-20T16:00:07Z [ERROR] notification-service: java.lang.OutOfMemoryError: GC overhead limit exceeded
+	at com.university.notifications.email.TemplateRenderer.render(TemplateRenderer.java:218)
+	at com.university.notifications.email.EmailBatchProcessor.processChunk(EmailBatchProcessor.java:134)
+2026-11-20T16:00:08Z [ERROR] notification-service: Batch BATCH-7704 aborted — OOM during chunk processing. Emails may not have been delivered.
+2026-11-20T16:05:00Z [ERROR] notification-service: Health check CRITICAL — mem=96% gc_pause=5200ms — service unresponsive
+2026-11-20T16:05:02Z [ERROR] notification-service: java.lang.OutOfMemoryError: GC overhead limit exceeded
+	at com.university.notifications.email.TemplateRenderer.render(TemplateRenderer.java:218)
+	at com.university.notifications.email.EmailBatchProcessor.processChunk(EmailBatchProcessor.java:134)
+2026-11-20T16:05:03Z [ERROR] notification-service: java.lang.OutOfMemoryError: GC overhead limit exceeded
+	at com.university.notifications.email.TemplateRenderer.render(TemplateRenderer.java:218)
+	at com.university.notifications.email.EmailBatchProcessor.processChunk(EmailBatchProcessor.java:134)
+2026-11-20T16:05:04Z [ERROR] notification-service: java.lang.OutOfMemoryError: Java heap space
+	at java.base/java.util.Arrays.copyOf(Arrays.java:3236)
+	at java.base/java.util.ArrayList.grow(ArrayList.java:265)
+	at com.university.notifications.email.EmailBatchProcessor.loadRecipients(EmailBatchProcessor.java:98)
+2026-11-20T16:05:05Z [ERROR] notification-service: java.lang.OutOfMemoryError: GC overhead limit exceeded
+	at com.university.notifications.email.TemplateRenderer.render(TemplateRenderer.java:218)
+	at com.university.notifications.email.EmailBatchProcessor.processChunk(EmailBatchProcessor.java:134)
+2026-11-20T16:10:00Z [ERROR] notification-service: Health check CRITICAL — mem=97% gc_pause=8100ms — restart imminent
+2026-11-20T16:10:02Z [ERROR] notification-service: java.lang.OutOfMemoryError: GC overhead limit exceeded
+	at com.university.notifications.email.TemplateRenderer.render(TemplateRenderer.java:218)
+	at com.university.notifications.email.EmailBatchProcessor.processChunk(EmailBatchProcessor.java:134)
+2026-11-20T16:10:03Z [ERROR] notification-service: java.lang.OutOfMemoryError: Java heap space
+	at java.base/java.util.Arrays.copyOf(Arrays.java:3236)
+	at java.base/java.util.ArrayList.grow(ArrayList.java:265)
+	at com.university.notifications.email.EmailBatchProcessor.loadRecipients(EmailBatchProcessor.java:98)
+2026-11-20T16:10:05Z [ERROR] notification-service: JVM is about to terminate due to OutOfMemoryError — triggering shutdown hook
+2026-11-20T16:10:05Z [INFO]  notification-service: Shutdown hook triggered — attempting graceful shutdown
+2026-11-20T16:10:06Z [ERROR] notification-service: Graceful shutdown failed — heap too low to complete — forcing exit

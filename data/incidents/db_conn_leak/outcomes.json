@@ -1,0 +1,28 @@
+{
+  "_comment": "SIMULATED outcome model for incident verification. Maps applied remediation actions to post-fix metric telemetry.",
+  "service": "registration-api",
+  "metric": "error_rate_pct",
+  "threshold": 2.0,
+  "outcomes": [
+    {
+      "action": "revert_config",
+      "change_id": "CFG-204",
+      "post_fix_value": 0.35,
+      "verdict": "recovered",
+      "reasoning": "Reverting CFG-204 restored database connection pool size; error_rate_pct dropped to 0.35% (below recovery threshold of 2.0). Full recovery verified."
+    },
+    {
+      "action": "restart_service",
+      "change_id": "",
+      "post_fix_value": 3.2,
+      "verdict": "partially_recovered",
+      "reasoning": "Service restart temporarily flushed active connections, but pool capacity remains reduced under CFG-204."
+    }
+  ],
+  "default_outcome": {
+    "post_fix_value": 21.3,
+    "verdict": "still_failing",
+    "reasoning": "Applied remediation did not restore database connection pool configuration; pool exhaustion persists."
+  }
+}
+

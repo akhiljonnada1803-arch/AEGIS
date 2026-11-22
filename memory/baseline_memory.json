@@ -1,0 +1,33 @@
+[
+  {
+    "signature": "db_conn_leak auth-gateway error_rate_pct",
+    "incident_id": "HIST-101",
+    "service": "auth-gateway",
+    "top_cause": "Database connection pool exhaustion",
+    "fix_applied": "revert_config",
+    "approver_edit": "Approved with rolling restart constraint",
+    "outcome": "recovered",
+    "timestamp": "2025-10-15T08:30:00Z"
+  },
+  {
+    "signature": "memory_leak billing-service mem_used_pct",
+    "incident_id": "HIST-102",
+    "service": "billing-service",
+    "top_cause": "Application heap memory leak and GC overhead",
+    "fix_applied": "restart_service",
+    "approver_edit": "Approved with rolling restart constraint",
+    "outcome": "recovered",
+    "timestamp": "2025-11-02T14:15:00Z"
+  },
+  {
+    "signature": "bad_deploy order-processor 5xx_rate_pct",
+    "incident_id": "HIST-103",
+    "service": "order-processor",
+    "top_cause": "Defective release introduced runtime NPE",
+    "fix_applied": "rollback_deploy",
+    "approver_edit": "Roll back immediately; verify queue drains cleanly",
+    "outcome": "recovered",
+    "timestamp": "2025-12-01T10:00:00Z"
+  }
+]
+

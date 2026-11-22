@@ -1,0 +1,46 @@
+[
+  {
+    "event_id": "DEPLOY-083",
+    "event_type": "deploy",
+    "service": "inventory-service",
+    "environment": "production",
+    "timestamp": "2026-11-20T08:00:00Z",
+    "deployed_by": "ci-bot",
+    "version": "v1.9.4",
+    "description": "Inventory service: adds low-stock threshold alerts and warehouse routing improvements.",
+    "status": "success",
+    "risk": "low"
+  },
+  {
+    "event_id": "DEPLOY-086",
+    "event_type": "deploy",
+    "service": "payment-gateway-adapter",
+    "environment": "production",
+    "timestamp": "2026-11-20T10:45:00Z",
+    "deployed_by": "ci-bot",
+    "version": "v3.2.0",
+    "description": "Payment gateway adapter: updated Stripe SDK to v12.1, certificate rotation.",
+    "status": "success",
+    "risk": "low"
+  },
+  {
+    "event_id": "DEPLOY-087",
+    "event_type": "deploy",
+    "service": "checkout-api",
+    "environment": "production",
+    "timestamp": "2026-11-20T11:27:00Z",
+    "deployed_by": "ci-bot",
+    "version": "v4.11.0",
+    "git_commit": "a3f92c1",
+    "description": "Checkout API: new promotional discount engine, loyalty points redemption flow, cart merge on login.",
+    "pr_url": "https://github.com/university/checkout-api/pull/312",
+    "status": "success",
+    "risk": "medium",
+    "changed_files": [
+      "src/services/CartService.java",
+      "src/services/DiscountService.java",
+      "src/models/PromoCode.java",
+      "src/controllers/CheckoutController.java"
+    ]
+  }
+]

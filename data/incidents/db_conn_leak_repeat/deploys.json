@@ -1,0 +1,56 @@
+[
+  {
+    "event_id": "CFG-204",
+    "event_type": "config_change",
+    "service": "registration-api",
+    "environment": "production",
+    "timestamp": "2026-11-20T08:58:00Z",
+    "changed_by": "k.sharma@university.edu",
+    "description": "Reduced DB connection pool — reverted after IR-001.",
+    "changes": {
+      "db.pool.max_connections": {
+        "old": 50,
+        "new": 10
+      }
+    },
+    "jira_ticket": "OPS-1142",
+    "status": "reverted",
+    "risk": "high"
+  },
+  {
+    "event_id": "CFG-209",
+    "event_type": "config_change",
+    "service": "registration-api",
+    "environment": "production",
+    "timestamp": "2026-11-20T09:45:00Z",
+    "changed_by": "ops-automation",
+    "description": "Revert CFG-204: restored db.pool.max_connections to 50 following IR-001 resolution.",
+    "changes": {
+      "db.pool.max_connections": {
+        "old": 10,
+        "new": 50
+      }
+    },
+    "jira_ticket": "OPS-1143",
+    "status": "applied",
+    "risk": "low"
+  },
+  {
+    "event_id": "CFG-211",
+    "event_type": "config_change",
+    "service": "registration-api",
+    "environment": "production",
+    "timestamp": "2026-11-20T14:12:00Z",
+    "changed_by": "m.patel@university.edu",
+    "description": "Second attempt at pool-size cost optimisation — reduced further to 5 connections.",
+    "changes": {
+      "db.pool.max_connections": {
+        "old": 50,
+        "new": 5
+      }
+    },
+    "jira_ticket": "OPS-1148",
+    "status": "applied",
+    "risk": "critical"
+  }
+]

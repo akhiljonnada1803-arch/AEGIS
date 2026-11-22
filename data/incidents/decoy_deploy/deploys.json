@@ -1,0 +1,34 @@
+[
+  {
+    "event_id": "CFG-218",
+    "event_type": "config_change",
+    "service": "checkout-api",
+    "environment": "production",
+    "timestamp": "2026-11-20T15:50:00Z",
+    "changed_by": "payment-platform-team",
+    "description": "Tuned payment gateway client connection timeout from 5000ms to 2500ms and adjusted retry backoff for partner integration.",
+    "changes": {
+      "payment.client.timeout.ms": {
+        "old": 5000,
+        "new": 2500
+      }
+    },
+    "jira_ticket": "PAY-882",
+    "status": "applied",
+    "risk": "medium"
+  },
+  {
+    "event_id": "DEPLOY-092",
+    "event_type": "deploy",
+    "service": "checkout-api",
+    "environment": "production",
+    "timestamp": "2026-11-20T17:12:00Z",
+    "deployed_by": "ci-bot",
+    "version": "v4.12.0",
+    "description": "Checkout service release: enhanced promotional coupon calculation and payment session handling.",
+    "jira_ticket": "CHK-4102",
+    "status": "success",
+    "risk": "medium"
+  }
+]
+

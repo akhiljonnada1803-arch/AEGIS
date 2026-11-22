@@ -1,0 +1,35 @@
+{
+  "_comment": "SIMULATED outcome model for incident verification. Maps applied remediation actions to post-fix metric telemetry.",
+  "service": "notification-service",
+  "metric": "mem_used_pct",
+  "threshold": 80.0,
+  "outcomes": [
+    {
+      "action": "restart_service",
+      "change_id": "",
+      "post_fix_value": 42.0,
+      "verdict": "recovered",
+      "reasoning": "Restarting notification-service released all leaked JVM heap space; mem_used_pct dropped to 42.0% (below recovery threshold of 80.0). Full recovery verified."
+    },
+    {
+      "action": "restart_service",
+      "change_id": "CFG-207",
+      "post_fix_value": 42.0,
+      "verdict": "recovered",
+      "reasoning": "Restarting notification-service released all leaked JVM heap space; mem_used_pct dropped to 42.0% (below recovery threshold of 80.0). Full recovery verified."
+    },
+    {
+      "action": "scale_down",
+      "change_id": "",
+      "post_fix_value": 75.0,
+      "verdict": "partially_recovered",
+      "reasoning": "Scaling down throughput alleviated GC pressure partially to 75.0%, but heap leak remains unmitigated."
+    }
+  ],
+  "default_outcome": {
+    "post_fix_value": 94.1,
+    "verdict": "still_failing",
+    "reasoning": "Applied remediation did not release accumulated heap allocations; OutOfMemoryError continues."
+  }
+}
+

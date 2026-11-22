@@ -1,0 +1,44 @@
+[
+  {
+    "event_id": "DEPLOY-071",
+    "event_type": "deploy",
+    "service": "registration-api",
+    "environment": "production",
+    "timestamp": "2026-11-18T10:15:00Z",
+    "deployed_by": "ci-bot",
+    "version": "v2.14.1",
+    "description": "Routine release: add bulk-enroll endpoint, minor UI copy fixes.",
+    "status": "success",
+    "risk": "low"
+  },
+  {
+    "event_id": "MON-AGT-019",
+    "event_type": "agent_update",
+    "service": "monitoring-agent",
+    "environment": "production",
+    "timestamp": "2026-11-20T03:00:00Z",
+    "deployed_by": "ops-automation",
+    "version": "v3.9.0",
+    "description": "Scheduled monitoring agent upgrade to v3.9.0 — adds OTLP trace export support.",
+    "status": "success",
+    "risk": "low"
+  },
+  {
+    "event_id": "CFG-204",
+    "event_type": "config_change",
+    "service": "registration-api",
+    "environment": "production",
+    "timestamp": "2026-11-20T08:58:00Z",
+    "changed_by": "k.sharma@university.edu",
+    "description": "Reduced DB connection pool size for cost optimisation trial.",
+    "changes": {
+      "db.pool.max_connections": {
+        "old": 50,
+        "new": 10
+      }
+    },
+    "jira_ticket": "OPS-1142",
+    "status": "applied",
+    "risk": "high"
+  }
+]

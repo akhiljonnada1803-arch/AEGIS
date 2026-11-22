@@ -1,0 +1,11 @@
+{
+  "incident_id": "IR-004",
+  "alert_name": "notification-service-memory-critical",
+  "service": "notification-service",
+  "severity": "P2",
+  "triggered_at": "2026-11-20T16:00:00Z",
+  "metric": "mem_used_pct",
+  "value": 94.1,
+  "threshold": 90.0,
+  "description": "notification-service heap memory at 94.1%, GC overhead limit exceeded. No deploy in the past 2 hours. Gradual memory growth observed since 14:30. OOM errors beginning. Service restart required."
+}

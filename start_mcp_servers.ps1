@@ -1,0 +1,108 @@
+<#
+.SYNOPSIS
+  start_mcp_servers.ps1 - Starts the Incident Response MCP Servers for TrueForge.
+.DESCRIPTION
+  Launches:
+    - evidence_mcp_server.py via SSE transport on 127.0.0.1:8791
+    - apply_fix_server.py via SSE transport on 127.0.0.1:8792
+    - incident_intel_server.py via SSE transport on 127.0.0.1:8793
+#>
+
+[CmdletBinding()]
+param(
+    [switch]$Stop,
+    [switch]$Status
+)
+
+$RootDir = $PSScriptRoot
+if (-not $RootDir) {
+    $RootDir = Get-Location
+}
+
+# Load .env if present
+$EnvFile = Join-Path $RootDir ".env"
+if (Test-Path $EnvFile) {
+    Get-Content $EnvFile | Where-Object { $_ -match '^\s*([^#=]+)\s*=\s*(.*)\s*$' } | ForEach-Object {
+        $k = $matches[1].Trim()
+        $v = $matches[2].Trim()
+        if (-not [System.Environment]::GetEnvironmentVariable($k, "Process")) {
+            [System.Environment]::SetEnvironmentVariable($k, $v, "Process")
+        }
+    }
+}
+
+$EvidenceScript = Join-Path $RootDir "evidence_mcp_server.py"
+$ActionsScript = Join-Path $RootDir "apply_fix_server.py"
+$IntelScript = Join-Path $RootDir "incident_intel_server.py"
+
+function Stop-ExistingServers {
+    Write-Host "[STOP] Stopping existing MCP server processes..." -ForegroundColor Yellow
+    Get-CimInstance Win32_Process | Where-Object {
+        $_.Name -like "*python*" -and ($_.CommandLine -match "evidence_mcp_server\.py" -or $_.CommandLine -match "apply_fix_server\.py" -or $_.CommandLine -match "incident_intel_server\.py")
+    } | ForEach-Object {
+        Write-Host "  Stopping Windows PID $($_.ProcessId): $($_.Name)" -ForegroundColor Gray
+        Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+
+    # Also clean up any WSL background instances and ports if WSL is available
+    try {
+        wsl bash -c "pkill -9 -f 'evidence_mcp_server.py|apply_fix_server.py|incident_intel_server.py' 2>/dev/null || true; fuser -k -9 8791/tcp 8792/tcp 8793/tcp 2>/dev/null || true" | Out-Null
+    } catch {}
+}
+
+if ($Stop) {
+    Stop-ExistingServers
+    Write-Host "[DONE] All MCP servers stopped." -ForegroundColor Green
+    exit 0
+}
+
+if ($Status) {
+    Write-Host "[STATUS] Checking MCP Server processes..." -ForegroundColor Cyan
+    $procs = Get-CimInstance Win32_Process | Where-Object {
+        $_.Name -like "*python*" -and ($_.CommandLine -match "evidence_mcp_server\.py" -or $_.CommandLine -match "apply_fix_server\.py" -or $_.CommandLine -match "incident_intel_server\.py")
+    }
+    if ($procs) {
+        $procs | Select-Object ProcessId, CommandLine | Format-Table -AutoSize
+    }
+    $wsl = wsl bash -c "ps -ef | grep -E 'evidence_mcp_server|apply_fix_server|incident_intel_server' | grep -v grep"
+    if ($wsl) {
+        Write-Host "WSL Background Processes:" -ForegroundColor Cyan
+        Write-Host $wsl
+    }
+    if (-not $procs -and -not $wsl) {
+        Write-Host "No active MCP servers found." -ForegroundColor DarkYellow
+    }
+    exit 0
+}
+
+Stop-ExistingServers
+
+Write-Host "[START] Launching Incident Evidence Server (SSE on 127.0.0.1:8791)..." -ForegroundColor Cyan
+Write-Host "[START] Launching Incident Actions Server (SSE on 127.0.0.1:8792)..." -ForegroundColor Cyan
+Write-Host "[START] Launching Incident Intel Server (SSE on 127.0.0.1:8793)..." -ForegroundColor Cyan
+
+# Launch using setsid in WSL to ensure direct loopback binding and daemon persistence for TrueForge
+$actionsToken = $env:ACTIONS_MCP_TOKEN
+$intelToken = $env:INTEL_MCP_TOKEN
+if (-not $intelToken) { $intelToken = $actionsToken }
+
+if ($actionsToken) {
+    wsl --cd "$RootDir" bash -c "export ACTIONS_MCP_TOKEN='$actionsToken'; export INTEL_MCP_TOKEN='$intelToken'; bash start_mcp.sh"
+} else {
+    wsl --cd "$RootDir" bash start_mcp.sh
+}
+
+Start-Sleep -Seconds 2
+
+# Verify processes
+$wslProcs = wsl bash -c "ps -ef | grep -E 'evidence_mcp_server|apply_fix_server|incident_intel_server' | grep -v grep"
+
+if ($wslProcs) {
+    Write-Host "`n✅ MCP Servers started successfully!" -ForegroundColor Green
+    Write-Host "  - evidence_mcp_server on http://127.0.0.1:8791/sse"
+    Write-Host "  - apply_fix_server    on http://127.0.0.1:8792/sse"
+    Write-Host "  - incident_intel_server on http://127.0.0.1:8793/sse"
+    Write-Host $wslProcs
+} else {
+    Write-Error "Failed to start one or more MCP servers."
+}

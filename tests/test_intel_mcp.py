@@ -1,0 +1,291 @@
+"""
+tests/test_intel_mcp.py — Unit tests for the Incident Intel Guardrail MCP Server.
+
+Validates:
+1. recall_similar_incidents:
+   - Valid scenario recall
+   - Unknown incident handling
+   - Ambiguous service error
+2. validate_proposal:
+   - Valid proposal passing all checks
+   - Missing change_id on config/deploy action
+   - Inconsistent proposal (e.g. revert_config for NullPointerException deploy incident)
+   - Change ID not found in deploys.json
+   - Ambiguous service error
+3. get_runbook:
+   - Valid runbook retrieval
+   - Path-traversal rejection
+   - Unknown pattern error
+"""
+
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from incident_intel_server import (
+    recall_similar_incidents,
+    validate_proposal,
+    get_runbook,
+    verify_fix,
+)
+from state import (
+    get_causality_window_seconds,
+    ONSET_WINDOW_DEPLOY_EXCEPTION_SECONDS,
+    ONSET_WINDOW_CONFIG_POOL_SECONDS,
+    ONSET_WINDOW_CONFIG_MEMORY_SECONDS,
+    ONSET_WINDOW_DEFAULT_SECONDS,
+)
+
+
+class TestIncidentIntelServer(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp_dir = tempfile.mkdtemp(prefix="intel_test_")
+        cls.test_mem_file = Path(cls.temp_dir) / "test_memory.json"
+        test_records = [
+            {
+                "signature": "db_conn_leak registration-api error_rate_pct",
+                "incident_id": "IR-001",
+                "top_cause": "Config change reduced connection pool",
+                "fix_applied": "revert_config",
+                "approver_edit": "Approved with rolling restart constraint",
+                "outcome": "recovered",
+                "service": "registration-api",
+                "timestamp": "2026-11-22T07:39:53.308414+00:00",
+            }
+        ]
+        with open(cls.test_mem_file, "w", encoding="utf-8") as f:
+            json.dump(test_records, f)
+        os.environ["MEMORY_STORE_PATH"] = str(cls.test_mem_file)
+
+        cls.test_fixes_file = Path(cls.temp_dir) / "test_applied_fixes.jsonl"
+        test_applied = [
+            {"operation_id": "op-correct-deploy", "action": "rollback_deploy", "target": "checkout-api", "change_id": "DEPLOY-087", "mode": "SIMULATION"},
+            {"operation_id": "op-wrong-deploy", "action": "scale_down", "target": "checkout-api", "change_id": "", "mode": "SIMULATION"},
+            {"operation_id": "op-partial-deploy", "action": "restart_service", "target": "checkout-api", "change_id": "", "mode": "SIMULATION"},
+            {"operation_id": "op-correct-config", "action": "revert_config", "target": "registration-api", "change_id": "CFG-204", "mode": "SIMULATION"}
+        ]
+        with open(cls.test_fixes_file, "w", encoding="utf-8") as f:
+            for item in test_applied:
+                f.write(json.dumps(item) + "\n")
+        os.environ["APPLIED_FIXES_PATH"] = str(cls.test_fixes_file)
+
+    @classmethod
+    def tearDownClass(cls):
+        os.environ.pop("MEMORY_STORE_PATH", None)
+        os.environ.pop("APPLIED_FIXES_PATH", None)
+        shutil.rmtree(cls.temp_dir, ignore_errors=True)
+
+    # 1. recall_similar_incidents tests
+    def test_recall_valid_scenario(self):
+        res = recall_similar_incidents("db_conn_leak")
+        self.assertTrue(res.get("success"), f"Expected success: {res}")
+        self.assertTrue(res.get("match_found"))
+        self.assertIn("fix_applied", res)
+        self.assertIn("similarity_score", res)
+        self.assertGreaterEqual(res["similarity_score"], 0.45)
+
+    def test_recall_unknown_incident(self):
+        res = recall_similar_incidents("non_existent_incident_xyz")
+        self.assertFalse(res.get("success"))
+        self.assertIn("Incident not found", res.get("error", ""))
+
+    def test_recall_ambiguous_service(self):
+        res = recall_similar_incidents("registration-api")
+        self.assertFalse(res.get("success"))
+        self.assertIn("Ambiguous service", res.get("error", ""))
+
+    # 2. validate_proposal tests
+    def test_validate_proposal_valid_bad_deploy(self):
+        res = validate_proposal(
+            incident_id="bad_deploy",
+            action="rollback_deploy",
+            target="checkout-api",
+            change_id="DEPLOY-087",
+        )
+        self.assertTrue(res.get("success"), f"Validation failed: {res}")
+        self.assertEqual(res.get("status"), "passed")
+        self.assertEqual(res.get("derived_dominant_error"), "NullPointerException")
+        self.assertIsNotNone(res.get("delta_seconds"))
+
+    def test_validate_proposal_valid_db_conn_leak(self):
+        res = validate_proposal(
+            incident_id="db_conn_leak",
+            action="revert_config",
+            target="registration-api",
+            change_id="CFG-204",
+        )
+        self.assertTrue(res.get("success"), f"Validation failed: {res}")
+        self.assertEqual(res.get("status"), "passed")
+        self.assertEqual(res.get("derived_dominant_error"), "HikariPool")
+
+    def test_validate_proposal_missing_change_id(self):
+        res = validate_proposal(
+            incident_id="bad_deploy",
+            action="rollback_deploy",
+            target="checkout-api",
+            change_id="",  # missing
+        )
+        self.assertTrue(res.get("success"))
+        self.assertEqual(res.get("status"), "failed")
+        self.assertTrue(
+            any("requires a change_id" in r for r in res.get("failed_reasons", []))
+        )
+
+    def test_validate_proposal_change_id_not_found(self):
+        res = validate_proposal(
+            incident_id="bad_deploy",
+            action="rollback_deploy",
+            target="checkout-api",
+            change_id="NON_EXISTENT_DEPLOY_999",
+        )
+        self.assertTrue(res.get("success"))
+        self.assertEqual(res.get("status"), "failed")
+        self.assertTrue(
+            any("not found in incident" in r for r in res.get("failed_reasons", []))
+        )
+
+    def test_validate_proposal_inconsistent_action(self):
+        # Proposing revert_config for a NullPointerException deploy outage
+        res = validate_proposal(
+            incident_id="bad_deploy",
+            action="revert_config",
+            target="checkout-api",
+            change_id="DEPLOY-087",
+        )
+        self.assertTrue(res.get("success"))
+        self.assertEqual(res.get("status"), "failed")
+        self.assertTrue(
+            any("Pattern mismatch" in r for r in res.get("failed_reasons", []))
+        )
+
+    def test_validate_proposal_ambiguous_service(self):
+        res = validate_proposal(
+            incident_id="registration-api",
+            action="revert_config",
+            target="registration-api",
+            change_id="CFG-204",
+        )
+        self.assertFalse(res.get("success"))
+        self.assertIn("Ambiguous service", res.get("error", ""))
+
+    # 3. get_runbook tests
+    def test_get_runbook_valid(self):
+        res = get_runbook("bad_deploy")
+        self.assertTrue(res.get("success"))
+        self.assertEqual(res.get("runbook"), "SKILL_bad_deploy.md")
+        self.assertIn("# Runbook: Bad Code Deploy", res.get("content", ""))
+
+        res_npe = get_runbook("NullPointerException")
+        self.assertTrue(res_npe.get("success"))
+        self.assertEqual(res_npe.get("runbook"), "SKILL_bad_deploy.md")
+
+    def test_get_runbook_path_traversal(self):
+        res = get_runbook("../../etc/passwd")
+        self.assertFalse(res.get("success"))
+        self.assertIn("Path traversal rejected", res.get("error", ""))
+
+        res_win = get_runbook("..\\..\\Windows\\System32")
+        self.assertFalse(res_win.get("success"))
+        self.assertIn("Path traversal rejected", res_win.get("error", ""))
+
+    def test_get_runbook_unknown(self):
+        res = get_runbook("completely_unknown_pattern_12345")
+        self.assertFalse(res.get("success"))
+        self.assertIn("No runbook found", res.get("error", ""))
+
+    # 4. verify_fix tests (Part B)
+    def test_verify_fix_unknown_operation_id(self):
+        res = verify_fix("bad_deploy", "non_existent_op_uuid_12345")
+        self.assertFalse(res.get("success"))
+        self.assertIn("Operation ID not found", res.get("error", ""))
+
+    def test_verify_fix_correct(self):
+        res = verify_fix("bad_deploy", "op-correct-deploy")
+        self.assertTrue(res.get("success"))
+        self.assertEqual(res.get("verdict"), "recovered")
+        self.assertEqual(res.get("post_fix_value"), 0.35)
+        self.assertLess(res.get("post_fix_value"), res.get("threshold"))
+
+    def test_verify_fix_wrong(self):
+        res = verify_fix("bad_deploy", "op-wrong-deploy")
+        self.assertTrue(res.get("success"))
+        self.assertEqual(res.get("verdict"), "still_failing")
+        self.assertGreater(res.get("post_fix_value"), res.get("threshold"))
+
+    def test_verify_fix_partial(self):
+        res = verify_fix("bad_deploy", "op-partial-deploy")
+        self.assertTrue(res.get("success"))
+        self.assertEqual(res.get("verdict"), "partially_recovered")
+
+    def test_verify_fix_missing_outcomes(self):
+        # Point to a temporary valid scenario directory without outcomes.json
+        empty_dir = Path(self.temp_dir) / "empty_scenario"
+        empty_dir.mkdir(parents=True, exist_ok=True)
+        with open(empty_dir / "alert.json", "w", encoding="utf-8") as f:
+            json.dump({"incident_id": "TEST-NO-OUTCOMES", "service": "checkout-api"}, f)
+        res = verify_fix(str(empty_dir), "op-correct-deploy")
+        self.assertFalse(res.get("success"))
+        self.assertIn("Outcomes model file missing", res.get("error", ""))
+
+    def test_verify_fix_no_file_written(self):
+        # Ensure verify_fix is strictly read-only: records file hashes before and after
+        outcomes_p = Path("data/incidents/bad_deploy/outcomes.json")
+        h_before = outcomes_p.read_bytes()
+        fixes_before = self.test_fixes_file.read_bytes()
+
+        res = verify_fix("bad_deploy", "op-correct-deploy")
+        self.assertTrue(res.get("success"))
+
+        self.assertEqual(outcomes_p.read_bytes(), h_before)
+        self.assertEqual(self.test_fixes_file.read_bytes(), fixes_before)
+
+    # 5. Onset Window Heuristics Boundary Tests (Part D)
+    def test_window_heuristic_boundaries(self):
+        # (a) deploy + exception: 300s
+        self.assertEqual(
+            get_causality_window_seconds("deploy", "NullPointerException"),
+            ONSET_WINDOW_DEPLOY_EXCEPTION_SECONDS
+        )
+        self.assertEqual(
+            get_causality_window_seconds("code_deploy", "5xx_server_error"),
+            300
+        )
+
+        # (b) config change + pool/timeout: 900s
+        self.assertEqual(
+            get_causality_window_seconds("config_change", "HikariPool-1 connection timeout"),
+            ONSET_WINDOW_CONFIG_POOL_SECONDS
+        )
+        self.assertEqual(
+            get_causality_window_seconds("config", "connection pool exhausted"),
+            900
+        )
+
+        # (c) config change + OOM/memory: 14400s
+        self.assertEqual(
+            get_causality_window_seconds("config_change", "OutOfMemoryError: GC overhead limit"),
+            ONSET_WINDOW_CONFIG_MEMORY_SECONDS
+        )
+        self.assertEqual(
+            get_causality_window_seconds("config", "heap memory leak"),
+            14400
+        )
+
+        # (d) default fallback: 600s
+        self.assertEqual(
+            get_causality_window_seconds("unknown_type", "generic error"),
+            ONSET_WINDOW_DEFAULT_SECONDS
+        )
+        self.assertEqual(
+            get_causality_window_seconds(None, None),
+            600
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
+

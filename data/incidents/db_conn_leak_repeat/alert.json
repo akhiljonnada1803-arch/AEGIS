@@ -1,0 +1,11 @@
+{
+  "incident_id": "IR-002",
+  "alert_name": "registration-api-error-rate-high",
+  "service": "registration-api",
+  "severity": "P1",
+  "triggered_at": "2026-11-20T14:15:00Z",
+  "metric": "error_rate_pct",
+  "value": 19.8,
+  "threshold": 1.0,
+  "description": "University registration portal error rate 19.8% (normal <1%). Recurrence of earlier pool exhaustion pattern. Second config change reducing pool size detected."
+}

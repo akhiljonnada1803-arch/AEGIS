@@ -1,0 +1,35 @@
+{
+  "servers": [
+    {
+      "name": "incident-evidence",
+      "transport": "stdio",
+      "command": "python",
+      "args": ["evidence_mcp_server.py", "stdio"],
+      "env": {},
+      "enabled": true,
+      "permissions": "read_only",
+      "timeout_seconds": 10
+    },
+    {
+      "name": "incident-actions",
+      "transport": "stdio",
+      "command": "python",
+      "args": ["apply_fix_server.py", "stdio"],
+      "env": {},
+      "enabled": true,
+      "permissions": "action",
+      "timeout_seconds": 10
+    }
+  ],
+  "audit_log_path": "mcp_audit.jsonl",
+  "redact_keys": [
+    "api_key",
+    "token",
+    "password",
+    "secret",
+    "authorization",
+    "credential",
+    "access_key"
+  ]
+}
+

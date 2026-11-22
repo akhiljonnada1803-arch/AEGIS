@@ -1,0 +1,5 @@
+{
+  "dependencies": {
+    "@truefoundry/trueforge-sdk": "^0.185.0"
+  }
+}

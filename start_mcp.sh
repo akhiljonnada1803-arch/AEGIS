@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -e
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$DIR"
+
+# Load .env if present and ACTIONS_MCP_TOKEN is not already set
+if [ -z "$ACTIONS_MCP_TOKEN" ] && [ -f "$DIR/.env" ]; then
+    set -a
+    # shellcheck disable=SC1091
+    source "$DIR/.env"
+    set +a
+fi
+
+if [ -z "$ACTIONS_MCP_TOKEN" ]; then
+    echo "ERROR: ACTIONS_MCP_TOKEN is not set. Please set it in your environment or provide a .env file." >&2
+    exit 1
+fi
+
+export ACTIONS_MCP_TOKEN
+export INTEL_MCP_TOKEN="${INTEL_MCP_TOKEN:-$ACTIONS_MCP_TOKEN}"
+
+# Force terminate any existing server processes by pattern and bound port
+pkill -9 -f 'evidence_mcp_server.py|apply_fix_server.py|incident_intel_server.py' 2>/dev/null || true
+fuser -k -9 8791/tcp 8792/tcp 8793/tcp 2>/dev/null || true
+sleep 1
+
+setsid python3 evidence_mcp_server.py sse 8791 </dev/null >/tmp/evidence.log 2>&1 &
+setsid python3 apply_fix_server.py sse 8792 </dev/null >/tmp/actions.log 2>&1 &
+setsid python3 incident_intel_server.py sse 8793 </dev/null >/tmp/intel.log 2>&1 &
+sleep 2

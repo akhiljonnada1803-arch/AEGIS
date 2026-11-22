@@ -1,0 +1,35 @@
+{
+  "_comment": "SIMULATED outcome model for incident verification. Maps applied remediation actions to post-fix metric telemetry.",
+  "service": "checkout-api",
+  "metric": "5xx_rate_pct",
+  "threshold": 2.0,
+  "outcomes": [
+    {
+      "action": "rollback_deploy",
+      "change_id": "DEPLOY-092",
+      "post_fix_value": 0.32,
+      "verdict": "recovered",
+      "reasoning": "Rolling back DEPLOY-092 restored stable checkout release; CouponDiscount NPE eliminated; 5xx_rate_pct dropped to 0.32%."
+    },
+    {
+      "action": "revert_config",
+      "change_id": "CFG-218",
+      "post_fix_value": 23.8,
+      "verdict": "still_failing",
+      "reasoning": "Reverting CFG-218 did not address the NullPointerException introduced in DEPLOY-092; 5xx errors remain critical at 23.8%."
+    },
+    {
+      "action": "restart_service",
+      "change_id": "",
+      "post_fix_value": 4.1,
+      "verdict": "partially_recovered",
+      "reasoning": "Service restart temporarily flushed pending requests, but active deploy code v4.12.0 continues throwing NullPointerExceptions."
+    }
+  ],
+  "default_outcome": {
+    "post_fix_value": 24.6,
+    "verdict": "still_failing",
+    "reasoning": "Applied remediation did not resolve the defective code deploy; 500 errors persist."
+  }
+}
+

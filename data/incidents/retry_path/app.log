@@ -1,0 +1,13 @@
+2026-11-20T14:05:01Z [INFO]  registration-api: Health check OK — db=connected pool=9/50 uptime=28h14m
+2026-11-20T14:06:12Z [INFO]  registration-api: Received GET /api/courses user=u48102
+2026-11-20T14:08:33Z [INFO]  registration-api: Received POST /api/register user=u48102 course=CS-501
+2026-11-20T14:10:02Z [INFO]  registration-api: Enrollment confirmed for user=u48102 course=CS-501 txid=txn-91021
+2026-11-20T14:12:00Z [INFO]  registration-api: Configuration update reloaded: CFG-221 applied
+2026-11-20T14:12:45Z [ERROR] registration-api: org.springframework.dao.DataAccessResourceFailureException: HikariPool-1 - Connection is not available, request timed out after 30000ms.
+2026-11-20T14:13:01Z [ERROR] registration-api: HikariPool-1 - Connection is not available, request timed out after 30000ms.
+2026-11-20T14:13:15Z [ERROR] registration-api: Failed to acquire database connection for student registration transaction
+2026-11-20T14:13:30Z [ERROR] registration-api: HikariPool-1 - Connection is not available, request timed out after 30000ms.
+2026-11-20T14:14:02Z [ERROR] registration-api: HikariPool-1 - Connection is not available, request timed out after 30000ms.
+2026-11-20T14:14:30Z [ERROR] registration-api: HikariPool-1 - Connection is not available, request timed out after 30000ms.
+2026-11-20T14:15:00Z [ERROR] registration-api: Alert triggered: registration-api-db-pool-exhausted error_rate_pct=22.4
+

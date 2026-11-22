@@ -1,0 +1,33 @@
+[
+  {
+    "event_id": "DEPLOY-088",
+    "event_type": "deploy",
+    "service": "registration-api",
+    "environment": "production",
+    "timestamp": "2026-11-19T10:00:00Z",
+    "deployed_by": "ci-bot",
+    "version": "v2.15.0",
+    "description": "Routine release: student dashboard UI alignment and logging fixes.",
+    "status": "success",
+    "risk": "low"
+  },
+  {
+    "event_id": "CFG-221",
+    "event_type": "config_change",
+    "service": "registration-api",
+    "environment": "production",
+    "timestamp": "2026-11-20T14:12:00Z",
+    "changed_by": "db-admin@university.edu",
+    "description": "Adjusted connection pool maximum connections and connection timeout parameters for registration-api.",
+    "changes": {
+      "db.pool.max_connections": {
+        "old": 50,
+        "new": 12
+      }
+    },
+    "jira_ticket": "OPS-1205",
+    "status": "applied",
+    "risk": "high"
+  }
+]
+

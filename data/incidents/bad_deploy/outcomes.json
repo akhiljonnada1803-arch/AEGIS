@@ -1,0 +1,28 @@
+{
+  "_comment": "SIMULATED outcome model for incident verification. Maps applied remediation actions to post-fix metric telemetry.",
+  "service": "checkout-api",
+  "metric": "5xx_rate_pct",
+  "threshold": 2.0,
+  "outcomes": [
+    {
+      "action": "rollback_deploy",
+      "change_id": "DEPLOY-087",
+      "post_fix_value": 0.35,
+      "verdict": "recovered",
+      "reasoning": "Rolling back DEPLOY-087 restored stable release; 5xx_rate_pct dropped to 0.35% (below recovery threshold of 2.0). Full recovery verified."
+    },
+    {
+      "action": "restart_service",
+      "change_id": "",
+      "post_fix_value": 3.5,
+      "verdict": "partially_recovered",
+      "reasoning": "Service restart cleared transient error queues, but defective deploy code remains active."
+    }
+  ],
+  "default_outcome": {
+    "post_fix_value": 14.8,
+    "verdict": "still_failing",
+    "reasoning": "Applied remediation did not resolve defective deployment DEPLOY-087; 5xx errors persist."
+  }
+}
+

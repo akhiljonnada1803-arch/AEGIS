@@ -1,0 +1,320 @@
+"""
+evidence_mcp_server.py — MCP Evidence Server (Synthetic Data Provider)
+
+Exposes read-only tools for incident investigation:
+- search_logs: Extract error patterns and search query hits in application logs.
+- query_metrics: Identify anomaly onset times and peak metric values.
+- get_deploy_history: Retrieve recent deployments and configuration changes near the alert time.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import re
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+try:
+    from mcp.server import MCPServer
+except ImportError:
+    from mcp.server.fastmcp import FastMCP as MCPServer
+
+try:
+    from mcp.types import ToolAnnotations
+except ImportError:
+    class ToolAnnotations:  # type: ignore
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+
+mcp = MCPServer("incident-evidence")
+
+DATA_DIR = Path(__file__).resolve().parent / "data" / "incidents"
+
+
+def _resolve_incident_path(incident_identifier: str) -> Tuple[Optional[Path], Optional[str]]:
+    """Finds the directory in data/incidents matching either folder name or alert incident_id.
+    
+    Returns (path, None) on success, or (None, error_message) on failure/ambiguity.
+    """
+    ident = str(incident_identifier).strip()
+    if not ident:
+        return None, "Empty incident identifier provided."
+
+    # 1. Direct directory match (e.g. "db_conn_leak", "bad_deploy", "memory_leak")
+    direct = DATA_DIR / ident
+    if direct.is_dir() and (direct / "alert.json").exists():
+        return direct, None
+
+    # 2. Scan all subdirectories in data/incidents
+    matched_by_id: List[Path] = []
+    matched_by_service: List[Path] = []
+
+    if DATA_DIR.is_dir():
+        for d in sorted(DATA_DIR.iterdir()):
+            if d.is_dir():
+                alert_file = d / "alert.json"
+                if alert_file.exists():
+                    try:
+                        with open(alert_file, "r", encoding="utf-8") as f:
+                            data = json.load(f)
+                            if (
+                                data.get("incident_id") == ident
+                                or data.get("alert_id") == ident
+                            ):
+                                matched_by_id.append(d)
+                            elif data.get("service") == ident:
+                                matched_by_service.append(d)
+                    except Exception:
+                        continue
+
+    # Priority A: Exact alert_id / incident_id match
+    if len(matched_by_id) == 1:
+        return matched_by_id[0], None
+    if len(matched_by_id) > 1:
+        names = [d.name for d in matched_by_id]
+        return None, f"Ambiguous incident identifier '{ident}' matches multiple scenarios by ID: {names}"
+
+    # Priority B: Service name match (only if unambiguous)
+    if len(matched_by_service) == 1:
+        return matched_by_service[0], None
+    if len(matched_by_service) > 1:
+        names = [d.name for d in matched_by_service]
+        return None, f"Ambiguous service '{ident}' matches multiple scenarios: {names}. Please specify exact alert_id or scenario name."
+
+    return None, f"Incident not found: '{ident}'. No scenario folder or alert.json matches this identifier."
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def search_logs(incident_id: str, query: str = "", limit: int = 50) -> Dict[str, Any]:
+    """Search application logs for an incident to detect error patterns and specific query matches.
+    incident_id: The incident ID (e.g. IR-001) or directory name (e.g. db_conn_leak).
+    query: Optional search keyword or error message filter.
+    limit: Maximum number of sample matching lines to return.
+    """
+    inc_dir, err = _resolve_incident_path(incident_id)
+    if err:
+        return {"success": False, "error": err}
+    if not inc_dir:
+        return {"success": False, "error": f"Incident not found: {incident_id}"}
+
+    log_file = inc_dir / "app.log"
+    if not log_file.exists():
+        return {"success": False, "error": f"Log file missing for incident: {incident_id}"}
+
+    error_counts: Dict[str, int] = {}
+    first_seen: Dict[str, str] = {}
+    last_seen: Dict[str, str] = {}
+    sample_matches: List[str] = []
+
+    known_patterns = [
+        "connection pool exhausted",
+        "NullPointerException",
+        "OutOfMemoryError",
+        "timeout connecting",
+        "HikariPool",
+        "Database connection timeout",
+        "Transaction rolled back",
+    ]
+
+    query_lower = query.strip().lower() if query else ""
+
+    with open(log_file, "r", encoding="utf-8") as f:
+        for line in f:
+            line_str = line.strip()
+            if not line_str:
+                continue
+
+            # Query match filtering
+            if query_lower and query_lower in line_str.lower():
+                if len(sample_matches) < limit:
+                    sample_matches.append(line_str)
+
+            # Error pattern extraction
+            if "[ERROR]" in line_str or "[WARN]" in line_str:
+                for pattern in known_patterns:
+                    if pattern.lower() in line_str.lower():
+                        key = pattern
+                        error_counts[key] = error_counts.get(key, 0) + 1
+                        ts_match = re.search(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", line_str)
+                        ts = ts_match.group() if ts_match else ""
+                        if ts:
+                            if key not in first_seen or ts < first_seen[key]:
+                                first_seen[key] = ts
+                            if key not in last_seen or ts > last_seen[key]:
+                                last_seen[key] = ts
+                        break
+
+    patterns = [
+        {
+            "error": k,
+            "count": v,
+            "first_seen": first_seen.get(k, ""),
+            "last_seen": last_seen.get(k, ""),
+        }
+        for k, v in sorted(error_counts.items(), key=lambda x: -x[1])
+    ]
+    top_error = patterns[0]["error"] if patterns else ""
+    total = sum(p["count"] for p in patterns)
+
+    return {
+        "success": True,
+        "incident_id": incident_id,
+        "patterns": patterns,
+        "top_error": top_error,
+        "total_errors": total,
+        "sample_matches": sample_matches,
+    }
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def query_metrics(
+    incident_id: str,
+    metric: str = "",
+    threshold: float = 0.0,
+) -> Dict[str, Any]:
+    """Retrieve metric anomalies and threshold crossing times for an incident.
+    incident_id: The incident ID or directory name.
+    metric: Optional specific metric to filter (e.g. error_rate_pct, db_connections_active).
+    threshold: Optional custom threshold to evaluate against.
+    """
+    inc_dir, err = _resolve_incident_path(incident_id)
+    if err:
+        return {"success": False, "error": err}
+    if not inc_dir:
+        return {"success": False, "error": f"Incident not found: {incident_id}"}
+
+    metrics_file = inc_dir / "metrics.csv"
+    if not metrics_file.exists():
+        return {"success": False, "error": f"Metrics file missing for incident: {incident_id}"}
+
+    default_thresholds = {
+        "error_rate_pct": 2.0,
+        "5xx_rate_pct": 2.0,
+        "db_connections_active": 9.0,
+        "mem_used_pct": 85.0,
+        "latency_p99_ms": 500.0,
+    }
+
+    series: Dict[str, List[tuple]] = {}
+    with open(metrics_file, "r", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            m = row.get("metric", "")
+            if not m:
+                continue
+            if metric and m != metric:
+                continue
+            if m not in series:
+                series[m] = []
+            try:
+                series[m].append((row["timestamp"], float(row["value"])))
+            except (ValueError, KeyError):
+                continue
+
+    anomalies: List[Dict[str, Any]] = []
+    for m_name, values in series.items():
+        thresh = threshold if threshold > 0.0 else default_thresholds.get(m_name, 0.0)
+        crossed_at = None
+        peak = max(v for _, v in values) if values else 0.0
+        for ts, val in sorted(values):
+            if thresh > 0.0 and val > thresh and crossed_at is None:
+                crossed_at = ts
+        if crossed_at or (thresh == 0.0 and peak > 0.0):
+            anomalies.append({
+                "metric": m_name,
+                "threshold_crossed_at": crossed_at,
+                "peak_value": peak,
+                "threshold": thresh,
+            })
+
+    return {
+        "success": True,
+        "incident_id": incident_id,
+        "anomalies": anomalies,
+    }
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def get_deploy_history(
+    incident_id: str,
+    service: str = "",
+    window_minutes: int = 240,
+) -> Dict[str, Any]:
+    """Retrieve recent deployments and config changes for an incident within a time window.
+    incident_id: The incident ID or directory name.
+    service: Optional service name filter.
+    window_minutes: Time window in minutes before the alert to consider (defaults to 240 minutes / 4 hours to catch slow-accumulating leaks and config changes).
+    """
+    inc_dir, err = _resolve_incident_path(incident_id)
+    if err:
+        return {"success": False, "error": err}
+    if not inc_dir:
+        return {"success": False, "error": f"Incident not found: {incident_id}"}
+
+    deploys_file = inc_dir / "deploys.json"
+    if not deploys_file.exists():
+        return {"success": False, "error": f"Deploys file missing for incident: {incident_id}"}
+
+    alert_time_str = "2026-11-20T09:02:00Z"
+    alert_file = inc_dir / "alert.json"
+    if alert_file.exists():
+        try:
+            with open(alert_file, "r", encoding="utf-8") as f:
+                alert_data = json.load(f)
+                alert_time_str = alert_data.get("triggered_at", alert_time_str)
+        except Exception:
+            pass
+
+    with open(deploys_file, "r", encoding="utf-8") as f:
+        deploys = json.load(f)
+
+    alert_dt = datetime.fromisoformat(alert_time_str.replace("Z", "+00:00"))
+    window_start = alert_dt - timedelta(minutes=window_minutes)
+
+    suspect_changes: List[Dict[str, Any]] = []
+    all_recent: List[Dict[str, Any]] = []
+
+    for d in deploys:
+        if service and d.get("service") and d.get("service") != service:
+            continue
+        ts = d.get("timestamp") or d.get("time", "")
+        if not ts:
+            continue
+        try:
+            d_dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        except Exception:
+            continue
+
+        if window_start <= d_dt <= alert_dt:
+            all_recent.append(d)
+            etype = d.get("event_type") or d.get("type", "")
+            if etype in ("config_change", "deploy"):
+                suspect_changes.append(d)
+
+    return {
+        "success": True,
+        "incident_id": incident_id,
+        "suspect_changes": suspect_changes,
+        "all_recent": all_recent,
+    }
+
+
+if __name__ == "__main__":
+    transport = sys.argv[1] if len(sys.argv) > 1 else "stdio"
+    if transport in ("sse", "--sse"):
+        port = int(sys.argv[2]) if len(sys.argv) > 2 else 8791
+        host = "127.0.0.1"
+        print(f"Starting evidence_mcp_server on {host}:{port} via SSE...", flush=True)
+        mcp.run(transport="sse", host=host, port=port)
+    elif transport in ("streamable-http", "--streamable-http"):
+        port = int(sys.argv[2]) if len(sys.argv) > 2 else 8791
+        host = "127.0.0.1"
+        print(f"Starting evidence_mcp_server on {host}:{port} via streamable-http...", flush=True)
+        mcp.run(transport="streamable-http", host=host, port=port)
+    else:
+        mcp.run(transport="stdio")
+

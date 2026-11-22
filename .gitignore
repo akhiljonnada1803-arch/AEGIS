@@ -1,0 +1,24 @@
+# Environment and secrets
+.env
+*.env
+
+# Local state ledgers and caches
+applied_fixes.jsonl
+mcp_audit.jsonl
+.last_live_turn
+memory/memory.json
+
+# Backups, logs, reports
+data/backups/
+*.log
+!data/incidents/**/app.log
+logs/
+reports/
+data/incidents/**/report.md
+data/incidents/**/escalation_summary.md
+
+# Dependencies and build artifacts
+node_modules/
+__pycache__/
+*.pyc
+*.bak

@@ -1,0 +1,12 @@
+{
+  "incident_id": "IR-006",
+  "alert_name": "registration-api-db-pool-exhausted",
+  "service": "registration-api",
+  "severity": "P1",
+  "triggered_at": "2026-11-20T14:15:00Z",
+  "metric": "error_rate_pct",
+  "value": 22.4,
+  "threshold": 1.0,
+  "description": "Registration portal error rate spiked to 22.4% with database connection timeouts during elective enrolment rush."
+}
+

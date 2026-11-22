@@ -1,0 +1,11 @@
+{
+  "incident_id": "IR-003",
+  "alert_name": "checkout-api-5xx-error-rate-high",
+  "service": "checkout-api",
+  "severity": "P1",
+  "triggered_at": "2026-11-20T11:30:00Z",
+  "metric": "5xx_rate_pct",
+  "value": 15.2,
+  "threshold": 1.0,
+  "description": "Checkout API 5xx error rate spiked to 15.2% immediately following deployment DEPLOY-087. Latency p99 also jumped to 2400ms. NullPointerException traced to CartService.applyDiscount()."
+}

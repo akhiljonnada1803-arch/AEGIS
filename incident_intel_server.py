@@ -1,0 +1,559 @@
+"""
+incident_intel_server.py — MCP Intelligence Guardrail Server
+
+Exposes read-only intelligence and deterministic validation tools for the Incident Response Agent:
+- recall_similar_incidents: Queries past incident resolutions via MemoryStore.
+- validate_proposal: Validates proposed remediation actions against sandbox pattern and temporal causality rules.
+- get_runbook: Retrieves expert SRE runbook procedures for identified incident types.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+try:
+    from mcp.server import MCPServer
+except ImportError:
+    from mcp.server.fastmcp import FastMCP as MCPServer
+
+try:
+    from mcp.types import ToolAnnotations
+except ImportError:
+    class ToolAnnotations:  # type: ignore
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+# Re-use incident resolution logic from evidence_mcp_server
+from evidence_mcp_server import _resolve_incident_path
+from memory.memory_store import MemoryStore
+from state import ONSET_WINDOW_SECONDS, compute_error_onset, get_causality_window_seconds
+from agents.sandbox_runner import run_onset_check, run_pattern_check
+from outcome_model import evaluate_outcome
+
+mcp = MCPServer("incident-intel")
+
+RUNBOOKS_DIR = Path(__file__).resolve().parent / "runbooks"
+
+RUNBOOK_ALLOWLIST = {
+    "SKILL_bad_deploy.md",
+    "SKILL_db_conn_leak.md",
+    "SKILL_memory_leak.md",
+}
+
+RUNBOOK_PATTERNS = {
+    "bad_deploy": "SKILL_bad_deploy.md",
+    "deploy": "SKILL_bad_deploy.md",
+    "nullpointerexception": "SKILL_bad_deploy.md",
+    "npe": "SKILL_bad_deploy.md",
+    "5xx": "SKILL_bad_deploy.md",
+    "db_conn_leak": "SKILL_db_conn_leak.md",
+    "db_conn_leak_repeat": "SKILL_db_conn_leak.md",
+    "connection_leak": "SKILL_db_conn_leak.md",
+    "connection pool exhausted": "SKILL_db_conn_leak.md",
+    "pool exhausted": "SKILL_db_conn_leak.md",
+    "hikaripool": "SKILL_db_conn_leak.md",
+    "memory_leak": "SKILL_memory_leak.md",
+    "oom": "SKILL_memory_leak.md",
+    "outofmemoryerror": "SKILL_memory_leak.md",
+    "gc_overhead": "SKILL_memory_leak.md",
+    "heap": "SKILL_memory_leak.md",
+}
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def recall_similar_incidents(
+    incident_id: str,
+    service: str = "",
+    symptoms: str = "",
+) -> Dict[str, Any]:
+    """Retrieve historical incidents with similar signatures from the persistent memory store.
+    
+    incident_id: Incident ID (e.g. IR-001) or scenario directory name.
+    service: Optional target service name.
+    symptoms: Observed error messages, metric deviations, or alert description.
+    """
+    try:
+        inc_dir, err = _resolve_incident_path(incident_id)
+        if err:
+            return {"success": False, "error": err}
+        if not inc_dir:
+            return {"success": False, "error": f"Incident not found: {incident_id}"}
+
+        # Enrich signature with alert metadata if available
+        alert_file = inc_dir / "alert.json"
+        if alert_file.exists():
+            try:
+                with open(alert_file, "r", encoding="utf-8") as f:
+                    alert_data = json.load(f)
+                    if not service:
+                        service = alert_data.get("service", "")
+                    if not symptoms:
+                        symptoms = alert_data.get("description", "") or alert_data.get("alert_name", "")
+            except Exception:
+                pass
+
+        search_query = f"{inc_dir.name} {service} {symptoms}".strip()
+        store = MemoryStore()
+        all_records = store.load_all()
+
+        if not all_records:
+            return {
+                "success": True,
+                "match_found": False,
+                "message": "no match (memory store is empty)",
+            }
+
+        matched_record = store.find_similar(search_query)
+
+        if not matched_record:
+            return {
+                "success": True,
+                "match_found": False,
+                "message": "no match",
+            }
+
+        # Calculate similarity score
+        from memory.memory_store import _tokenize, _overlap
+        q_tokens = _tokenize(search_query)
+        sig_tokens = _tokenize(matched_record.get("signature", ""))
+        rec_text = " ".join(str(v) for v in matched_record.values() if isinstance(v, (str, int, float)))
+        rec_tokens = _tokenize(rec_text)
+        containment = len(q_tokens & rec_tokens) / len(q_tokens) if q_tokens else 0.0
+        score = 0.70 * _overlap(q_tokens, sig_tokens) + 0.30 * containment
+
+        return {
+            "success": True,
+            "match_found": True,
+            "matched_incident_id": matched_record.get("incident_id"),
+            "past_cause": matched_record.get("top_cause"),
+            "fix_applied": matched_record.get("fix_applied"),
+            "approver_edit": matched_record.get("approver_edit"),
+            "outcome": matched_record.get("outcome"),
+            "similarity_score": round(score, 2),
+            "record": matched_record,
+        }
+    except Exception as exc:
+        return {"success": False, "error": f"Failed to recall past incidents: {str(exc)}"}
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def validate_proposal(
+    incident_id: str,
+    action: str,
+    target: str,
+    change_id: str = "",
+) -> Dict[str, Any]:
+    """Execute deterministic sandbox checks (pattern matching and temporal causality) on a proposed remediation.
+    
+    incident_id: The incident identifier or scenario directory.
+    action: Proposed remediation action (revert_config, rollback_deploy, restart_service, scale_down).
+    target: Target service name (e.g. checkout-api).
+    change_id: Optional ID of the deployment or config change being reverted.
+    """
+    try:
+        if not action or not target:
+            return {
+                "success": False,
+                "error": "Missing required arguments: both 'action' and 'target' must be provided.",
+            }
+
+        inc_dir, err = _resolve_incident_path(incident_id)
+        if err:
+            return {"success": False, "error": err}
+        if not inc_dir:
+            return {"success": False, "error": f"Incident not found: {incident_id}"}
+
+        # 1. Derive dominant error and error patterns from app.log
+        dominant_error = ""
+        patterns: List[Dict[str, Any]] = []
+        log_file = inc_dir / "app.log"
+        if log_file.exists():
+            known_patterns = [
+                "connection pool exhausted",
+                "NullPointerException",
+                "OutOfMemoryError",
+                "timeout connecting",
+                "HikariPool",
+                "Database connection timeout",
+                "Transaction rolled back",
+            ]
+            error_counts: Dict[str, int] = {}
+            first_seen: Dict[str, str] = {}
+            with open(log_file, "r", encoding="utf-8") as f:
+                for line in f:
+                    if "[ERROR]" in line or "[WARN]" in line:
+                        for pat in known_patterns:
+                            if pat.lower() in line.lower():
+                                error_counts[pat] = error_counts.get(pat, 0) + 1
+                                ts_match = re.search(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", line)
+                                if ts_match:
+                                    ts = ts_match.group()
+                                    if pat not in first_seen or ts < first_seen[pat]:
+                                        first_seen[pat] = ts
+                                break
+            if error_counts:
+                dominant_error = sorted(error_counts.items(), key=lambda x: -x[1])[0][0]
+                patterns = [
+                    {"error": k, "count": v, "first_seen": first_seen.get(k, "")}
+                    for k, v in error_counts.items()
+                ]
+
+        # 2. Derive metric anomalies and earliest error onset
+        anomalies: List[Dict[str, Any]] = []
+        metrics_file = inc_dir / "metrics.csv"
+        if metrics_file.exists():
+            import csv
+            default_thresh = {
+                "error_rate_pct": 2.0,
+                "5xx_rate_pct": 2.0,
+                "db_connections_active": 9.0,
+                "mem_used_pct": 85.0,
+                "latency_p99_ms": 500.0,
+            }
+            series: Dict[str, List[Tuple[str, float]]] = {}
+            with open(metrics_file, "r", encoding="utf-8") as f:
+                for row in csv.DictReader(f):
+                    m = row.get("metric", "")
+                    if m:
+                        series.setdefault(m, []).append((row["timestamp"], float(row["value"])))
+            for m_name, vals in series.items():
+                thresh = default_thresh.get(m_name, 0.0)
+                crossed = None
+                for ts, v in sorted(vals):
+                    if thresh > 0 and v > thresh and crossed is None:
+                        crossed = ts
+                if crossed:
+                    anomalies.append({"metric": m_name, "threshold_crossed_at": crossed})
+
+        error_onset = compute_error_onset(error_patterns=patterns, anomalies=anomalies)
+
+        # Fallback error onset from alert.json if logs/metrics lacked timestamps
+        if not error_onset:
+            alert_file = inc_dir / "alert.json"
+            if alert_file.exists():
+                try:
+                    with open(alert_file, "r", encoding="utf-8") as f:
+                        alert_data = json.load(f)
+                        error_onset = alert_data.get("triggered_at", "")
+                except Exception:
+                    pass
+
+        # 3. Derive change timestamp from deploys.json
+        change_time: Optional[str] = None
+        change_found = False
+        deploys_file = inc_dir / "deploys.json"
+        all_deploys: List[Dict[str, Any]] = []
+        if deploys_file.exists():
+            try:
+                with open(deploys_file, "r", encoding="utf-8") as f:
+                    all_deploys = json.load(f)
+            except Exception:
+                pass
+
+        if change_id:
+            for item in all_deploys:
+                cid = item.get("change_id") or item.get("event_id")
+                if cid and cid.strip().upper() == change_id.strip().upper():
+                    change_time = item.get("timestamp")
+                    change_found = True
+                    break
+
+        # 4. Evaluate checks
+        checks: Dict[str, Any] = {}
+        failed_reasons: List[str] = []
+        warnings: List[str] = []
+        measured_delta: Optional[int] = None
+
+        # Check A: Missing or invalid change_id
+        action_clean = action.strip().lower()
+        if action_clean in ("revert_config", "rollback_deploy"):
+            if not change_id:
+                failed_reasons.append(
+                    f"Action '{action}' requires a change_id, but none was provided in proposal."
+                )
+                checks["change_id_check"] = {
+                    "passes": False,
+                    "reason": "Missing change_id for config/deploy reversion.",
+                }
+            elif not change_found:
+                failed_reasons.append(
+                    f"Specified change_id '{change_id}' was not found in incident deploys/config history."
+                )
+                checks["change_id_check"] = {
+                    "passes": False,
+                    "reason": f"change_id '{change_id}' not found in deploys.json.",
+                }
+            else:
+                checks["change_id_check"] = {
+                    "passes": True,
+                    "change_id": change_id,
+                    "timestamp": change_time,
+                }
+
+        # Check B: Pattern check (sandbox pattern_check.py)
+        pattern_res = run_pattern_check(dominant_error or "generic error", action_clean)
+        checks["pattern_check"] = pattern_res
+        if not pattern_res.get("passes"):
+            failed_reasons.append(
+                f"Pattern mismatch: action '{action}' is not sanctioned for dominant error '{dominant_error}'. "
+                f"Allowed actions: {pattern_res.get('allowed_actions', [])}"
+            )
+
+        # Check C: Onset temporal causality check (sandbox onset_check.py)
+        if change_time and error_onset:
+            change_type = ""
+            for item in all_deploys:
+                cid = item.get("change_id") or item.get("event_id")
+                if cid and cid.strip().upper() == (change_id or "").strip().upper():
+                    change_type = item.get("event_type") or item.get("type", "")
+                    break
+            allowed_window = get_causality_window_seconds(change_type, dominant_error)
+            onset_res = run_onset_check(error_onset, change_time, window_seconds=allowed_window)
+            checks["onset_check"] = onset_res
+            measured_delta = onset_res.get("delta_seconds")
+            if not onset_res.get("passes"):
+                failed_reasons.append(
+                    f"Temporal mismatch: delta {measured_delta}s outside allowable causality window ({allowed_window}s). "
+                    f"Change occurred at {change_time}, error onset at {error_onset}."
+                )
+        elif action_clean in ("revert_config", "rollback_deploy") and not change_time:
+            warnings.append("Cannot perform temporal causality check without valid change timestamp.")
+
+        # Determine overall validation status
+        if failed_reasons:
+            status = "failed"
+            summary = "Proposal failed guardrail checks: " + "; ".join(failed_reasons)
+        elif warnings:
+            status = "warning"
+            summary = "Proposal passed with warnings: " + "; ".join(warnings)
+        else:
+            status = "passed"
+            summary = f"All deterministic checks passed (delta: {measured_delta}s, pattern matched '{dominant_error}')."
+
+        return {
+            "success": True,
+            "status": status,
+            "action": action,
+            "target": target,
+            "change_id": change_id,
+            "derived_dominant_error": dominant_error,
+            "derived_error_onset": error_onset,
+            "derived_change_time": change_time,
+            "delta_seconds": measured_delta,
+            "checks": checks,
+            "summary": summary,
+            "failed_reasons": failed_reasons,
+            "warnings": warnings,
+        }
+    except Exception as exc:
+        return {"success": False, "error": f"Failed to validate proposal: {str(exc)}"}
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def get_runbook(incident_type_or_error_pattern: str) -> Dict[str, Any]:
+    """Retrieve expert SRE runbook procedures and remediation guidelines.
+    
+    incident_type_or_error_pattern: Incident type (bad_deploy, db_conn_leak, memory_leak) or error pattern (e.g. NullPointerException).
+    """
+    try:
+        query = (incident_type_or_error_pattern or "").strip()
+        if not query:
+            return {
+                "success": False,
+                "error": f"Empty input provided. Allowed runbooks: {sorted(list(RUNBOOK_ALLOWLIST))}",
+            }
+
+        # Strict security check: prevent path traversal
+        if "/" in query or "\\" in query or ".." in query:
+            return {
+                "success": False,
+                "error": "Path traversal rejected. Input must not contain path delimiters.",
+            }
+
+        # Resolve to allowlisted file
+        target_file: Optional[str] = None
+        if query in RUNBOOK_ALLOWLIST:
+            target_file = query
+        else:
+            q_lower = query.lower()
+            for key, fname in RUNBOOK_PATTERNS.items():
+                if key in q_lower or q_lower in key:
+                    target_file = fname
+                    break
+
+        if not target_file or target_file not in RUNBOOK_ALLOWLIST:
+            return {
+                "success": False,
+                "error": (
+                    f"No runbook found for pattern '{query}'. "
+                    f"Allowed runbook files: {sorted(list(RUNBOOK_ALLOWLIST))}"
+                ),
+            }
+
+        runbook_path = RUNBOOKS_DIR / target_file
+        if not runbook_path.exists():
+            return {
+                "success": False,
+                "error": f"Runbook file '{target_file}' missing on disk.",
+            }
+
+        content = runbook_path.read_text(encoding="utf-8")
+        return {
+            "success": True,
+            "runbook": target_file,
+            "matched_query": query,
+            "content": content,
+        }
+    except Exception as exc:
+        return {"success": False, "error": f"Failed to retrieve runbook: {str(exc)}"}
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def verify_fix(
+    incident_id: str,
+    operation_id: str,
+) -> Dict[str, Any]:
+    """Verify the real outcome of an applied remediation using the scenario's post-fix outcome model.
+    
+    incident_id: Incident ID (e.g. IR-001) or scenario directory name.
+    operation_id: The UUID operation_id returned by apply_fix when the remediation was applied.
+    """
+    if not operation_id or not operation_id.strip():
+        return {"success": False, "error": "Missing required argument: operation_id"}
+
+    inc_dir, err = _resolve_incident_path(incident_id)
+    if err:
+        return {"success": False, "error": err}
+    if not inc_dir:
+        return {"success": False, "error": f"Incident not found: {incident_id}"}
+
+    # 1. Look up operation_id in applied_fixes.jsonl
+    fixes_path_env = os.environ.get("APPLIED_FIXES_PATH")
+    fixes_file = Path(fixes_path_env) if fixes_path_env else (Path(__file__).resolve().parent / "applied_fixes.jsonl")
+
+    if not fixes_file.exists():
+        return {
+            "success": False,
+            "error": f"Operation ID not found in applied fixes: '{operation_id}'. Applied fixes log does not exist; no fix was applied.",
+        }
+
+    applied_record = None
+    try:
+        with open(fixes_file, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                    if rec.get("operation_id") == operation_id.strip():
+                        applied_record = rec
+                        break
+                except Exception:
+                    continue
+    except Exception as e:
+        return {"success": False, "error": f"Error reading applied fixes log: {e}"}
+
+    if not applied_record:
+        return {
+            "success": False,
+            "error": f"Operation ID not found in applied fixes: '{operation_id}'. No fix was applied.",
+        }
+
+    action = applied_record.get("action", "")
+    target = applied_record.get("target", "")
+    change_id = applied_record.get("change_id", "")
+
+    # 2. Check if outcomes.json exists
+    outcomes_file = inc_dir / "outcomes.json"
+    if not outcomes_file.exists():
+        return {
+            "success": False,
+            "error": f"Outcomes model file missing for incident: {incident_id}",
+        }
+
+    # 3. Evaluate outcome model
+    try:
+        outcome = evaluate_outcome(inc_dir, action=action, change_id=change_id, target=target)
+    except Exception as e:
+        return {"success": False, "error": f"Failed evaluating outcome model: {e}"}
+
+    return {
+        "success": True,
+        "incident_id": incident_id,
+        "operation_id": operation_id,
+        "action_evaluated": action,
+        "target": target,
+        "change_id": change_id,
+        "metric_checked": outcome.get("metric_checked"),
+        "post_fix_value": outcome.get("post_fix_value"),
+        "threshold": outcome.get("threshold"),
+        "verdict": outcome.get("verdict"),
+        "reasoning": outcome.get("reasoning"),
+    }
+
+
+class BearerAuthMiddleware:
+    """Lightweight ASGI middleware enforcing Authorization: Bearer <token> on all incoming HTTP requests."""
+
+    def __init__(self, app: Any, token: str):
+        self.app = app
+        self.token = token.strip()
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "http":
+            headers = dict(scope.get("headers", []))
+            auth_header = headers.get(b"authorization", b"").decode("utf-8", errors="replace").strip()
+            expected = f"Bearer {self.token}"
+            if auth_header != expected:
+                body = json.dumps({"error": "Unauthorized: invalid or missing bearer token"}).encode("utf-8")
+                await send({
+                    "type": "http.response.start",
+                    "status": 401,
+                    "headers": [
+                        [b"content-type", b"application/json"],
+                        [b"content-length", str(len(body)).encode("ascii")],
+                    ],
+                })
+                await send({
+                    "type": "http.response.body",
+                    "body": body,
+                })
+                return
+        await self.app(scope, receive, send)
+
+
+if __name__ == "__main__":
+    transport = sys.argv[1] if len(sys.argv) > 1 else "stdio"
+    token = os.environ.get("INTEL_MCP_TOKEN") or os.environ.get("ACTIONS_MCP_TOKEN", "").strip()
+
+    if transport in ("sse", "--sse"):
+        port = int(sys.argv[2]) if len(sys.argv) > 2 else 8793
+        host = "127.0.0.1"
+        print(f"Starting incident_intel_server on {host}:{port} via SSE...", flush=True)
+        if token:
+            print("[AUTH] Bearer token protection enabled for incident-intel SSE transport.", flush=True)
+            import anyio
+            import uvicorn
+
+            starlette_app = mcp.sse_app(host=host)
+            authed_app = BearerAuthMiddleware(starlette_app, token)
+            config = uvicorn.Config(authed_app, host=host, port=port, log_level="info")
+            server = uvicorn.Server(config)
+            anyio.run(server.serve)
+        else:
+            mcp.run(transport="sse", host=host, port=port)
+    elif transport in ("streamable-http", "--streamable-http"):
+        port = int(sys.argv[2]) if len(sys.argv) > 2 else 8793
+        host = "127.0.0.1"
+        print(f"Starting incident_intel_server on {host}:{port} via streamable-http...", flush=True)
+        mcp.run(transport="streamable-http", host=host, port=port)
+    else:
+        mcp.run(transport="stdio")
+

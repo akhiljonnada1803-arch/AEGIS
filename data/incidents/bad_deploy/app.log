@@ -1,0 +1,134 @@
+2026-11-20T11:20:01Z [INFO]  checkout-api: Health check OK — db=connected version=v4.10.9 uptime=6h20m
+2026-11-20T11:20:04Z [INFO]  checkout-api: Received POST /api/checkout/cart user=u50011 items=3 total=142.50
+2026-11-20T11:20:05Z [INFO]  checkout-api: CartService.applyDiscount() — no active promo for user=u50011
+2026-11-20T11:20:06Z [INFO]  checkout-api: Payment intent created — stripe_pi=pi_3NrX txid=co-10011
+2026-11-20T11:20:07Z [INFO]  checkout-api: Order completed — order_id=ORD-50011 user=u50011 total=142.50
+2026-11-20T11:21:03Z [INFO]  checkout-api: Received POST /api/checkout/cart user=u50022 items=1 total=29.99
+2026-11-20T11:21:04Z [INFO]  checkout-api: CartService.applyDiscount() — no active promo for user=u50022
+2026-11-20T11:21:05Z [INFO]  checkout-api: Payment intent created — stripe_pi=pi_3NrY txid=co-10022
+2026-11-20T11:21:06Z [INFO]  checkout-api: Order completed — order_id=ORD-50022 user=u50022 total=29.99
+2026-11-20T11:22:04Z [INFO]  checkout-api: Received GET /api/checkout/order/ORD-50011 user=u50011
+2026-11-20T11:22:05Z [INFO]  checkout-api: Order details fetched in 8ms for ORD-50011
+2026-11-20T11:23:03Z [INFO]  checkout-api: Received POST /api/checkout/cart user=u50033 items=5 total=211.80
+2026-11-20T11:23:04Z [INFO]  checkout-api: CartService.applyDiscount() — no active promo for user=u50033
+2026-11-20T11:23:05Z [INFO]  checkout-api: Payment intent created — stripe_pi=pi_3NrZ txid=co-10033
+2026-11-20T11:23:06Z [INFO]  checkout-api: Order completed — order_id=ORD-50033 user=u50033 total=211.80
+2026-11-20T11:24:03Z [INFO]  checkout-api: Received POST /api/checkout/cart user=u50044 items=2 total=89.00
+2026-11-20T11:24:04Z [INFO]  checkout-api: CartService.applyDiscount() — no active promo for user=u50044
+2026-11-20T11:24:05Z [INFO]  checkout-api: Payment intent created — stripe_pi=pi_3NsA txid=co-10044
+2026-11-20T11:24:06Z [INFO]  checkout-api: Order completed — order_id=ORD-50044 user=u50044 total=89.00
+2026-11-20T11:25:04Z [INFO]  checkout-api: Received POST /api/checkout/cart user=u50055 items=4 total=175.20
+2026-11-20T11:25:05Z [INFO]  checkout-api: CartService.applyDiscount() — no active promo for user=u50055
+2026-11-20T11:25:06Z [INFO]  checkout-api: Payment intent created — stripe_pi=pi_3NsB txid=co-10055
+2026-11-20T11:25:07Z [INFO]  checkout-api: Order completed — order_id=ORD-50055 user=u50055 total=175.20
+2026-11-20T11:26:00Z [INFO]  checkout-api: Health check OK — db=connected version=v4.10.9 uptime=6h26m
+2026-11-20T11:26:04Z [INFO]  checkout-api: Received POST /api/checkout/cart user=u50066 items=2 total=61.50
+2026-11-20T11:26:05Z [INFO]  checkout-api: CartService.applyDiscount() — no active promo for user=u50066
+2026-11-20T11:26:06Z [INFO]  checkout-api: Payment intent created — stripe_pi=pi_3NsC txid=co-10066
+2026-11-20T11:26:07Z [INFO]  checkout-api: Order completed — order_id=ORD-50066 user=u50066 total=61.50
+2026-11-20T11:27:00Z [INFO]  checkout-api: Deployment started — DEPLOY-087 version=v4.11.0 by ci-bot
+2026-11-20T11:27:12Z [INFO]  checkout-api: Deployment complete — DEPLOY-087 version=v4.11.0 — service restarted
+2026-11-20T11:27:14Z [INFO]  checkout-api: Started DispatcherServlet 'dispatcherServlet' on port 8080
+2026-11-20T11:27:15Z [INFO]  checkout-api: Health check OK — db=connected version=v4.11.0 uptime=3s
+2026-11-20T11:27:20Z [INFO]  checkout-api: Received POST /api/checkout/cart user=u50077 items=3 total=99.95 promo=WELCOME10
+2026-11-20T11:27:21Z [ERROR] checkout-api: java.lang.NullPointerException at com.university.checkout.services.CartService.applyDiscount(CartService.java:142)
+	at com.university.checkout.services.CartService.buildCart(CartService.java:87)
+	at com.university.checkout.controllers.CheckoutController.submitOrder(CheckoutController.java:55)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:568)
+2026-11-20T11:27:22Z [ERROR] checkout-api: HTTP 500 — POST /api/checkout/cart user=u50077 duration=1823ms
+2026-11-20T11:28:00Z [ERROR] checkout-api: java.lang.NullPointerException at com.university.checkout.services.CartService.applyDiscount(CartService.java:142)
+	at com.university.checkout.services.CartService.buildCart(CartService.java:87)
+	at com.university.checkout.controllers.CheckoutController.submitOrder(CheckoutController.java:55)
+2026-11-20T11:28:01Z [ERROR] checkout-api: HTTP 500 — POST /api/checkout/cart user=u50088 duration=2101ms
+2026-11-20T11:28:03Z [ERROR] checkout-api: java.lang.NullPointerException at com.university.checkout.services.CartService.applyDiscount(CartService.java:142)
+	at com.university.checkout.services.CartService.buildCart(CartService.java:87)
+	at com.university.checkout.controllers.CheckoutController.submitOrder(CheckoutController.java:55)
+2026-11-20T11:28:04Z [ERROR] checkout-api: HTTP 500 — POST /api/checkout/cart user=u50099 duration=1998ms
+2026-11-20T11:28:06Z [INFO]  checkout-api: Received GET /api/checkout/order/ORD-50066 user=u50066 (200 OK — no cart involved)
+2026-11-20T11:28:08Z [ERROR] checkout-api: java.lang.NullPointerException at com.university.checkout.services.CartService.applyDiscount(CartService.java:142)
+	at com.university.checkout.services.CartService.buildCart(CartService.java:87)
+	at com.university.checkout.controllers.CheckoutController.submitOrder(CheckoutController.java:55)
+2026-11-20T11:28:09Z [ERROR] checkout-api: HTTP 500 — POST /api/checkout/cart user=u50110 duration=2250ms
+2026-11-20T11:29:00Z [ERROR] checkout-api: java.lang.NullPointerException at com.university.checkout.services.CartService.applyDiscount(CartService.java:142)
+	at com.university.checkout.services.CartService.buildCart(CartService.java:87)
+	at com.university.checkout.controllers.CheckoutController.submitOrder(CheckoutController.java:55)
+2026-11-20T11:29:01Z [ERROR] checkout-api: HTTP 500 — POST /api/checkout/cart user=u50121 duration=2320ms
+2026-11-20T11:29:03Z [ERROR] checkout-api: java.lang.NullPointerException at com.university.checkout.services.CartService.applyDiscount(CartService.java:142)
+	at com.university.checkout.services.CartService.buildCart(CartService.java:87)
+	at com.university.checkout.controllers.CheckoutController.submitOrder(CheckoutController.java:55)
+2026-11-20T11:29:04Z [ERROR] checkout-api: HTTP 500 — POST /api/checkout/cart user=u50132 duration=2401ms
+2026-11-20T11:29:06Z [ERROR] checkout-api: java.lang.NullPointerException at com.university.checkout.services.CartService.applyDiscount(CartService.java:142)
+	at com.university.checkout.services.CartService.buildCart(CartService.java:87)
+	at com.university.checkout.controllers.CheckoutController.submitOrder(CheckoutController.java:55)
+2026-11-20T11:29:07Z [ERROR] checkout-api: HTTP 500 — POST /api/checkout/cart user=u50143 duration=2388ms
+2026-11-20T11:29:08Z [INFO]  checkout-api: Received GET /api/checkout/order/ORD-50033 user=u50033 (200 OK — no cart involved)
+2026-11-20T11:29:10Z [ERROR] checkout-api: java.lang.NullPointerException at com.university.checkout.services.CartService.applyDiscount(CartService.java:142)
+	at com.university.checkout.services.CartService.buildCart(CartService.java:87)
+	at com.university.checkout.controllers.CheckoutController.submitOrder(CheckoutController.java:55)
+2026-11-20T11:29:11Z [ERROR] checkout-api: HTTP 500 — POST /api/checkout/cart user=u50154 duration=2412ms
+2026-11-20T11:30:00Z [INFO]  checkout-api: Health check — version=v4.11.0 5xx_rate=15.2% latency_p99=2400ms
+2026-11-20T11:30:02Z [ERROR] checkout-api: java.lang.NullPointerException at com.university.checkout.services.CartService.applyDiscount(CartService.java:142)
+	at com.university.checkout.services.CartService.buildCart(CartService.java:87)
+	at com.university.checkout.controllers.CheckoutController.submitOrder(CheckoutController.java:55)
+2026-11-20T11:30:03Z [ERROR] checkout-api: HTTP 500 — POST /api/checkout/cart user=u50165 duration=2435ms
+2026-11-20T11:30:05Z [ERROR] checkout-api: java.lang.NullPointerException at com.university.checkout.services.CartService.applyDiscount(CartService.java:142)
+	at com.university.checkout.services.CartService.buildCart(CartService.java:87)
+	at com.university.checkout.controllers.CheckoutController.submitOrder(CheckoutController.java:55)
+2026-11-20T11:30:06Z [ERROR] checkout-api: HTTP 500 — POST /api/checkout/cart user=u50176 duration=2398ms
+2026-11-20T11:30:08Z [INFO]  checkout-api: Received GET /api/checkout/order/ORD-50055 user=u50055 (200 OK)
+2026-11-20T11:30:10Z [ERROR] checkout-api: java.lang.NullPointerException at com.university.checkout.services.CartService.applyDiscount(CartService.java:142)
+	at com.university.checkout.services.CartService.buildCart(CartService.java:87)
+	at com.university.checkout.controllers.CheckoutController.submitOrder(CheckoutController.java:55)
+2026-11-20T11:30:11Z [ERROR] checkout-api: HTTP 500 — POST /api/checkout/cart user=u50187 duration=2411ms
+2026-11-20T11:31:00Z [ERROR] checkout-api: java.lang.NullPointerException at com.university.checkout.services.CartService.applyDiscount(CartService.java:142)
+	at com.university.checkout.services.CartService.buildCart(CartService.java:87)
+	at com.university.checkout.controllers.CheckoutController.submitOrder(CheckoutController.java:55)
+2026-11-20T11:31:01Z [ERROR] checkout-api: HTTP 500 — POST /api/checkout/cart user=u50198 duration=2440ms
+2026-11-20T11:31:03Z [ERROR] checkout-api: java.lang.NullPointerException at com.university.checkout.services.CartService.applyDiscount(CartService.java:142)
+	at com.university.checkout.services.CartService.buildCart(CartService.java:87)
+	at com.university.checkout.controllers.CheckoutController.submitOrder(CheckoutController.java:55)
+2026-11-20T11:31:04Z [ERROR] checkout-api: HTTP 500 — POST /api/checkout/cart user=u50209 duration=2425ms
+2026-11-20T11:31:06Z [INFO]  checkout-api: Received GET /api/checkout/order/ORD-50044 user=u50044 (200 OK)
+2026-11-20T11:31:08Z [ERROR] checkout-api: java.lang.NullPointerException at com.university.checkout.services.CartService.applyDiscount(CartService.java:142)
+	at com.university.checkout.services.CartService.buildCart(CartService.java:87)
+	at com.university.checkout.controllers.CheckoutController.submitOrder(CheckoutController.java:55)
+2026-11-20T11:31:09Z [ERROR] checkout-api: HTTP 500 — POST /api/checkout/cart user=u50220 duration=2450ms
+2026-11-20T11:32:00Z [INFO]  checkout-api: Health check — version=v4.11.0 5xx_rate=15.4% latency_p99=2390ms
+2026-11-20T11:32:03Z [ERROR] checkout-api: java.lang.NullPointerException at com.university.checkout.services.CartService.applyDiscount(CartService.java:142)
+	at com.university.checkout.services.CartService.buildCart(CartService.java:87)
+	at com.university.checkout.controllers.CheckoutController.submitOrder(CheckoutController.java:55)
+2026-11-20T11:32:04Z [ERROR] checkout-api: HTTP 500 — POST /api/checkout/cart user=u50231 duration=2401ms
+2026-11-20T11:33:00Z [ERROR] checkout-api: java.lang.NullPointerException at com.university.checkout.services.CartService.applyDiscount(CartService.java:142)
+	at com.university.checkout.services.CartService.buildCart(CartService.java:87)
+	at com.university.checkout.controllers.CheckoutController.submitOrder(CheckoutController.java:55)
+2026-11-20T11:33:01Z [ERROR] checkout-api: HTTP 500 — POST /api/checkout/cart user=u50242 duration=2421ms
+2026-11-20T11:34:00Z [INFO]  checkout-api: Health check — version=v4.11.0 5xx_rate=15.3% latency_p99=2430ms
+2026-11-20T11:34:03Z [ERROR] checkout-api: java.lang.NullPointerException at com.university.checkout.services.CartService.applyDiscount(CartService.java:142)
+	at com.university.checkout.services.CartService.buildCart(CartService.java:87)
+	at com.university.checkout.controllers.CheckoutController.submitOrder(CheckoutController.java:55)
+2026-11-20T11:34:04Z [ERROR] checkout-api: HTTP 500 — POST /api/checkout/cart user=u50253 duration=2409ms
+2026-11-20T11:35:03Z [ERROR] checkout-api: java.lang.NullPointerException at com.university.checkout.services.CartService.applyDiscount(CartService.java:142)
+	at com.university.checkout.services.CartService.buildCart(CartService.java:87)
+	at com.university.checkout.controllers.CheckoutController.submitOrder(CheckoutController.java:55)
+2026-11-20T11:35:04Z [ERROR] checkout-api: HTTP 500 — POST /api/checkout/cart user=u50264 duration=2418ms
+2026-11-20T11:36:03Z [ERROR] checkout-api: java.lang.NullPointerException at com.university.checkout.services.CartService.applyDiscount(CartService.java:142)
+	at com.university.checkout.services.CartService.buildCart(CartService.java:87)
+	at com.university.checkout.controllers.CheckoutController.submitOrder(CheckoutController.java:55)
+2026-11-20T11:36:04Z [ERROR] checkout-api: HTTP 500 — POST /api/checkout/cart user=u50275 duration=2402ms
+2026-11-20T11:37:03Z [ERROR] checkout-api: java.lang.NullPointerException at com.university.checkout.services.CartService.applyDiscount(CartService.java:142)
+	at com.university.checkout.services.CartService.buildCart(CartService.java:87)
+	at com.university.checkout.controllers.CheckoutController.submitOrder(CheckoutController.java:55)
+2026-11-20T11:37:04Z [ERROR] checkout-api: HTTP 500 — POST /api/checkout/cart user=u50286 duration=2444ms
+2026-11-20T11:38:03Z [ERROR] checkout-api: java.lang.NullPointerException at com.university.checkout.services.CartService.applyDiscount(CartService.java:142)
+	at com.university.checkout.services.CartService.buildCart(CartService.java:87)
+	at com.university.checkout.controllers.CheckoutController.submitOrder(CheckoutController.java:55)
+2026-11-20T11:38:04Z [ERROR] checkout-api: HTTP 500 — POST /api/checkout/cart user=u50297 duration=2412ms
+2026-11-20T11:39:03Z [ERROR] checkout-api: java.lang.NullPointerException at com.university.checkout.services.CartService.applyDiscount(CartService.java:142)
+	at com.university.checkout.services.CartService.buildCart(CartService.java:87)
+	at com.university.checkout.controllers.CheckoutController.submitOrder(CheckoutController.java:55)
+2026-11-20T11:39:04Z [ERROR] checkout-api: HTTP 500 — POST /api/checkout/cart user=u50308 duration=2388ms
+2026-11-20T11:40:00Z [INFO]  checkout-api: Health check — version=v4.11.0 5xx_rate=15.5% latency_p99=2420ms
+2026-11-20T11:40:03Z [ERROR] checkout-api: java.lang.NullPointerException at com.university.checkout.services.CartService.applyDiscount(CartService.java:142)
+	at com.university.checkout.services.CartService.buildCart(CartService.java:87)
+	at com.university.checkout.controllers.CheckoutController.submitOrder(CheckoutController.java:55)
+2026-11-20T11:40:04Z [ERROR] checkout-api: HTTP 500 — POST /api/checkout/cart user=u50319 duration=2430ms

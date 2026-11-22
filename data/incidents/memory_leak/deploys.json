@@ -1,0 +1,45 @@
+[
+  {
+    "event_id": "DEPLOY-079",
+    "event_type": "deploy",
+    "service": "notification-service",
+    "environment": "production",
+    "timestamp": "2026-11-19T22:00:00Z",
+    "deployed_by": "ci-bot",
+    "version": "v2.7.3",
+    "description": "Notification service: batch email improvements, SMS retry logic, Slack webhook integration.",
+    "status": "success",
+    "risk": "medium",
+    "note": "No deploy in the 18 hours before alert. Memory growth started gradually after this release."
+  },
+  {
+    "event_id": "DEPLOY-085",
+    "event_type": "deploy",
+    "service": "email-template-renderer",
+    "environment": "production",
+    "timestamp": "2026-11-20T11:00:00Z",
+    "deployed_by": "ci-bot",
+    "version": "v1.3.1",
+    "description": "Email template renderer: adds HTML sanitisation pass, minor template bug fixes.",
+    "status": "success",
+    "risk": "low"
+  },
+  {
+    "event_id": "CFG-207",
+    "event_type": "config_change",
+    "service": "notification-service",
+    "environment": "production",
+    "timestamp": "2026-11-20T13:55:00Z",
+    "changed_by": "ops-automation",
+    "description": "Increased email batch size from 500 to 2000 for end-of-semester bulk notification campaign.",
+    "changes": {
+      "email.batch.size": {
+        "old": 500,
+        "new": 2000
+      }
+    },
+    "jira_ticket": "OPS-1145",
+    "status": "applied",
+    "risk": "medium"
+  }
+]

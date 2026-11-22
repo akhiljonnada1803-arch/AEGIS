@@ -1,0 +1,12 @@
+{
+  "incident_id": "IR-005",
+  "alert_name": "checkout-api-high-error-rate",
+  "service": "checkout-api",
+  "severity": "P1",
+  "triggered_at": "2026-11-20T17:15:00Z",
+  "metric": "5xx_rate_pct",
+  "value": 24.6,
+  "threshold": 2.0,
+  "description": "checkout-api 5xx error rate spiked to 24.6% (threshold 2.0%). Customer orders failing during final payment validation step."
+}
+

@@ -1,0 +1,28 @@
+{
+  "_comment": "Outcome model for retry_path incident IR-006. Reverting config leaves hung zombie connections deadlocked; restart_service clears client sockets and restores full health.",
+  "service": "registration-api",
+  "metric": "error_rate_pct",
+  "threshold": 2.0,
+  "outcomes": [
+    {
+      "action": "revert_config",
+      "change_id": "CFG-221",
+      "post_fix_value": 9.4,
+      "verdict": "partially_recovered",
+      "reasoning": "Reverting CFG-221 increased configured pool limit, but orphaned connection sockets in backend remained deadlocked; error_rate_pct dropped to 9.4% but remains above threshold 2.0."
+    },
+    {
+      "action": "restart_service",
+      "change_id": "",
+      "post_fix_value": 0.38,
+      "verdict": "recovered",
+      "reasoning": "Restarting registration-api flushed orphaned backend sockets and cleanly re-initialized database connection pool; error_rate_pct dropped to 0.38% (below recovery threshold of 2.0). Full recovery verified."
+    }
+  ],
+  "default_outcome": {
+    "post_fix_value": 22.4,
+    "verdict": "still_failing",
+    "reasoning": "Applied action did not restore database connection health; connection pool remains exhausted."
+  }
+}
+
