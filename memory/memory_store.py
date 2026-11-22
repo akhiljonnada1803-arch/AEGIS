@@ -45,7 +45,7 @@ class MemoryStore:
             self.path = Path(path)
 
     def find_similar(self, signature: str) -> Optional[Dict[str, Any]]:
-        """Return the most similar past record if overlap >= 50%, else None."""
+        """Return the most similar past record if score >= 0.45 (45% threshold), else None."""
         records = self.load_all()
         if not records:
             return None

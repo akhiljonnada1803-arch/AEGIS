@@ -353,6 +353,27 @@ class IncidentOrchestrator:
                 # Update current proposal and loop back to AWAITING_HUMAN_APPROVAL
                 if edited_proposal:
                     current_proposal = edited_proposal
+                    # Re-validate edited proposal through sandbox gatekeeper
+                    dominant_err = state.logs_findings.data.get("top_error", "") if state.logs_findings else ""
+                    error_onset = compute_error_onset(logs=state.logs_findings, metrics=state.metrics_findings)
+                    suspects = state.deployment_findings.data.get("suspect_changes", []) if state.deployment_findings else []
+                    suspect_time = suspects[0].get("timestamp") or suspects[0].get("time") if suspects else None
+                    sandbox_res = validate_remediation_proposal(
+                        dominant_error=dominant_err,
+                        proposed_action=current_proposal.action,
+                        error_onset=error_onset,
+                        suspect_change_time=suspect_time,
+                        window_seconds=ONSET_WINDOW_SECONDS,
+                        requires_change_onset=bool(current_proposal.action in ("revert_config", "rollback_deploy") and suspect_time)
+                    )
+                    state.sandbox_results = sandbox_res
+                    if sandbox_res.status == "failed":
+                        reason = f"Edited proposal failed sandbox validation: {'; '.join(sandbox_res.failed_checks)}"
+                        state.escalation_reason = reason
+                        state.transition_to(IncidentStatus.ESCALATED, reason=reason)
+                        report = write_escalation_summary(state, reason)
+                        (self.incident_dir / "escalation_summary.md").write_text(report, encoding="utf-8")
+                        return None
                 continue
 
             elif decision == ApprovalDecision.REJECTED:

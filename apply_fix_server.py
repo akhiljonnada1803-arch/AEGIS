@@ -1,3 +1,4 @@
+import hmac
 import json
 import os
 import sys
@@ -28,9 +29,6 @@ def get_fixes_log_path() -> Path:
     if env_path:
         return Path(env_path).resolve()
     return Path(__file__).resolve().parent / "applied_fixes.jsonl"
-
-
-LOG_FILE = Path(__file__).resolve().parent / "applied_fixes.jsonl"
 
 
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
@@ -72,8 +70,9 @@ class BearerAuthMiddleware:
         if scope["type"] == "http":
             headers = dict(scope.get("headers", []))
             auth_header = headers.get(b"authorization", b"").decode("utf-8", errors="replace").strip()
-            expected = f"Bearer {self.token}"
-            if auth_header != expected:
+            expected = f"Bearer {self.token}" if self.token else ""
+            is_valid = bool(self.token and hmac.compare_digest(auth_header, expected))
+            if not is_valid:
                 body = json.dumps({"error": "Unauthorized: invalid or missing bearer token"}).encode("utf-8")
                 await send({
                     "type": "http.response.start",
