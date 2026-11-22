@@ -28,6 +28,7 @@ from pathlib import Path
 from incident_intel_server import (
     recall_similar_incidents,
     validate_proposal,
+    rank_root_causes,
     get_runbook,
     verify_fix,
 )
@@ -171,6 +172,100 @@ class TestIncidentIntelServer(unittest.TestCase):
         )
         self.assertFalse(res.get("success"))
         self.assertIn("Ambiguous service", res.get("error", ""))
+
+    def test_validate_proposal_action_specifications(self):
+        # 1. rollback_deploy
+        res_rb = validate_proposal("bad_deploy", "rollback_deploy", "checkout-api", "DEPLOY-087")
+        self.assertTrue(res_rb.get("success"))
+        self.assertEqual(res_rb.get("risk"), "high")
+        self.assertIn("Rolling deployment termination", res_rb.get("blast_radius", ""))
+        self.assertIn("Re-deploy target release artifact", res_rb.get("rollback_plan", [])[0])
+        self.assertIsInstance(res_rb.get("preconditions"), list)
+
+        # 2. revert_config
+        res_rc = validate_proposal("db_conn_leak", "revert_config", "registration-api", "CFG-204")
+        self.assertTrue(res_rc.get("success"))
+        self.assertEqual(res_rc.get("risk"), "medium")
+        self.assertIn("Brief connection reset", res_rc.get("blast_radius", ""))
+        self.assertIn("Re-apply previous configuration", res_rc.get("rollback_plan", [])[0])
+        self.assertIsInstance(res_rc.get("preconditions"), list)
+
+        # 3. restart_service
+        res_rs = validate_proposal("bad_deploy", "restart_service", "checkout-api")
+        self.assertTrue(res_rs.get("success"))
+        self.assertEqual(res_rs.get("risk"), "medium")
+        self.assertIn("Transient restart disruption", res_rs.get("blast_radius", ""))
+        self.assertIn("No rollback necessary", res_rs.get("rollback_plan", [])[0])
+        self.assertIsInstance(res_rs.get("preconditions"), list)
+
+        # 4. scale_down
+        res_sd = validate_proposal("bad_deploy", "scale_down", "checkout-api")
+        self.assertTrue(res_sd.get("success"))
+        self.assertEqual(res_sd.get("risk"), "high")
+        self.assertIn("Reduced processing capacity", res_sd.get("blast_radius", ""))
+        self.assertIn("Restore replica count", res_sd.get("rollback_plan", [])[0])
+        self.assertIsInstance(res_sd.get("preconditions"), list)
+
+        # 5. unknown_action
+        res_uk = validate_proposal("bad_deploy", "unknown_arbitrary_action", "checkout-api")
+        self.assertTrue(res_uk.get("success"))
+        self.assertIsNone(res_uk.get("risk"))
+        self.assertIsNone(res_uk.get("blast_radius"))
+        self.assertIsNone(res_uk.get("rollback_plan"))
+        self.assertIsNone(res_uk.get("preconditions"))
+
+    # 3. rank_root_causes tests for all 6 scenarios
+    def test_rank_root_causes_all_scenarios(self):
+        # Families with templates
+        # (a) db_conn_leak
+        r_db = rank_root_causes("db_conn_leak")
+        self.assertTrue(r_db.get("success"))
+        self.assertTrue(r_db.get("templates_available"))
+        self.assertIsNotNone(r_db.get("leading_cause"))
+        self.assertGreater(r_db.get("leading_confidence", 0), 0.5)
+        self.assertTrue(len(r_db.get("ranked_hypotheses", [])) > 0)
+        self.assertTrue(len(r_db.get("eliminated_hypotheses", [])) > 0)
+        self.assertIn("supporting_evidence", r_db["ranked_hypotheses"][0])
+        self.assertIn("elimination_reason", r_db["eliminated_hypotheses"][0])
+
+        # (b) db_conn_leak_repeat
+        r_dbr = rank_root_causes("db_conn_leak_repeat")
+        self.assertTrue(r_dbr.get("success"))
+        self.assertTrue(r_dbr.get("templates_available"))
+        self.assertIsNotNone(r_dbr.get("leading_cause"))
+
+        # (c) bad_deploy
+        r_bd = rank_root_causes("bad_deploy")
+        self.assertTrue(r_bd.get("success"))
+        self.assertTrue(r_bd.get("templates_available"))
+        self.assertIsNotNone(r_bd.get("leading_cause"))
+        self.assertTrue(len(r_bd.get("ranked_hypotheses", [])) > 0)
+
+        # (d) memory_leak
+        r_ml = rank_root_causes("memory_leak")
+        self.assertTrue(r_ml.get("success"))
+        self.assertTrue(r_ml.get("templates_available"))
+        self.assertIsNotNone(r_ml.get("leading_cause"))
+        self.assertTrue(len(r_ml.get("ranked_hypotheses", [])) > 0)
+
+        # Families without templates
+        # (e) decoy_deploy
+        r_dd = rank_root_causes("decoy_deploy")
+        self.assertTrue(r_dd.get("success"))
+        self.assertFalse(r_dd.get("templates_available"))
+        self.assertIn("No diagnostic hypothesis templates available", r_dd.get("message", ""))
+        self.assertEqual(r_dd.get("decision"), "evaluate_directly")
+        self.assertEqual(r_dd.get("ranked_hypotheses"), [])
+        self.assertEqual(r_dd.get("eliminated_hypotheses"), [])
+
+        # (f) retry_path
+        r_rp = rank_root_causes("retry_path")
+        self.assertTrue(r_rp.get("success"))
+        self.assertFalse(r_rp.get("templates_available"))
+        self.assertIn("No diagnostic hypothesis templates available", r_rp.get("message", ""))
+        self.assertEqual(r_rp.get("decision"), "evaluate_directly")
+        self.assertEqual(r_rp.get("ranked_hypotheses"), [])
+        self.assertEqual(r_rp.get("eliminated_hypotheses"), [])
 
     # 3. get_runbook tests
     def test_get_runbook_valid(self):

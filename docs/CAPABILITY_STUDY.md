@@ -403,3 +403,4 @@ To satisfy the brief while guaranteeing 100% demo stability under Gemini Free-Ti
 ### Stop Conditions & Restore Plan
 - **Stop Condition**: Any live test that returns `HTTP 429 (ResourceExhausted)` or breaks the 60-test unit suite immediately stops implementation.
 - **Restore Plan**: Pre-modification agent manifest is saved in `config/trueforge/agent_manifest.json` and backed up in `data/backups/agent_manifest_backup_phase9a.json`. Re-running `python scripts/dev/update_agent_manifest.py` restores the working baseline immediately.
+

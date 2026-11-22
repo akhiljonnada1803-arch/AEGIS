@@ -35,6 +35,10 @@ from memory.memory_store import MemoryStore
 from state import ONSET_WINDOW_SECONDS, compute_error_onset, get_causality_window_seconds
 from agents.sandbox_runner import run_onset_check, run_pattern_check
 from outcome_model import evaluate_outcome
+from agents.remediation_planner import ACTION_SPECIFICATIONS
+from agents.orchestrator import load_alert_from_file
+from agents.investigation_coordinator import run_parallel_investigation
+from agents.evidence_fusion import fuse_and_rank_evidence, KNOWN_HYPOTHESIS_TEMPLATES
 
 mcp = MCPServer("incident-intel")
 
@@ -336,12 +340,29 @@ def validate_proposal(
             status = "passed"
             summary = f"All deterministic checks passed (delta: {measured_delta}s, pattern matched '{dominant_error}')."
 
+        # Action specification lookup (risk, blast_radius, rollback_plan, preconditions)
+        spec = ACTION_SPECIFICATIONS.get(action)
+        if spec:
+            risk = spec.get("risk")
+            blast_radius = spec.get("blast_radius")
+            rollback_plan = spec.get("rollback_plan")
+            preconditions = spec.get("preconditions")
+        else:
+            risk = None
+            blast_radius = None
+            rollback_plan = None
+            preconditions = None
+
         return {
             "success": True,
             "status": status,
             "action": action,
             "target": target,
             "change_id": change_id,
+            "risk": risk,
+            "blast_radius": blast_radius,
+            "rollback_plan": rollback_plan,
+            "preconditions": preconditions,
             "derived_dominant_error": dominant_error,
             "derived_error_onset": error_onset,
             "derived_change_time": change_time,
@@ -353,6 +374,77 @@ def validate_proposal(
         }
     except Exception as exc:
         return {"success": False, "error": f"Failed to validate proposal: {str(exc)}"}
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def rank_root_causes(incident_id: str) -> Dict[str, Any]:
+    """Expose diagnostic root cause hypothesis ranking from evidence fusion.
+    
+    incident_id: Incident identifier (e.g. IR-001) or scenario directory name (e.g. db_conn_leak).
+    """
+    try:
+        inc_dir, err = _resolve_incident_path(incident_id)
+        if err or not inc_dir:
+            return {"success": False, "error": err or f"Incident not found: {incident_id}"}
+
+        scenario_type = inc_dir.name.replace("_repeat", "")
+        if scenario_type not in KNOWN_HYPOTHESIS_TEMPLATES:
+            return {
+                "success": True,
+                "incident_id": incident_id,
+                "scenario": inc_dir.name,
+                "templates_available": False,
+                "message": f"No diagnostic hypothesis templates available for incident family '{scenario_type}'. Orchestrator should evaluate evidence directly without template assistance.",
+                "decision": "evaluate_directly",
+                "ranked_hypotheses": [],
+                "eliminated_hypotheses": [],
+            }
+
+        alert_path = inc_dir / "alert.json"
+        if not alert_path.exists():
+            return {"success": False, "error": f"alert.json missing for incident {incident_id}"}
+
+        alert = load_alert_from_file(alert_path)
+        inv = run_parallel_investigation(str(inc_dir), alert)
+        all_ev, hypotheses, leading_cause, decision, missing = fuse_and_rank_evidence(
+            scenario_type, alert, inv.get("logs"), inv.get("metrics"), inv.get("deploys")
+        )
+
+        ranked = []
+        eliminated = []
+        for h in hypotheses:
+            if h.eliminated:
+                eliminated.append({
+                    "id": h.id,
+                    "label": h.label,
+                    "confidence": h.confidence,
+                    "elimination_reason": h.elimination_reason,
+                    "recommended_action": h.recommended_action,
+                })
+            else:
+                ranked.append({
+                    "id": h.id,
+                    "label": h.label,
+                    "confidence": h.confidence,
+                    "supporting_evidence": h.supporting_evidence,
+                    "contradicting_evidence": h.contradicting_evidence,
+                    "recommended_action": h.recommended_action,
+                })
+
+        return {
+            "success": True,
+            "incident_id": incident_id,
+            "scenario": inc_dir.name,
+            "templates_available": True,
+            "decision": decision,
+            "leading_cause": leading_cause.label if leading_cause else None,
+            "leading_confidence": leading_cause.confidence if leading_cause else 0.0,
+            "ranked_hypotheses": ranked,
+            "eliminated_hypotheses": eliminated,
+            "missing_evidence": missing,
+        }
+    except Exception as exc:
+        return {"success": False, "error": f"Failed to rank root causes: {str(exc)}"}
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))

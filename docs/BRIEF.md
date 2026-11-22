@@ -21,3 +21,4 @@ Failure drill (the 3 likeliest failures):
 - Top hypothesis is wrong: re-plan with the next candidate cause.
 - Approval is rejected: escalate to a human with a full summary.
 Final report (readable in under 2 minutes): Incident summary, timeline, ranked causes with evidence, the proposed action and its blast radius, and a one-click approve or reject.
+
