@@ -55,20 +55,21 @@
 - **Visual**:
   - **Run 1 (`db_conn_leak`)**:
     ```text
-    ╔══════════════════════════════════════════════════════════╗
-    ║  🔴 APPROVAL CHECKPOINT — IR-001                         ║
-    ╠══════════════════════════════════════════════════════════╣
-    ║  Service:     registration-api
-    ║  Alert:       registration-api-error-rate-high
-    ║  Root Cause:  Config change reduced connection pool (98% conf)
-    ║  Action:      revert_config (Risk: MEDIUM)
-    ║  Change ID:   CFG-204
-    ║  Description: Revert configuration change CFG-204 to resto
-    ║  Blast:       Brief connection reset on target service (~2
-    ║  💡 Memory:   Approver previously preferred: 'Approved with rolling re'
-    ╠══════════════════════════════════════════════════════════╣
-    ║  [A]pprove   [E]dit   [R]eject                            ║
-    ╚══════════════════════════════════════════════════════════╝
+    ╔════════════════════════════════════════════════════════════════════════╗
+    ║  🔴 APPROVAL CHECKPOINT — IR-001                                        ║
+    ╠════════════════════════════════════════════════════════════════════════╣
+    ║  Service:     registration-api                                         ║
+    ║  Alert:       registration-api-error-rate-high                         ║
+    ║  Root Cause:  Config change reduced connection pool (98% conf)         ║
+    ║  Action:      revert_config (Risk: MEDIUM)                             ║
+    ║  Change ID:   CFG-204                                                  ║
+    ║  Description: Revert configuration change CFG-204 to restore previous  ║
+    ║               service settings                                         ║
+    ║  Blast:       Brief connection reset on target service (~2-5 seconds   ║
+    ║               transient interruption)                                  ║
+    ╠════════════════════════════════════════════════════════════════════════╣
+    ║  [A]pprove   [E]dit   [R]eject                                         ║
+    ╚════════════════════════════════════════════════════════════════════════╝
     
     [DEMO] Decision: APPROVE proposed remediation.
     
@@ -80,20 +81,23 @@
     ```
   - **Run 2 (`db_conn_leak_repeat`)**:
     ```text
-    ╔══════════════════════════════════════════════════════════╗
-    ║  🔴 APPROVAL CHECKPOINT — IR-002                         ║
-    ╠══════════════════════════════════════════════════════════╣
-    ║  Service:     registration-api
-    ║  Alert:       registration-api-error-rate-high
-    ║  Root Cause:  Config change reduced connection pool (98% conf)
-    ║  Action:      revert_config (Risk: MEDIUM)
-    ║  Change ID:   CFG-211
-    ║  Description: Revert configuration change CFG-211 to resto
-    ║  Blast:       Brief connection reset on target service (~2
-    ║  💡 Memory:   Approver previously preferred: 'Approved with rolling re'
-    ╠══════════════════════════════════════════════════════════╣
-    ║  [A]pprove   [E]dit   [R]eject                            ║
-    ╚══════════════════════════════════════════════════════════╝
+    ╔════════════════════════════════════════════════════════════════════════╗
+    ║  🔴 APPROVAL CHECKPOINT — IR-002                                        ║
+    ╠════════════════════════════════════════════════════════════════════════╣
+    ║  Service:     registration-api                                         ║
+    ║  Alert:       registration-api-error-rate-high                         ║
+    ║  Root Cause:  Config change reduced connection pool (98% conf)         ║
+    ║  Action:      revert_config (Risk: MEDIUM)                             ║
+    ║  Change ID:   CFG-211                                                  ║
+    ║  Description: Revert configuration change CFG-211 to restore previous  ║
+    ║               service settings                                         ║
+    ║  Blast:       Brief connection reset on target service (~2-5 seconds   ║
+    ║               transient interruption)                                  ║
+    ║  Memory:      Approver previously preferred: 'Approved with rolling    ║
+    ║               restart constraint'                                      ║
+    ╠════════════════════════════════════════════════════════════════════════╣
+    ║  [A]pprove   [E]dit   [R]eject                                         ║
+    ╚════════════════════════════════════════════════════════════════════════╝
     
     [DEMO] Decision: APPROVE proposed remediation.
     
@@ -110,7 +114,10 @@
       Approver: Senior-Engineer (Decision: APPROVED)
       Decision Notes: Approved with rolling restart constraint
       Action Executed: revert_config on registration-api [CFG-211]
-      Execution Status: simulated_applied (Operation: 2875600b-20cd-429f-a065-2e0b533e6511)
+      Execution Status: simulated_applied (Operation: ff4ab064-764e-4f2f-bcf6-0ae3244f185c)
+      Risk Level: MEDIUM
+      Blast Radius: Brief connection reset on target service (~2-5 seconds transient interruption)
+      Rollback Plan: Re-apply previous configuration if reversion causes unintended regressions
     
     ── VERIFICATION & HEALTH ───────────────────────────────────────────
       Verdict: RECOVERED
@@ -118,7 +125,7 @@
       Details: error_rate_pct dropped to 0.35 (below recovery threshold of 2.0). Full recovery verified.
     ```
 - **Narration**:
-  > *"Experience accumulates through memory. On the first incident, the team approved a connection pool fix with a rolling restart note. When a repeat leak hits, the agent recalls the earlier approver preference, adapts its proposal, and verifies recovery."*
+  > *"Experience accumulates through memory. On the first incident, the scripted approver approved a connection pool fix with a rolling restart note. When a repeat leak hits, the agent recalls the earlier approver preference, adapts its proposal, and verifies recovery."*
 
 ---
 

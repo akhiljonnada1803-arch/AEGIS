@@ -1,33 +1,32 @@
 [
   {
-    "signature": "db_conn_leak auth-gateway error_rate_pct",
-    "incident_id": "HIST-101",
-    "service": "auth-gateway",
-    "top_cause": "Database connection pool exhaustion",
-    "fix_applied": "revert_config",
-    "approver_edit": "Approved with rolling restart constraint",
+    "signature": "tls_cert_expired tls-ingress handshake_failures",
+    "incident_id": "HIST-001",
+    "service": "tls-ingress",
+    "top_cause": "Expired wildcard SSL TLS edge certificate",
+    "fix_applied": "renew_certificate",
+    "approver_edit": "Renewed certificate via cert-manager; validated edge handshake TLS 1.3",
     "outcome": "recovered",
-    "timestamp": "2025-10-15T08:30:00Z"
+    "timestamp": "2025-08-10T04:12:00Z"
   },
   {
-    "signature": "memory_leak billing-service mem_used_pct",
-    "incident_id": "HIST-102",
-    "service": "billing-service",
-    "top_cause": "Application heap memory leak and GC overhead",
-    "fix_applied": "restart_service",
-    "approver_edit": "Approved with rolling restart constraint",
+    "signature": "disk_space_exhaustion search-indexer root_disk_full",
+    "incident_id": "HIST-002",
+    "service": "search-indexer",
+    "top_cause": "Lucene core transaction journal logs saturated root storage partition",
+    "fix_applied": "prune_disk_volume",
+    "approver_edit": "Pruned stale segments and expanded PVC allocation",
     "outcome": "recovered",
-    "timestamp": "2025-11-02T14:15:00Z"
+    "timestamp": "2025-09-18T11:20:00Z"
   },
   {
-    "signature": "bad_deploy order-processor 5xx_rate_pct",
-    "incident_id": "HIST-103",
-    "service": "order-processor",
-    "top_cause": "Defective release introduced runtime NPE",
-    "fix_applied": "rollback_deploy",
-    "approver_edit": "Roll back immediately; verify queue drains cleanly",
+    "signature": "jwt_signature_mismatch auth-broker token_verification_rejects",
+    "incident_id": "HIST-003",
+    "service": "auth-broker",
+    "top_cause": "JWKS key rotation desynchronization across cluster",
+    "fix_applied": "sync_jwks_cache",
+    "approver_edit": "Flushed cache and fetched latest public keys from IdP provider",
     "outcome": "recovered",
-    "timestamp": "2025-12-01T10:00:00Z"
+    "timestamp": "2025-10-05T09:45:00Z"
   }
 ]
-

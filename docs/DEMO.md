@@ -11,7 +11,7 @@ To protect against Gemini Free-Tier rate limits (15 RPM / TPM quota), the demons
 | Time | Step | Action | Command / Target | What to Say (Talk Track) |
 | :--- | :---: | :--- | :--- | :--- |
 | **0:00 - 0:30** | **1** | System Overview & Hygiene | `run_demo.ps1` $\to$ **[1]** | *"Our system fuses multi-agent investigation, deterministic pre-execution guardrails, and TrueForge human-in-the-loop approval. We begin by resetting our demo state to a clean, reproducible baseline."* |
-| **0:30 - 1:45** | **2** | Python Memory Story | `run_demo.ps1` $\to$ **[2]** | *"Notice that our core Python pipeline runs 100% locally with zero cloud API consumption. In run 1, registration-api experiences a connection pool leak. The agent investigates, plans a fix, and stores approver preferences. In run 2, when the issue recurs, the agent recalls past memory and retrieves past constraints."* |
+| **0:30 - 1:45** | **2** | Python Memory Story | `run_demo.ps1` $\to$ **[2]** | *"Notice that our core Python pipeline runs 100% locally with zero cloud API consumption. In run 1, registration-api experiences a connection pool leak. The agent investigates, plans a fix, and stores the scripted approver's preferences. In run 2, when the issue recurs, the agent recalls past memory and retrieves past constraints."* |
 | **1:45 - 2:30** | **3** | Deterministic Guardrails (LLM-Free) | `run_demo.ps1` $\to$ **[3]** | *"We do not allow LLMs to execute dangerous actions unchecked. Step 3 demonstrates our sandbox guardrails running out-of-process without LLM calls. An invalid proposal is deterministically blocked by pattern mismatch and temporal causality checks."* |
 | **2:30 - 3:00** | **4** | Security Defense: Port 8792 401 | `run_demo.ps1` $\to$ **[4]** | *"Our action server enforces defense-in-depth: port 8792 requires Bearer token authentication. Any attempt to bypass TrueForge and call apply_fix directly without the secret token receives an immediate HTTP 401 Unauthorized."* |
 | **3:00 - 4:15** | **5** | Single Live TrueForge Turn (Decoy) | `run_demo.ps1` $\to$ **[5]** | *"Now we demonstrate the live TrueForge Agent Harness. We run the decoy_deploy scenario (about 6-7 model calls and 8 tool calls per live turn, roughly 35-50k input tokens in total). Notice the telemetry contains a decoy config change 1.5 hours prior. The agent ignores the decoy, correlates logs with DEPLOY-092, validates the rollback, pauses at the human approval checkpoint, and verifies recovery via post-fix metrics."* |
@@ -42,20 +42,21 @@ To protect against Gemini Free-Tier rate limits (15 RPM / TPM quota), the demons
 - **Actual Output Excerpts:**
   - Run 1 (`db_conn_leak`):
     ```text
-    ╔══════════════════════════════════════════════════════════╗
-    ║  🔴 APPROVAL CHECKPOINT — IR-001                         ║
-    ╠══════════════════════════════════════════════════════════╣
-    ║  Service:     registration-api
-    ║  Alert:       registration-api-error-rate-high
-    ║  Root Cause:  Config change reduced connection pool (98% conf)
-    ║  Action:      revert_config (Risk: MEDIUM)
-    ║  Change ID:   CFG-204
-    ║  Description: Revert configuration change CFG-204 to resto
-    ║  Blast:       Brief connection reset on target service (~2
-    ║  💡 Memory:   Approver previously preferred: 'Approved with rolling re'
-    ╠══════════════════════════════════════════════════════════╣
-    ║  [A]pprove   [E]dit   [R]eject                            ║
-    ╚══════════════════════════════════════════════════════════╝
+    ╔════════════════════════════════════════════════════════════════════════╗
+    ║  🔴 APPROVAL CHECKPOINT — IR-001                                        ║
+    ╠════════════════════════════════════════════════════════════════════════╣
+    ║  Service:     registration-api                                         ║
+    ║  Alert:       registration-api-error-rate-high                         ║
+    ║  Root Cause:  Config change reduced connection pool (98% conf)         ║
+    ║  Action:      revert_config (Risk: MEDIUM)                             ║
+    ║  Change ID:   CFG-204                                                  ║
+    ║  Description: Revert configuration change CFG-204 to restore previous  ║
+    ║               service settings                                         ║
+    ║  Blast:       Brief connection reset on target service (~2-5 seconds   ║
+    ║               transient interruption)                                  ║
+    ╠════════════════════════════════════════════════════════════════════════╣
+    ║  [A]pprove   [E]dit   [R]eject                                         ║
+    ╚════════════════════════════════════════════════════════════════════════╝
     
     [DEMO] Decision: APPROVE proposed remediation.
     
@@ -67,20 +68,23 @@ To protect against Gemini Free-Tier rate limits (15 RPM / TPM quota), the demons
     ```
   - Run 2 (`db_conn_leak_repeat`):
     ```text
-    ╔══════════════════════════════════════════════════════════╗
-    ║  🔴 APPROVAL CHECKPOINT — IR-002                         ║
-    ╠══════════════════════════════════════════════════════════╣
-    ║  Service:     registration-api
-    ║  Alert:       registration-api-error-rate-high
-    ║  Root Cause:  Config change reduced connection pool (98% conf)
-    ║  Action:      revert_config (Risk: MEDIUM)
-    ║  Change ID:   CFG-211
-    ║  Description: Revert configuration change CFG-211 to resto
-    ║  Blast:       Brief connection reset on target service (~2
-    ║  💡 Memory:   Approver previously preferred: 'Approved with rolling re'
-    ╠══════════════════════════════════════════════════════════╣
-    ║  [A]pprove   [E]dit   [R]eject                            ║
-    ╚══════════════════════════════════════════════════════════╝
+    ╔════════════════════════════════════════════════════════════════════════╗
+    ║  🔴 APPROVAL CHECKPOINT — IR-002                                        ║
+    ╠════════════════════════════════════════════════════════════════════════╣
+    ║  Service:     registration-api                                         ║
+    ║  Alert:       registration-api-error-rate-high                         ║
+    ║  Root Cause:  Config change reduced connection pool (98% conf)         ║
+    ║  Action:      revert_config (Risk: MEDIUM)                             ║
+    ║  Change ID:   CFG-211                                                  ║
+    ║  Description: Revert configuration change CFG-211 to restore previous  ║
+    ║               service settings                                         ║
+    ║  Blast:       Brief connection reset on target service (~2-5 seconds   ║
+    ║               transient interruption)                                  ║
+    ║  Memory:      Approver previously preferred: 'Approved with rolling    ║
+    ║               restart constraint'                                      ║
+    ╠════════════════════════════════════════════════════════════════════════╣
+    ║  [A]pprove   [E]dit   [R]eject                                         ║
+    ╚════════════════════════════════════════════════════════════════════════╝
     
     [DEMO] Decision: APPROVE proposed remediation.
     
@@ -97,7 +101,10 @@ To protect against Gemini Free-Tier rate limits (15 RPM / TPM quota), the demons
       Approver: Senior-Engineer (Decision: APPROVED)
       Decision Notes: Approved with rolling restart constraint
       Action Executed: revert_config on registration-api [CFG-211]
-      Execution Status: simulated_applied (Operation: 2875600b-20cd-429f-a065-2e0b533e6511)
+      Execution Status: simulated_applied (Operation: ff4ab064-764e-4f2f-bcf6-0ae3244f185c)
+      Risk Level: MEDIUM
+      Blast Radius: Brief connection reset on target service (~2-5 seconds transient interruption)
+      Rollback Plan: Re-apply previous configuration if reversion causes unintended regressions
     
     ── VERIFICATION & HEALTH ───────────────────────────────────────────
       Verdict: RECOVERED

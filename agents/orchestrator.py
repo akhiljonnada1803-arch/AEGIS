@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import textwrap
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -371,24 +372,46 @@ class IncidentOrchestrator:
         state: IncidentState
     ) -> Tuple[ApprovalDecision, str, Optional[str], Optional[RemediationProposal]]:
         top = state.selected_root_cause
-        print("\n" + "╔" + "═" * 60 + "╗")
-        print(f"║  🔴 APPROVAL CHECKPOINT — {state.incident_id:<32} ║")
-        print("╠" + "═" * 60 + "╣")
-        print(f"║  Service: {state.alert.service}")
-        print(f"║  Alert:   {state.alert.alert_name}")
-        print(f"║")
-        print(f"║  ROOT CAUSE ({int(state.confidence * 100)}% confidence):")
-        print(f"║    {top.label if top else 'Unknown'}")
-        print(f"║")
-        print(f"║  PROPOSED ACTION: {proposal.action} (Risk: {proposal.risk.upper()})")
-        print(f"║  Target Service:  {proposal.target}")
+        rc_str = f"{top.label if top else 'Unknown'} ({int(state.confidence * 100)}% conf)"
+        inner = 68
+
+        def fmt(label: str, val: str) -> list[str]:
+            avail = inner - len(label)
+            wrapped = textwrap.wrap(str(val), width=avail) or [""]
+            indent = " " * len(label)
+            res = [f"║  {label}{wrapped[0]:<{avail}}  ║"]
+            for w in wrapped[1:]:
+                res.append(f"║  {indent}{w:<{avail}}  ║")
+            return res
+
+        print("\n" + "╔" + "═" * (inner + 4) + "╗")
+        title = f"🔴 APPROVAL CHECKPOINT — {state.incident_id}"
+        print(f"║  {title:<{inner}}  ║")
+        print("╠" + "═" * (inner + 4) + "╣")
+        for line in fmt("Service:     ", state.alert.service):
+            print(line)
+        for line in fmt("Alert:       ", state.alert.alert_name):
+            print(line)
+        for line in fmt("Root Cause:  ", rc_str):
+            print(line)
+        for line in fmt("Action:      ", f"{proposal.action} (Risk: {proposal.risk.upper()})"):
+            print(line)
         if proposal.change_id:
-            print(f"║  Change ID:       {proposal.change_id}")
-        print(f"║  Description:     {proposal.description[:46]}")
-        print(f"║  Blast Radius:    {proposal.blast_radius[:46]}")
-        print("╠" + "═" * 60 + "╣")
-        print("║  [A]pprove   [E]dit   [R]eject" + " " * 30 + "║")
-        print("╚" + "═" * 60 + "╝\n")
+            for line in fmt("Change ID:   ", proposal.change_id):
+                print(line)
+        for line in fmt("Description: ", proposal.description):
+            print(line)
+        for line in fmt("Blast:       ", proposal.blast_radius):
+            print(line)
+        if state.memory_context:
+            pref = state.memory_context.get("approver_edit")
+            if pref:
+                for line in fmt("Memory:      ", f"Approver previously preferred: '{pref}'"):
+                    print(line)
+        print("╠" + "═" * (inner + 4) + "╣")
+        actions = "[A]pprove   [E]dit   [R]eject"
+        print(f"║  {actions:<{inner}}  ║")
+        print("╚" + "═" * (inner + 4) + "╝\n")
 
         while True:
             choice = input("Your choice [A/E/R]: ").strip().upper()

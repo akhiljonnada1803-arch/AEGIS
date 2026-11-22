@@ -16,7 +16,9 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
+import textwrap
 import time
 from pathlib import Path
 from typing import Optional, Tuple
@@ -40,6 +42,52 @@ INCIDENT_DIR_MAP = {
 }
 
 
+def render_approval_panel(
+    incident_id: str,
+    service: str,
+    alert_name: str,
+    root_cause: str,
+    action: str,
+    risk: str,
+    change_id: Optional[str],
+    description: str,
+    blast_radius: str,
+    memory_pref: Optional[str] = None,
+) -> str:
+    """Renders a fully aligned, untruncated approval checkpoint panel."""
+    inner = 68
+
+    def fmt(label: str, val: str) -> list[str]:
+        avail = inner - len(label)
+        wrapped = textwrap.wrap(str(val), width=avail) or [""]
+        indent = " " * len(label)
+        res = [f"║  {label}{wrapped[0]:<{avail}}  ║"]
+        for w in wrapped[1:]:
+            res.append(f"║  {indent}{w:<{avail}}  ║")
+        return res
+
+    lines = []
+    lines.append("╔" + "═" * (inner + 4) + "╗")
+    title = f"🔴 APPROVAL CHECKPOINT — {incident_id}"
+    lines.append(f"║  {title:<{inner}}  ║")
+    lines.append("╠" + "═" * (inner + 4) + "╣")
+    lines.extend(fmt("Service:     ", service))
+    lines.extend(fmt("Alert:       ", alert_name))
+    lines.extend(fmt("Root Cause:  ", root_cause))
+    lines.extend(fmt("Action:      ", f"{action} (Risk: {risk.upper()})"))
+    if change_id:
+        lines.extend(fmt("Change ID:   ", change_id))
+    lines.extend(fmt("Description: ", description))
+    lines.extend(fmt("Blast:       ", blast_radius))
+    if memory_pref:
+        lines.extend(fmt("Memory:      ", f"Approver previously preferred: '{memory_pref}'"))
+    lines.append("╠" + "═" * (inner + 4) + "╣")
+    actions = "[A]pprove   [E]dit   [R]eject"
+    lines.append(f"║  {actions:<{inner}}  ║")
+    lines.append("╚" + "═" * (inner + 4) + "╝")
+    return "\n".join(lines)
+
+
 def make_demo_approval_callback(edit_first: bool = False, reject: bool = False):
     """Generates an approval callback for automated demos."""
     has_edited = [False]
@@ -48,25 +96,23 @@ def make_demo_approval_callback(edit_first: bool = False, reject: bool = False):
         proposal: RemediationProposal,
         state: IncidentState
     ) -> Tuple[ApprovalDecision, str, Optional[str], Optional[RemediationProposal]]:
-        print("\n" + "╔" + "═" * 58 + "╗")
-        print(f"║  🔴 APPROVAL CHECKPOINT — {state.incident_id:<30} ║")
-        print("╠" + "═" * 58 + "╣")
-        print(f"║  Service:     {state.alert.service}")
-        print(f"║  Alert:       {state.alert.alert_name}")
         top = state.selected_root_cause
-        print(f"║  Root Cause:  {top.label if top else 'Unknown'} ({int(state.confidence*100)}% conf)")
-        print(f"║  Action:      {proposal.action} (Risk: {proposal.risk.upper()})")
-        if proposal.change_id:
-            print(f"║  Change ID:   {proposal.change_id}")
-        print(f"║  Description: {proposal.description[:44]}")
-        print(f"║  Blast:       {proposal.blast_radius[:44]}")
-        if state.memory_context:
-            pref = state.memory_context.get("approver_edit")
-            if pref:
-                print(f"║  💡 Memory:   Approver previously preferred: '{pref[:24]}'")
-        print("╠" + "═" * 58 + "╣")
-        print("║  [A]pprove   [E]dit   [R]eject" + " " * 28 + "║")
-        print("╚" + "═" * 58 + "╝")
+        rc_str = f"{top.label if top else 'Unknown'} ({int(state.confidence*100)}% conf)"
+        pref = state.memory_context.get("approver_edit") if state.memory_context else None
+
+        panel = render_approval_panel(
+            incident_id=state.incident_id,
+            service=state.alert.service,
+            alert_name=state.alert.alert_name,
+            root_cause=rc_str,
+            action=proposal.action,
+            risk=proposal.risk,
+            change_id=proposal.change_id,
+            description=proposal.description,
+            blast_radius=proposal.blast_radius,
+            memory_pref=pref,
+        )
+        print("\n" + panel)
 
         time.sleep(0.5)
 
@@ -142,6 +188,10 @@ def main():
     )
 
     args = parser.parse_args()
+
+    # In demo mode, suppress verbose MCP connection info logs
+    if args.demo or args.demo_edit or args.demo_reject:
+        logging.getLogger("MCPConnection").setLevel(logging.WARNING)
 
     incident_dir = INCIDENT_DIR_MAP[args.incident]
     incident_type = args.incident.replace("_repeat", "")

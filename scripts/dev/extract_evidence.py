@@ -5,7 +5,7 @@ def main():
     with open("docs/evidence/step1_20261122T123600Z.txt", "r", encoding="utf-8") as f:
         s1 = f.read()
 
-    with open("docs/evidence/step2_20261122T123609Z.txt", "r", encoding="utf-8") as f:
+    with open("docs/evidence/step2_20261122T125901Z.txt", "r", encoding="utf-8") as f:
         s2 = f.read()
 
     with open("docs/evidence/step3_20261122T123641Z.txt", "r", encoding="utf-8") as f:
@@ -29,22 +29,20 @@ def main():
     assert s1_target in s1, "Step 1 target not found in s1"
 
     # --- Step 2 Run 1 extract ---
-    r1_start = s2.find("╔══════════════════════════════════════════════════════════╗\n║  🔴 APPROVAL CHECKPOINT — IR-001")
-    r1_end = s2.find("[OK] Final Incident Report written to data\\incidents\\db_conn_leak\\report.md") + len("[OK] Final Incident Report written to data\\incidents\\db_conn_leak\\report.md")
-    r1_excerpt = s2[r1_start:r1_end].strip()
+    box1_start = s2.find("╔════════════════════════════════════════════════════════════════════════╗\n║  🔴 APPROVAL CHECKPOINT — IR-001")
+    box1_end = s2.find("[OK] Final Incident Report written to data\\incidents\\db_conn_leak\\report.md") + len("[OK] Final Incident Report written to data\\incidents\\db_conn_leak\\report.md")
+    r1_excerpt = s2[box1_start:box1_end].strip()
 
     # --- Step 2 Run 2 extract ---
     idx_run2 = s2.find("--- [Run 2/2: Recurrent Incident (db_conn_leak_repeat)] ---")
     s2_run2 = s2[idx_run2:]
-    box_start = s2_run2.find("╔══════════════════════════════════════════════════════════╗\n║  🔴 APPROVAL CHECKPOINT — IR-002")
-    box_end = s2_run2.find("[OK] Final Incident Report written to data\\incidents\\db_conn_leak_repeat\\report.md") + len("[OK] Final Incident Report written to data\\incidents\\db_conn_leak_repeat\\report.md")
-    r2_box = s2_run2[box_start:box_end].strip()
+    box2_start = s2_run2.find("╔════════════════════════════════════════════════════════════════════════╗\n║  🔴 APPROVAL CHECKPOINT — IR-002")
+    box2_end = s2_run2.find("[OK] Final Incident Report written to data\\incidents\\db_conn_leak_repeat\\report.md") + len("[OK] Final Incident Report written to data\\incidents\\db_conn_leak_repeat\\report.md")
+    r2_box = s2_run2[box2_start:box2_end].strip()
 
-    recall_start = s2_run2.find("2026-11-22T12:36:29.094185+00:00  [orchestrator] Memory recall: Matched historical incident IR-001 (revert_config)")
-    if recall_start == -1:
-        recall_start = s2_run2.find("[orchestrator] Memory recall: Matched historical incident IR-001 (revert_config)")
+    recall_start = s2_run2.find("[orchestrator] Memory recall: Matched historical incident IR-001 (revert_config)")
     actions_start = s2_run2.find("── ACTIONS TAKEN & APPROVAL ────────────────────────────────────────")
-    actions_end = s2_run2.find("── LESSONS LEARNED")
+    actions_end = s2_run2.find("── Generic recommendations")
     r2_actions = s2_run2[actions_start:actions_end].strip()
 
     r2_excerpt = (
@@ -127,6 +125,11 @@ def main():
     )
     demo_content = re.sub(demo_step4_pat, lambda m: demo_step4_replacement, demo_content, flags=re.DOTALL)
 
+    # Update narration in DEMO.md table line 14:
+    old_talk = r"\*\"Notice that our core Python pipeline runs 100% locally with zero cloud API consumption\. In run 1, registration-api experiences a connection pool leak\. The agent investigates, plans a fix, and stores approver preferences\. In run 2, when the issue recurs, the agent recalls past memory and retrieves past constraints\.\"\*"
+    new_talk = r'*"Notice that our core Python pipeline runs 100% locally with zero cloud API consumption. In run 1, registration-api experiences a connection pool leak. The agent investigates, plans a fix, and stores the scripted approver\'s preferences. In run 2, when the issue recurs, the agent recalls past memory and retrieves past constraints."*'
+    demo_content = re.sub(old_talk, lambda m: new_talk, demo_content)
+
     with open("docs/DEMO.md", "w", encoding="utf-8") as f:
         f.write(demo_content)
     print("Updated docs/DEMO.md programmatically.")
@@ -159,6 +162,11 @@ def main():
         + "\n    ```"
     )
     rec_content = re.sub(rec_s2_pat, lambda m: rec_s2_replacement, rec_content, flags=re.DOTALL)
+
+    # Update Shot 2 narration in RECORDING.md
+    old_rec_narration = r">\s*\*[^\n]*Experience accumulates through memory[^\n]*"
+    new_rec_narration = r'> *"Experience accumulates through memory. On the first incident, the scripted approver approved a connection pool fix with a rolling restart note. When a repeat leak hits, the agent recalls the earlier approver preference, adapts its proposal, and verifies recovery."*'
+    rec_content = re.sub(old_rec_narration, lambda m: new_rec_narration, rec_content)
 
     # Shot 3
     rec_s3_pat = r"- Terminal displays actual JSON output with `\"status\": \"failed\"` and exact `failed_reasons`:\n    ```json\n.*?\n    ```"

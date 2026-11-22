@@ -80,6 +80,17 @@ def write_report_from_state(state: IncidentState) -> str:
         ex = state.execution_result
         lines.append(f"  Action Executed: {ex.action} on {ex.target} [{ex.change_id or 'none'}]")
         lines.append(f"  Execution Status: {ex.status} (Operation: {ex.operation_id})")
+        prop = state.approval_status.edited_action or state.proposed_remediation
+        risk_val = prop.risk.upper() if (prop and getattr(prop, "risk", None)) else "not recorded"
+        blast_val = prop.blast_radius if (prop and getattr(prop, "blast_radius", None)) else "not recorded"
+        rb_val = prop.rollback_plan if (prop and getattr(prop, "rollback_plan", None)) else None
+        if rb_val:
+            rb_str = "; ".join(rb_val) if isinstance(rb_val, list) else str(rb_val)
+        else:
+            rb_str = "not recorded"
+        lines.append(f"  Risk Level: {risk_val}")
+        lines.append(f"  Blast Radius: {blast_val}")
+        lines.append(f"  Rollback Plan: {rb_str}")
     else:
         lines.append("  No remediation actions were executed.")
 
@@ -98,7 +109,7 @@ def write_report_from_state(state: IncidentState) -> str:
 
     lines += [
         "",
-        "── LESSONS LEARNED & RECOMMENDATIONS ───────────────────────────────",
+        "── Generic recommendations (template) ───────────────────────────────",
     ]
 
     top_action = state.proposed_remediation.action if state.proposed_remediation else ""
