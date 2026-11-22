@@ -6,7 +6,7 @@ This document outlines the **4 to 5 minute live presentation flow** for judges a
 
 ## 1. Demo Schedule & Stage Plan (4–5 Minutes)
 
-To protect against Gemini Free-Tier rate limits (15 RPM / TPM quota), the demonstration strictly front-loads all **LLM-free local architectural steps**, followed by **AT MOST ONE live TrueForge turn** (`decoy_deploy`, which executes 6-7 model calls and 8-9 tool calls, roughly 48-60k input tokens in total; multi-stage re-plan turns execute ~10 calls and 81-90k tokens).
+To protect against Gemini Free-Tier rate limits (15 RPM / TPM quota), the demonstration strictly front-loads all **LLM-free local architectural steps**, followed by **AT MOST ONE live TrueForge turn** (`decoy_deploy`, which executes 5-7 model calls and 8-9 tool calls, roughly 43-54k input tokens in total; multi-stage re-plan turns execute 10 calls and 84-90k tokens, verified in `docs/evidence/phase9/manifest.sha256`).
 
 | Time | Step | Action | Command / Target | What to Say (Talk Track) |
 | :--- | :---: | :--- | :--- | :--- |
@@ -14,7 +14,7 @@ To protect against Gemini Free-Tier rate limits (15 RPM / TPM quota), the demons
 | **0:30 - 1:45** | **2** | Python Memory Story | `run_demo.ps1` $\to$ **[2]** | *"Notice that our core Python pipeline runs 100% locally with zero cloud API consumption. In run 1, registration-api experiences a connection pool leak. The agent investigates, plans a fix, and stores the scripted approver's preferences. In run 2, when the issue recurs, the agent recalls past memory and retrieves past constraints."* |
 | **1:45 - 2:30** | **3** | Deterministic Guardrails (LLM-Free) | `run_demo.ps1` $\to$ **[3]** | *"We do not allow LLMs to execute dangerous actions unchecked. Step 3 demonstrates our sandbox guardrails running out-of-process without LLM calls. An invalid proposal is deterministically blocked by pattern mismatch and temporal causality checks."* |
 | **2:30 - 3:00** | **4** | Security Defense: Port 8792 401 | `run_demo.ps1` $\to$ **[4]** | *"Our action server enforces defense-in-depth: port 8792 requires Bearer token authentication. Any attempt to bypass TrueForge and call apply_fix directly without the secret token receives an immediate HTTP 401 Unauthorized."* |
-| **3:00 - 4:15** | **5** | Single Live TrueForge Turn (Decoy) | `run_demo.ps1` $\to$ **[5]** | *"Now we demonstrate the live TrueForge Agent Harness. We run the decoy_deploy scenario (6-7 model calls and 8-9 tool calls, ~48-60k input tokens in total). Notice the telemetry contains a decoy config change 1.5 hours prior. The agent ignores the decoy, correlates logs with DEPLOY-092, validates the rollback, emits a structured brief, pauses at the human approval checkpoint, and verifies recovery via post-fix metrics."* |
+| **3:00 - 4:15** | **5** | Single Live TrueForge Turn (Decoy) | `run_demo.ps1` $\to$ **[5]** | *"Now we demonstrate the live TrueForge Agent Harness. We run the decoy_deploy scenario (5-6 model calls and 8-9 tool calls, ~43-52k input tokens in total). Notice the telemetry contains a decoy config change 1.5 hours prior. The agent ignores the decoy, correlates logs with DEPLOY-092, validates the rollback, emits a structured brief, pauses at the human approval checkpoint, and verifies recovery via post-fix metrics."* |
 | **4:15 - 5:00** | **—** | Wrap-Up & Evaluation | Review Artifacts | *"We have demonstrated deterministic guardrails, zero-token local memory recall, a bearer token on the loopback-only action server (authentication, not approval), and human-in-the-loop pause gates under TrueForge."* |
 
 ---

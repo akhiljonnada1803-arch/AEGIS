@@ -189,7 +189,7 @@
 - **Screen**: Split screen: Terminal on left triggering the alert; Browser on right open to TrueForge UI (`http://127.0.0.1:8790`).
 - **Command Executed**:
   ```powershell
-  # Select [5] Live TrueForge Turn: Decoy Deploy (Approve & Verify - 6-7 model calls, 8-9 tool calls, ~50-55k tokens; multi-stage turns ~10 calls, ~85k tokens)
+  # Select [5] Live TrueForge Turn: Decoy Deploy (Approve & Verify - 5-7 model calls, 8-9 tool calls, ~43-54k tokens; multi-stage turns ~10 calls, ~85k tokens)
   ```
 - **Visual**:
   1. Terminal sends alert `IR-005` (`checkout-api` error rate spike).

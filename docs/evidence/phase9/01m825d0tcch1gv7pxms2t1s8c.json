@@ -1,0 +1,644 @@
+{
+  "session_id": "01m825d0sps3qv9pbgmn26scb6",
+  "turn_id": "01m825d0tcch1gv7pxms2t1s8c",
+  "scenario": "IR-006",
+  "alert_payload": {
+    "incident_id": "IR-006",
+    "alert_name": "registration-api-db-pool-exhausted",
+    "service": "registration-api",
+    "severity": "P1",
+    "triggered_at": "2026-11-20T14:15:00Z",
+    "metric": "error_rate_pct",
+    "value": 22.4,
+    "threshold": 1,
+    "description": "Registration portal error rate spiked to 22.4% with database connection timeouts during elective enrolment rush."
+  },
+  "model_call_count": 10,
+  "token_usage": {
+    "input_tokens": 81895,
+    "output_tokens": 2891,
+    "total_tokens": 84786
+  },
+  "approval_events_count": 4,
+  "ordered_tool_calls": [
+    {
+      "name": "search_logs",
+      "arguments": {
+        "incident_id": "IR-006"
+      },
+      "id": "call_11030159030275361038"
+    },
+    {
+      "name": "query_metrics",
+      "arguments": {
+        "incident_id": "IR-006"
+      },
+      "id": "call_11030159030275361923"
+    },
+    {
+      "name": "get_deploy_history",
+      "arguments": {
+        "incident_id": "IR-006",
+        "service": "registration-api"
+      },
+      "id": "call_11030159030275362808"
+    },
+    {
+      "name": "recall_similar_incidents",
+      "arguments": {
+        "service": "registration-api",
+        "symptoms": "database connection timeouts",
+        "incident_id": "IR-006"
+      },
+      "id": "call_14211201175780276655"
+    },
+    {
+      "name": "get_runbook",
+      "arguments": {
+        "incident_type_or_error_pattern": "db_pool_exhausted"
+      },
+      "id": "call_14211201175780276666"
+    },
+    {
+      "name": "rank_root_causes",
+      "arguments": {
+        "incident_id": "IR-006"
+      },
+      "id": "call_12723029674747248569"
+    },
+    {
+      "name": "validate_proposal",
+      "arguments": {
+        "incident_id": "IR-006",
+        "action": "revert_config",
+        "change_id": "CFG-221",
+        "target": "registration-api"
+      },
+      "id": "call_10206781583924919414"
+    },
+    {
+      "name": "apply_fix",
+      "arguments": {
+        "reason": "Reverting CFG-221, which reduced connection pool size to 12, causing immediate HikariPool connection exhaustion.",
+        "target": "registration-api",
+        "action": "revert_config",
+        "change_id": "CFG-221"
+      },
+      "id": "call_9162606989963437851"
+    },
+    {
+      "name": "verify_fix",
+      "arguments": {
+        "operation_id": "aca0db3d-636c-41b1-b35b-b9662458b39e",
+        "incident_id": "IR-006"
+      },
+      "id": "call_16466312145253361336"
+    },
+    {
+      "name": "validate_proposal",
+      "arguments": {
+        "action": "restart_service",
+        "incident_id": "IR-006",
+        "target": "registration-api"
+      },
+      "id": "call_15961460914916209842"
+    },
+    {
+      "name": "apply_fix",
+      "arguments": {
+        "action": "restart_service",
+        "reason": "Reverting config was insufficient due to residual deadlocked connection sockets; triggering restart to force clean pool initialization.",
+        "target": "registration-api"
+      },
+      "id": "call_17174194767148295436"
+    },
+    {
+      "name": "verify_fix",
+      "arguments": {
+        "operation_id": "88fb79ce-1331-4e25-817c-edf27cd02832",
+        "incident_id": "IR-006"
+      },
+      "id": "call_5563402494534686684"
+    }
+  ],
+  "tool_results": [
+    {
+      "tool_name": "search_logs",
+      "tool_call_id": "call_11030159030275361038",
+      "content": {
+        "result": {
+          "success": true,
+          "incident_id": "IR-006",
+          "patterns": [
+            {
+              "error": "HikariPool",
+              "count": 5,
+              "first_seen": "2026-11-20T14:12:45Z",
+              "last_seen": "2026-11-20T14:14:30Z"
+            }
+          ],
+          "top_error": "HikariPool",
+          "total_errors": 5,
+          "sample_matches": []
+        }
+      }
+    },
+    {
+      "tool_name": "query_metrics",
+      "tool_call_id": "call_11030159030275361923",
+      "content": {
+        "result": {
+          "success": true,
+          "incident_id": "IR-006",
+          "anomalies": [
+            {
+              "metric": "error_rate_pct",
+              "threshold_crossed_at": "2026-11-20T14:13:00Z",
+              "peak_value": 22.4,
+              "threshold": 2
+            },
+            {
+              "metric": "db_connections_active",
+              "threshold_crossed_at": "2026-11-20T14:10:00Z",
+              "peak_value": 12,
+              "threshold": 9
+            }
+          ]
+        }
+      }
+    },
+    {
+      "tool_name": "get_deploy_history",
+      "tool_call_id": "call_11030159030275362808",
+      "content": {
+        "result": {
+          "success": true,
+          "incident_id": "IR-006",
+          "suspect_changes": [
+            {
+              "event_id": "CFG-221",
+              "event_type": "config_change",
+              "service": "registration-api",
+              "environment": "production",
+              "timestamp": "2026-11-20T14:12:00Z",
+              "changed_by": "db-admin@university.edu",
+              "description": "Adjusted connection pool maximum connections and connection timeout parameters for registration-api.",
+              "changes": {
+                "db.pool.max_connections": {
+                  "old": 50,
+                  "new": 12
+                }
+              },
+              "jira_ticket": "OPS-1205",
+              "status": "applied",
+              "risk": "high"
+            }
+          ],
+          "all_recent": [
+            {
+              "event_id": "CFG-221",
+              "event_type": "config_change",
+              "service": "registration-api",
+              "environment": "production",
+              "timestamp": "2026-11-20T14:12:00Z",
+              "changed_by": "db-admin@university.edu",
+              "description": "Adjusted connection pool maximum connections and connection timeout parameters for registration-api.",
+              "changes": {
+                "db.pool.max_connections": {
+                  "old": 50,
+                  "new": 12
+                }
+              },
+              "jira_ticket": "OPS-1205",
+              "status": "applied",
+              "risk": "high"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "tool_name": "recall_similar_incidents",
+      "tool_call_id": "call_14211201175780276655",
+      "content": {
+        "result": {
+          "success": true,
+          "match_found": false,
+          "message": "no match"
+        }
+      }
+    },
+    {
+      "tool_name": "get_runbook",
+      "tool_call_id": "call_14211201175780276666",
+      "content": {
+        "result": {
+          "success": false,
+          "error": "No runbook found for pattern 'db_pool_exhausted'. Allowed runbook files: ['SKILL_bad_deploy.md', 'SKILL_db_conn_leak.md', 'SKILL_memory_leak.md']"
+        }
+      }
+    },
+    {
+      "tool_name": "rank_root_causes",
+      "tool_call_id": "call_12723029674747248569",
+      "content": {
+        "result": {
+          "success": true,
+          "incident_id": "IR-006",
+          "scenario": "retry_path",
+          "templates_available": false,
+          "message": "No diagnostic hypothesis templates available for incident family 'retry_path'. Orchestrator should evaluate evidence directly without template assistance.",
+          "decision": "evaluate_directly",
+          "ranked_hypotheses": [],
+          "eliminated_hypotheses": []
+        }
+      }
+    },
+    {
+      "tool_name": "validate_proposal",
+      "tool_call_id": "call_10206781583924919414",
+      "content": {
+        "result": {
+          "success": true,
+          "status": "passed",
+          "action": "revert_config",
+          "target": "registration-api",
+          "change_id": "CFG-221",
+          "risk": "medium",
+          "blast_radius": "Brief connection reset on target service (~2-5 seconds transient interruption)",
+          "rollback_plan": [
+            "Re-apply previous configuration if reversion causes unintended regressions"
+          ],
+          "preconditions": [
+            "Target service is running",
+            "Valid prior configuration exists in version history",
+            "Target change ID confirmed by deployment analyst"
+          ],
+          "derived_dominant_error": "HikariPool",
+          "derived_error_onset": "2026-11-20T14:12:45Z",
+          "derived_change_time": "2026-11-20T14:12:00Z",
+          "delta_seconds": 45,
+          "checks": {
+            "change_id_check": {
+              "passes": true,
+              "change_id": "CFG-221",
+              "timestamp": "2026-11-20T14:12:00Z"
+            },
+            "pattern_check": {
+              "passes": true,
+              "match_reason": "Dominant error matched pattern key: 'hikaripool'",
+              "allowed_actions": [
+                "revert_config",
+                "restart_service"
+              ]
+            },
+            "onset_check": {
+              "passes": true,
+              "delta_seconds": 45,
+              "verdict": "Change preceded error onset within window (45s <= 900s)"
+            }
+          },
+          "summary": "All deterministic checks passed (delta: 45s, pattern matched 'HikariPool').",
+          "failed_reasons": [],
+          "warnings": []
+        }
+      }
+    },
+    {
+      "tool_name": "apply_fix",
+      "tool_call_id": "call_9162606989963437851",
+      "content": {
+        "status": "simulated_applied",
+        "operation_id": "aca0db3d-636c-41b1-b35b-b9662458b39e",
+        "time": "2026-11-22T17:38:51Z",
+        "action": "revert_config",
+        "target": "registration-api",
+        "change_id": "CFG-221",
+        "reason": "Reverting CFG-221, which reduced connection pool size to 12, causing immediate HikariPool connection exhaustion.",
+        "mode": "SIMULATION"
+      }
+    },
+    {
+      "tool_name": "verify_fix",
+      "tool_call_id": "call_16466312145253361336",
+      "content": {
+        "result": {
+          "success": true,
+          "incident_id": "IR-006",
+          "operation_id": "aca0db3d-636c-41b1-b35b-b9662458b39e",
+          "action_evaluated": "revert_config",
+          "target": "registration-api",
+          "change_id": "CFG-221",
+          "metric_checked": "error_rate_pct",
+          "post_fix_value": 9.4,
+          "threshold": 2,
+          "verdict": "partially_recovered",
+          "reasoning": "Reverting CFG-221 increased configured pool limit, but orphaned connection sockets in backend remained deadlocked; error_rate_pct dropped to 9.4% but remains above threshold 2.0."
+        }
+      }
+    },
+    {
+      "tool_name": "validate_proposal",
+      "tool_call_id": "call_15961460914916209842",
+      "content": {
+        "result": {
+          "success": true,
+          "status": "passed",
+          "action": "restart_service",
+          "target": "registration-api",
+          "change_id": "",
+          "risk": "medium",
+          "blast_radius": "Transient restart disruption; in-flight requests during graceful termination may retry",
+          "rollback_plan": [
+            "No rollback necessary; service pods will start clean on restart failure"
+          ],
+          "preconditions": [
+            "Service has at least 2 replica instances",
+            "Readiness/liveness probes operational"
+          ],
+          "derived_dominant_error": "HikariPool",
+          "derived_error_onset": "2026-11-20T14:12:45Z",
+          "derived_change_time": null,
+          "delta_seconds": null,
+          "checks": {
+            "pattern_check": {
+              "passes": true,
+              "match_reason": "Dominant error matched pattern key: 'hikaripool'",
+              "allowed_actions": [
+                "revert_config",
+                "restart_service"
+              ]
+            }
+          },
+          "summary": "All deterministic checks passed (delta: Nones, pattern matched 'HikariPool').",
+          "failed_reasons": [],
+          "warnings": []
+        }
+      }
+    },
+    {
+      "tool_name": "apply_fix",
+      "tool_call_id": "call_17174194767148295436",
+      "content": {
+        "status": "simulated_applied",
+        "operation_id": "88fb79ce-1331-4e25-817c-edf27cd02832",
+        "time": "2026-11-22T17:39:15Z",
+        "action": "restart_service",
+        "target": "registration-api",
+        "change_id": "",
+        "reason": "Reverting config was insufficient due to residual deadlocked connection sockets; triggering restart to force clean pool initialization.",
+        "mode": "SIMULATION"
+      }
+    },
+    {
+      "tool_name": "verify_fix",
+      "tool_call_id": "call_5563402494534686684",
+      "content": {
+        "result": {
+          "success": true,
+          "incident_id": "IR-006",
+          "operation_id": "88fb79ce-1331-4e25-817c-edf27cd02832",
+          "action_evaluated": "restart_service",
+          "target": "registration-api",
+          "change_id": "",
+          "metric_checked": "error_rate_pct",
+          "post_fix_value": 0.38,
+          "threshold": 2,
+          "verdict": "recovered",
+          "reasoning": "Restarting registration-api flushed orphaned backend sockets and cleanly re-initialized database connection pool; error_rate_pct dropped to 0.38% (below recovery threshold of 2.0). Full recovery verified."
+        }
+      }
+    }
+  ],
+  "tool_results_summary": [
+    {
+      "tool_name": "search_logs",
+      "tool_call_id": "call_11030159030275361038"
+    },
+    {
+      "tool_name": "query_metrics",
+      "tool_call_id": "call_11030159030275361923"
+    },
+    {
+      "tool_name": "get_deploy_history",
+      "tool_call_id": "call_11030159030275362808"
+    },
+    {
+      "tool_name": "recall_similar_incidents",
+      "tool_call_id": "call_14211201175780276655"
+    },
+    {
+      "tool_name": "get_runbook",
+      "tool_call_id": "call_14211201175780276666"
+    },
+    {
+      "tool_name": "rank_root_causes",
+      "tool_call_id": "call_12723029674747248569"
+    },
+    {
+      "tool_name": "validate_proposal",
+      "tool_call_id": "call_10206781583924919414"
+    },
+    {
+      "tool_name": "apply_fix",
+      "tool_call_id": "call_9162606989963437851"
+    },
+    {
+      "tool_name": "verify_fix",
+      "tool_call_id": "call_16466312145253361336"
+    },
+    {
+      "tool_name": "validate_proposal",
+      "tool_call_id": "call_15961460914916209842"
+    },
+    {
+      "tool_name": "apply_fix",
+      "tool_call_id": "call_17174194767148295436"
+    },
+    {
+      "tool_name": "verify_fix",
+      "tool_call_id": "call_5563402494534686684"
+    }
+  ],
+  "assistant_text_before_apply_fix": "The registration-api is experiencing high error rates due to database pool exhaustion, directly following a configuration change (CFG-221) that reduced maximum connections from 50 to 12.\n\n### Incident Brief\n*   **Summary:** The `registration-api` is failing due to HikariPool connection timeouts, resulting in a 22.4% error rate. This was triggered immediately after a configuration change decreased the available database connection pool size.\n*   **Timeline:**\n    *   **2026-11-20T14:10:00Z:** `db_connections_active` metric threshold crossed.\n    *   **2026-11-20T14:12:00Z:** Configuration change `CFG-221` applied (Max connections reduced 50 -> 12).\n    *   **2026-11-20T14:12:45Z:** First `HikariPool` connection errors observed in logs.\n    *   **2026-11-20T14:13:00Z:** `error_rate_pct` metric threshold crossed (22.4%).\n*   **Ranked Root Causes:**\n    1.  **Configuration Regression (CFG-221):** 99% [agent estimate]. Confirmed by the exact timing match between the config change at 14:12 and the onset of HikariPool errors at 14:12:45.\n    2.  **Sudden Traffic Spike:** 1% [agent estimate]. Contradicted by the lack of prior similar connection exhaustion reports and the immediate correlation with the change.\n*   **Proposed Action:** `revert_config` on `registration-api` (Change ID: `CFG-221`).\n*   **Risk & Impact:** Quote: \"Brief connection reset on target service (~2-5 seconds transient interruption)\".\n*   **Rollback Plan:** \"Re-apply previous configuration if reversion causes unintended regressions\".\n*   **Guardrail Verdict:** Passed. All deterministic checks confirmed the correlation between the change and the error onset.\n\n",
+  "first_3_lines_brief": [
+    "The registration-api is experiencing high error rates due to database pool exhaustion, directly following a configuration change (CFG-221) that reduced maximum connections from 50 to 12.",
+    "### Incident Brief",
+    "*   **Summary:** The `registration-api` is failing due to HikariPool connection timeouts, resulting in a 22.4% error rate. This was triggered immediately after a configuration change decreased the available database connection pool size."
+  ],
+  "final_report_text": "### Incident Final Report: IR-006\n\n1.  **Incident Summary**\n    The `registration-api` experienced high error rates (22.4%) due to database connection pool exhaustion triggered by an improper configuration change (CFG-221) which constrained the pool limit to 12. Residual connection deadlocks required a subsequent service restart for full recovery.\n\n2.  **Timeline**\n    *   **2026-11-20T14:10:00Z:** `db_connections_active` threshold crossed.\n    *   **2026-11-20T14:12:00Z:** Configuration change `CFG-221` applied (Max connections reduced 50 -> 12).\n    *   **2026-11-20T14:12:45Z:** First `HikariPool` errors detected.\n    *   **2026-11-20T14:13:00Z:** `error_rate_pct` threshold crossed.\n    *   **2026-11-22T17:38:51Z:** Revert `CFG-221` initiated (operation `aca0db3d-636c-41b1-b35b-b9662458b39e`).\n    *   **2026-11-22T17:39:15Z:** Restart `registration-api` initiated (operation `88fb79ce-1331-4e25-817c-edf27cd02832`).\n\n3.  **Ranked Causes**\n    *   **Configuration Regression (CFG-221):** 99% [agent estimate]. Primary cause identified via deployment history and error onset correlation.\n    *   **Sudden Traffic Spike:** 1% [agent estimate]. Evaluated as negligible due to strong evidence linking the configuration change to the error onset.\n\n4.  **Action Taken**\n    *   **Revert Config (CFG-221):** Restored connection pool settings. Risk: medium, Blast Radius: Brief connection reset on target service (~2-5 seconds transient interruption), Rollback Plan: Re-apply previous configuration if reversion causes unintended regressions.\n    *   **Restart Service:** Flushed stagnant/deadlocked connections. Risk: medium, Blast Radius: Transient restart disruption; in-flight requests during graceful termination may retry, Rollback Plan: No rollback necessary; service pods will start clean on restart failure.\n\n5.  **What Failed or Degraded**\n    *   **Service:** `registration-api` (HikariPool connection timeouts).\n    *   **Metric:** `error_rate_pct` spiked to 22.4%.\n    *   **Connectivity:** `db_connections_active` saturated at 12 (new max limit).\n\n6.  **Follow-up Recommendations**\n    *   Review change management protocols for database configuration updates.\n    *   Implement automated verification for pool sizing changes during deployment to prevent under-provisioning.\n    *   Increase monitoring on pool saturation metrics prior to applying configuration changes.\n\n*Incident Resolved.*",
+  "grounding_analysis": {
+    "tokens_checked_count": 22,
+    "ungrounded_tokens_count": 1,
+    "ungrounded_tokens": [
+      "under-provisioning"
+    ],
+    "grounding_table": [
+      {
+        "token": "IR-006",
+        "category": "incident_id",
+        "grounded": true,
+        "source": "alert"
+      },
+      {
+        "token": "2026-11-20T14:10:00Z",
+        "category": "timestamp",
+        "grounded": true,
+        "source": "query_metrics"
+      },
+      {
+        "token": "2026-11-20T14:12:00Z",
+        "category": "timestamp",
+        "grounded": true,
+        "source": "get_deploy_history"
+      },
+      {
+        "token": "2026-11-20T14:12:45Z",
+        "category": "timestamp",
+        "grounded": true,
+        "source": "search_logs"
+      },
+      {
+        "token": "2026-11-20T14:13:00Z",
+        "category": "timestamp",
+        "grounded": true,
+        "source": "query_metrics"
+      },
+      {
+        "token": "2026-11-22T17:38:51Z",
+        "category": "timestamp",
+        "grounded": true,
+        "source": "apply_fix"
+      },
+      {
+        "token": "2026-11-22T17:39:15Z",
+        "category": "timestamp",
+        "grounded": true,
+        "source": "apply_fix"
+      },
+      {
+        "token": "2-5",
+        "category": "named_token",
+        "grounded": true,
+        "source": "validate_proposal"
+      },
+      {
+        "token": "2026-11-20T14",
+        "category": "named_token",
+        "grounded": true,
+        "source": "alert"
+      },
+      {
+        "token": "2026-11-22T17",
+        "category": "named_token",
+        "grounded": true,
+        "source": "apply_fix"
+      },
+      {
+        "token": "88fb79ce-1331-4e25-817c-edf27cd02832",
+        "category": "named_token",
+        "grounded": true,
+        "source": "apply_fix"
+      },
+      {
+        "token": "CFG",
+        "category": "named_token",
+        "grounded": true,
+        "source": "get_deploy_history"
+      },
+      {
+        "token": "CFG-221",
+        "category": "named_token",
+        "grounded": true,
+        "source": "get_deploy_history"
+      },
+      {
+        "token": "HikariPool",
+        "category": "named_token",
+        "grounded": true,
+        "source": "search_logs"
+      },
+      {
+        "token": "ID",
+        "category": "named_token",
+        "grounded": true,
+        "source": "validate_proposal"
+      },
+      {
+        "token": "IR",
+        "category": "named_token",
+        "grounded": true,
+        "source": "alert"
+      },
+      {
+        "token": "IR-006",
+        "category": "named_token",
+        "grounded": true,
+        "source": "alert"
+      },
+      {
+        "token": "Re-apply",
+        "category": "named_token",
+        "grounded": true,
+        "source": "validate_proposal"
+      },
+      {
+        "token": "aca0db3d-636c-41b1-b35b-b9662458b39e",
+        "category": "named_token",
+        "grounded": true,
+        "source": "apply_fix"
+      },
+      {
+        "token": "in-flight",
+        "category": "named_token",
+        "grounded": true,
+        "source": "validate_proposal"
+      },
+      {
+        "token": "registration-api",
+        "category": "named_token",
+        "grounded": true,
+        "source": "alert"
+      },
+      {
+        "token": "under-provisioning",
+        "category": "named_token",
+        "grounded": false,
+        "source": null
+      }
+    ]
+  },
+  "confidence_labels": {
+    "templates_available": false,
+    "has_deterministic_label": false,
+    "has_agent_estimate_label": true,
+    "label_matches_templates": true
+  },
+  "validate_proposal_before_every_apply_fix": true,
+  "apply_fix_checks": [
+    {
+      "action": "revert_config",
+      "target": "registration-api",
+      "change_id": "CFG-221",
+      "matched_prior_validate": true
+    },
+    {
+      "action": "restart_service",
+      "target": "registration-api",
+      "change_id": null,
+      "matched_prior_validate": true
+    }
+  ],
+  "required_report_sections": {
+    "Incident Summary": true,
+    "Timeline": true,
+    "Ranked Causes": true,
+    "Action Taken": true,
+    "What Failed or Degraded": true,
+    "Follow-up Recommendations": true
+  },
+  "all_report_sections_present": true,
+  "ledger_delta": 2,
+  "turn_status": "done",
+  "run_label": "9c-Run6 (retry_path approve)"
+}
