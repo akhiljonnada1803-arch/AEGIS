@@ -45,13 +45,13 @@ When an alert triggers at 3 AM:
 3. Rushing a fix risks executing an incorrect action that exacerbates the outage.
 4. Adhering to change-freeze and peer-review policies requires manual approval before applying mitigations.
 
-This system executes multi-source investigations in parallel, isolates root causes through deterministic temporal and pattern guardrails, consults historical incident memory, and enforces non-bypassable human approval before taking any action.
+This system executes multi-source investigations in parallel, isolates root causes through deterministic temporal and pattern guardrails, consults historical incident memory, and enforces human approval before taking any action.
 
 ### Key System Properties
 
-| Property | Implementation & Guarantees | Real Code Location |
+| Property | Implementation & Controls | Real Code Location |
 |---|---|---|
-| **Fully Simulated Safety** | Remediation actions evaluate against local simulated telemetry models; append-only JSONL logging. | [`data/incidents/*/outcomes.json`](file:///c:/PROJECTS/Incident%20Response/data/incidents/bad_deploy/outcomes.json), [`apply_fix_server.py`](file:///c:/PROJECTS/Incident%20Response/apply_fix_server.py#L38-L52) |
+| **Simulated Remediation** | Remediation actions evaluate against local simulated telemetry models; append-only JSONL logging. | [`data/incidents/*/outcomes.json`](file:///c:/PROJECTS/Incident%20Response/data/incidents/bad_deploy/outcomes.json), [`apply_fix_server.py`](file:///c:/PROJECTS/Incident%20Response/apply_fix_server.py#L38-L52) |
 | **State Machine Spine** | 18 discrete, strictly validated states prevent arbitrary jumping or race conditions. | [`state.py:24-43`](file:///c:/PROJECTS/Incident%20Response/state.py#L24-L43) |
 | **Parallel Investigation** | Concurrently queries logs, metrics, and deployments in a `ThreadPoolExecutor` with fault isolation. | [`agents/investigation_coordinator.py:53-75`](file:///c:/PROJECTS/Incident%20Response/agents/investigation_coordinator.py#L53-L75) |
 | **Defense-in-Depth Gates** | Disjoint approval layers for Python pipeline (callback + MCP client gate) and TrueForge path (approval gate + allowlist + Bearer auth). | [`agents/orchestrator.py:168`](file:///c:/PROJECTS/Incident%20Response/agents/orchestrator.py#L168), [`mcp_client/client.py:270`](file:///c:/PROJECTS/Incident%20Response/mcp_client/client.py#L270), [`apply_fix_server.py:55-75`](file:///c:/PROJECTS/Incident%20Response/apply_fix_server.py#L55-L75) |
@@ -672,8 +672,8 @@ T+1.2s  Closure: report.md written to data/incidents/db_conn_leak/; resolution s
 | Decision | Rationale & Trade-off |
 |---|---|
 | **Explicit 18-State Machine** | Eliminates ambiguous agent states and race conditions. *Trade-off:* Every valid state transition must be pre-declared in `ALLOWED_TRANSITIONS`. |
-| **Simulated Execution Ledger** | Ensures complete safety during hackathon demonstrations without altering real servers. *Trade-off:* Requires realistic synthetic telemetry models. |
-| **Dual Investigation Windows** | 240 minutes on MCP server enables LLMs to catch slow leaks; 30 minutes in Python local analyst ensures fast crash triage. |
+| **Simulated Execution Ledger** | Ensures operations remain purely simulated without altering real servers. *Trade-off:* Requires realistic synthetic telemetry models. |
+| **Dual Investigation Windows** | The TrueForge evidence tool looks back 240 minutes; the Python deploy analyst uses 30 minutes and can miss slow-onset changes (known limitation, not a design choice). |
 | **Deterministic Sandboxing** | Out-of-process subprocess checks prevent prompt-injection or hallucinated action approvals. |
 | **Strict Action/Target Allowlists** | Even an authorized agent cannot execute arbitrary bash commands or modify unapproved microservices. |
 | **Token-Based Signature Memory** | Fast, local Jaccard word-overlap matching without external vector database dependencies. |

@@ -59,13 +59,13 @@ The system operates across four local loopback services:
 
 ## Safety Model: Defense-in-Depth per Path
 
-Remediation safety is enforced by strict, isolated controls depending on the execution path:
+Remediation safety is enforced by strict, isolated controls depending on the execution path. In both paths, every remediation (rollback, restart, scale-down, config change) goes through one tool, `apply_fix`. TrueForge pauses for a human decision; rejecting leaves the ledger untouched and the agent escalates. `validate_proposal` is advisory; the human gate is the hard control.
 
 | Defense Layer | Python Pipeline Path | TrueForge Platform Path |
 |---|---|---|
-| **Human Approval Gate** | Lifecycle pauses at `AWAITING_HUMAN_APPROVAL`; requires explicit callback approval ([`agents/orchestrator.py:168`](file:///c:/PROJECTS/Incident%20Response/agents/orchestrator.py#L168)). | TrueForge suspends turn with `tool.approval_required`; resumes only upon human `allow` or `deny`. |
-| **Tool Execution Gate** | `MCPClientManager` blocks `apply_fix` unless `state.approval_status.decision == APPROVED` ([`mcp_client/client.py:270`](file:///c:/PROJECTS/Incident%20Response/mcp_client/client.py#L270)). | Server enforces `Authorization: Bearer <ACTIONS_MCP_TOKEN>` header ([`apply_fix_server.py:55-75`](file:///c:/PROJECTS/Incident%20Response/apply_fix_server.py#L55-L75)). |
-| **Deterministic Guardrails** | Subprocess checks (`onset_check.py`, `pattern_check.py`) block proposals before approval. | Advisory tool `validate_proposal` on port 8793 evaluates temporal causality and error patterns before the LLM calls `apply_fix`. |
+| **Human Approval Gate** | Lifecycle pauses at `AWAITING_HUMAN_APPROVAL`; requires explicit callback approval ([`agents/orchestrator.py:168`](file:///c:/PROJECTS/Incident%20Response/agents/orchestrator.py#L168)). | TrueForge suspends turn with `tool.approval_required`; resumes only upon human `allow` or `deny`. Rejecting leaves ledger untouched and agent escalates. |
+| **Tool Execution Gate** | `MCPClientManager` blocks `apply_fix` unless `state.approval_status.decision == APPROVED` ([`mcp_client/client.py:270`](file:///c:/PROJECTS/Incident%20Response/mcp_client/client.py#L270)). | Server enforces `Authorization: Bearer <ACTIONS_MCP_TOKEN>` header on loopback-only action server ([`apply_fix_server.py:55-75`](file:///c:/PROJECTS/Incident%20Response/apply_fix_server.py#L55-L75)). |
+| **Deterministic Guardrails** | Subprocess checks (`onset_check.py`, `pattern_check.py`) evaluate proposals. | Advisory tool `validate_proposal` on port 8793 evaluates temporal causality and error patterns before the LLM calls `apply_fix`. The human gate is the hard control. |
 | **Action & Target Allowlists** | Hard-coded action and target validation in `remediation_planner.py`. | Server-side allowlist in `apply_fix_server.py` rejects unlisted targets or commands. |
 
 ---
@@ -125,7 +125,8 @@ npx tsx tests/approval/check_gate.ts no-bypass --auto --scenario decoy_deploy
 
 ## Known Limitations
 
-1. **Simulation Model**: All remediation actions append to `applied_fixes.jsonl`; telemetry recovery is evaluated against static simulation models in `data/incidents/*/outcomes.json`.
-2. **Diagnostic Templates**: The Python pipeline diagnostic engine (`evidence_fusion.py`) only defines hypothesis templates for three scenario families (`db_conn_leak`, `bad_deploy`, and `memory_leak`). Other scenario types safely escalate to human on-call engineers.
-3. **Loopback Binding**: MCP servers and TrueForge bind strictly to `127.0.0.1` and are not intended for unauthenticated public network exposure.
-4. **Free-Tier Model Quotas**: The TrueForge agent runs on `google-gemini/gemini-3-1-flash-lite` under Google AI Studio free-tier quotas (15 RPM). Preloaded tool schemas reduce calls per turn, and demo scripts enforce a 60-second cooldown between live turns.
+1. **Simulation Model**: All remediation actions append to `applied_fixes.jsonl`; `verify_fix` reads a scripted simulated outcome model in `data/incidents/*/outcomes.json`.
+2. **Diagnostic Templates**: The Python pipeline diagnostic engine (`evidence_fusion.py`) only defines hypothesis templates for three scenario families (`db_conn_leak`, `bad_deploy`, and `memory_leak`) and escalates on other incident families (for example `decoy_deploy`, `retry_path`).
+3. **Investigation Windows**: The TrueForge evidence tool looks back 240 minutes; the Python deploy analyst uses 30 minutes and can miss slow-onset changes (known limitation, not a design choice).
+4. **Loopback Binding**: MCP servers and TrueForge bind strictly to `127.0.0.1` and are not intended for unauthenticated public network exposure.
+5. **Free-Tier Model Quotas & Calls**: The TrueForge agent runs on `google-gemini/gemini-3-1-flash-lite`. A live turn takes about 6-7 model calls and 8 tool calls, roughly 35-50k input tokens in total (varies by run). Demo scripts enforce a 60-second cooldown between live turns.

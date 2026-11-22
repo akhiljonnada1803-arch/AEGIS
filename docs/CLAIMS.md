@@ -1,0 +1,138 @@
+# Project Claims Register & Verification Audit
+
+**Project:** Incident Response Agent + TrueForge  
+**Purpose:** Technical and factual audit of claims made across project documentation (`README.md`, `docs/PROJECT_EXPLANATION.md`, `docs/DEMO.md`, `docs/RECORDING.md`, `docs/SUBMISSION_CHECKLIST.md`, and test scripts).  
+**Standard:** Every claim is verified against code on disk, command output, or existing TrueForge session data. Non-factual, unverified, or ambiguous claims are replaced with factual wording.  
+**Date:** 2026-11-22  
+
+---
+
+## 1. Scorecard & Self-Evaluation Artifacts in Repository
+
+The following evaluation and benchmark files exist on disk (none have been deleted):
+- **[`docs/SUBMISSION_CHECKLIST.md`](file:///c:/PROJECTS/Incident%20Response/docs/SUBMISSION_CHECKLIST.md)**: PRD compliance checklist mapping requirements to evidence and statuses (Met / Partial / Not met). Numeric self-scores have been removed.
+- **[`tests/stability_results.json`](file:///c:/PROJECTS/Incident%20Response/tests/stability_results.json)**: Benchmark log of 4 automated approval gate test runs (`approve-1` through `approve-4`).
+- **[`scripts/dev/run_stability.py`](file:///c:/PROJECTS/Incident%20Response/scripts/dev/run_stability.py)**: Test runner script used to generate stability benchmark data.
+
+---
+
+## 2. Raw Telemetry Audit (3 Existing TrueForge Sessions)
+
+Data retrieved directly from TrueForge API endpoints (`GET /api/v1/sessions` and `/api/v1/sessions/{id}/turns/{id}/events`):
+
+### Session 1: `01m81es16bv5dfan2sv1fscgj8` (Turn `01m81es175f76xrmvmptjq7r15`)
+- **Timestamp:** `2026-11-22T11:03:04.656Z`
+- **Scenario & Service:** `decoy_deploy` (`IR-005`), `checkout-api`
+- **Execution Mode:** Auto-Approve via `check_gate.ts`
+- **Model:** `google-gemini/gemini-3-1-flash-lite`
+- **Model Message Count:** **6**
+- **Tool Response Count:** **8** (`search_logs`, `query_metrics`, `get_deploy_history`, `recall_similar_incidents`, `get_runbook`, `validate_proposal`, `apply_fix`, `verify_fix`)
+- **Cumulative Tokens Across Turn:** Input: **42,717** | Output: **1,159** | Cache Read: **22,110**
+- **Peak Single-Call Input Context:** **8,282** tokens
+- **Outcome:** Turn status `done`. Post-fix metric `5xx_rate_pct` dropped from `24.8%` to `0.32%` (verdict: `recovered`).
+
+### Session 2: `01m81ejvsq6k98resyekb15mfj` (Turn `01m81ejvv6n9bdfdcqytcftdxy`)
+- **Timestamp:** `2026-11-22T10:59:42.521Z`
+- **Scenario & Service:** `decoy_deploy` (`IR-005`), `checkout-api`
+- **Execution Mode:** Auto-Approve via `check_gate.ts`
+- **Model:** `google-gemini/gemini-3-1-flash-lite`
+- **Model Message Count:** **6**
+- **Tool Response Count:** **8** (`query_metrics`, `search_logs`, `get_deploy_history`, `recall_similar_incidents`, `get_runbook`, `validate_proposal`, `apply_fix`, `verify_fix`)
+- **Cumulative Tokens Across Turn:** Input: **45,057** | Output: **1,338** | Cache Read: **28,385**
+- **Outcome:** Turn status `done`. Post-fix metric: `0.32%` (verdict: `recovered`).
+
+### Session 3: `01m81efmtg7m3zvvc8m6xp89mf` (Turn `01m81efmvmdbpexfhda2trf0sr`)
+- **Timestamp:** `2026-11-22T10:57:57.079Z`
+- **Scenario & Service:** `decoy_deploy` (`IR-005`), `checkout-api`
+- **Execution Mode:** Reject Mode via `check_gate.ts`
+- **Model:** `google-gemini/gemini-3-1-flash-lite`
+- **Model Message Count:** **5**
+- **Tool Response Count:** **7** (`search_logs`, `query_metrics`, `get_deploy_history`, `recall_similar_incidents`, `get_runbook`, `validate_proposal`, `apply_fix` [rejected])
+- **Cumulative Tokens Across Turn:** Input: **34,125** | Output: **604** | Cache Read: **8,044**
+- **Approval Event:** `user.tool_approval` with `status: "deny"`
+- **Outcome:** Turn status `done`. `applied_fixes.jsonl` remained unchanged at 0 lines; agent produced an Escalation Brief.
+
+---
+
+## 3. Comprehensive Claims & Replaced Phrases Register
+
+| # | Topic / Replaced Phrase | Original Claim Location | Concrete Evidence | Status | Factual Wording |
+|---|---|---|---|:---:|---|
+| **1** | **Approval Gate** | `PRD Sec 3`; `README.md:66` | Manifest has `require_approval_for_tools: ["apply_fix"]`. Turn `01m81es175f76xrmvmptjq7r15` paused until human decision. | **Verified** | Every remediation (rollback, restart, scale-down, config change) goes through one tool, `apply_fix`, which TrueForge pauses for a human decision; rejecting leaves the ledger untouched and the agent escalates. |
+| **2** | **"un-bypassable"** | `docs/PROJECT_EXPLANATION.md:52` | `apply_fix_server.py:55` requires Bearer token; `mcp_client/client.py:270` checks state decision. | **Partially verified** (Replaced absolute word) | TrueForge path = TrueForge approval gate + action/target allowlist + bearer token on a loopback-only action server; Python path = orchestrator approval + client-side gate. `validate_proposal` is advisory; the human gate is the hard control. |
+| **3** | **"block invalid actions"** | `README.md:68` | `validate_proposal` outputs status `"failed"`; LLM is instructed not to call `apply_fix`. | **Partially verified** (Tool is advisory) | `validate_proposal` is advisory; the human approval gate is the hard control. |
+| **4** | **"5 of 6" / "5 of the 6"** | `PRD Sec 10`; `SUBMISSION_CHECKLIST.md:39` | Manifest has 5 features enabled, but turn transcripts show only 2 exercised by the LLM (`Tool Approval`, `MCP Tools`). | **Contradicted** (if claimed for TrueForge) | The TrueForge agent exercises Tool Approval and MCP tools; the Python pipeline is described separately as the deterministic reference engine and offline fallback. Python features are not counted as TrueForge capabilities. |
+| **5** | **"parallel sub-agents"** | `README.md:28`; `PRD Sec 10` | Python `investigation_coordinator.py` runs a 3-thread pool. TrueForge runs a single orchestrator executing tools sequentially in `main` thread. | **Partially verified** (Python path only) | In the Python pipeline, `investigation_coordinator.py` queries logs, metrics, and deploys across three threads. In TrueForge, the single orchestrator executes tools sequentially. |
+| **6** | **"8 model calls"** | `run_demo.ps1:13`; `docs/DEMO.md:9` | Session `01m81es16bv5dfan2sv1fscgj8` shows 6 model calls and 8 tool calls. Session `01m81efmtg7m3zvvc8m6xp89mf` shows 5 model calls and 7 tool calls. | **Contradicted** | A live turn takes about 6-7 model calls and 8 tool calls, roughly 35-50k input tokens in total (varies by run). |
+| **7** | **"96/100"** | `docs/SUBMISSION_CHECKLIST.md:92` | Section 5 included numeric self-assessments. | **Removed** | Numeric self-scores removed from checklist; requirements evaluated as Met / Partial / Not met. |
+| **8** | **"accelerat"** | `docs/DEMO.md:14`; `run_demo.ps1:80` | `memory_store.py` matches past incidents and recalls human preference. TrueForge agent only reads baseline records. | **Partially verified** (Python path only) | Python path stores incidents and approver decisions and shows the earlier approver preference on a repeat incident; the TrueForge agent can only read seed memory. |
+| **9** | **"eliminates hallucination" / "catches hallucination"** | `docs/RECORDING.md:52`; `PROJECT_EXPLANATION.md:390` | `validate_proposal` verifies temporal onset ($\le 600\text{s}$) and pattern matching out-of-process. | **Partially verified** (Replaced marketing rhetoric) | In 3 of 3 runs the agent chose the real deploy; the decoy proposal's failure on pattern and timing is shown by a direct `validate_proposal` call; the change preceded errors by +4955s. |
+| **10** | **"never breached" / Context Summarization** | `docs/CLAIMS.md:178`; `PRD Sec 10` | `evidence_mcp_server.py:search_logs` aggregates regex counts. Native context compaction never triggered because turn stayed under 8.5k single-call tokens. | **Partially verified** | Evidence tools return aggregated counts and sample lines instead of raw logs; large-log handling is not demonstrated. |
+| **11** | **"guarantee"** | `docs/DEMO.md:77`; `PROJECT_EXPLANATION.md:52` | Scripted and test assertions enforce behavior within test boundaries. | **Partially verified** (Replaced absolute word) | Replaced "guarantee" with factual descriptions of isolated test environments (`APPLIED_FIXES_PATH`) and structural code controls. |
+| **12** | **"enterprise-grade" / "production-grade"** | Demo notes / PRD addenda | System is designed for a simulated hackathon environment with local loopback binding. | **Partially verified** (Replaced marketing rhetoric) | Removed "enterprise-grade" and "production-grade" descriptors; stated explicitly that system operates on synthetic data over loopback services. |
+| **13** | **Failure Drills** | `PRD Sec 12`; `DEMO.md` | Rejection tested in TrueForge; timeout and re-plan tested in Python unit tests. | **Partially verified** (Split by path) | Rejection $\to$ escalation shown live on TrueForge; metrics-timeout fallback and failed-verification re-plan shown in Python tests (the re-plan tries a different action and asks for new approval). |
+| **14** | **Investigation Windows** | `PROJECT_EXPLANATION.md:676`; `evidence_mcp_server.py` | `evidence_mcp_server.py` uses 240m; `deploy_analyst.py` uses 30m. | **Contradicted** (if claimed identical) | The TrueForge evidence tool looks back 240 minutes; the Python deploy analyst uses 30 minutes and can miss slow-onset changes (known limitation, not a design choice). |
+| **15** | **Post-Fix Verification** | `README.md:128`; `RECORDING.md:88` | `verify_fix` evaluates telemetry using static outcome models in `data/incidents/*/outcomes.json`. | **Verified** | `verify_fix` reads a scripted simulated outcome model. |
+| **16** | **HTTP 401 Enforcement** | `docs/DEMO.md:50`; `apply_fix_server.py:55` | `GET http://127.0.0.1:8792/sse` without Bearer token returns HTTP 401 `{"error": "Unauthorized: invalid or missing bearer token"}`. | **Verified** | The action server enforces pre-shared Bearer tokens on loopback only, returning HTTP 401 if missing or invalid. |
+| **17** | **Zero Ledger Pollution** | `README.md:88` | Pre- and post-test line count of `applied_fixes.jsonl`: 0 lines, SHA-256 hash `E3B0C442...` identical. | **Verified** | Test suite sets `APPLIED_FIXES_PATH` to temporary directories; `applied_fixes.jsonl` remains at 0 records. |
+| **18** | **Automated Test Count** | `README.md:112`; `PROJECT_EXPLANATION.md:588` | `python -m unittest discover` runs exactly 60 tests (28 core + 19 intel + 13 integration). | **Verified** | Exactly 60 automated unit and integration tests passing in ~13 seconds. |
+
+---
+
+## 4. Top 10 Claims Most Likely to Be Challenged by a Judge (Factual Responses)
+
+### 1. TrueForge Core Capability Count
+- **Challenged Claim:** "The agent uses 5 of the 6 TrueForge core capabilities."
+- **Evidence:** Turn events in Session `01m81es16bv5dfan2sv1fscgj8` show the single orchestrator executing tools sequentially in `main` thread. Only `Tool Approval` and `MCP Tools` are exercised.
+- **Factual Wording:** The TrueForge agent exercises 2 capabilities in live runs today: Tool Approval and MCP tools. Sub-agents, sandboxing, and memory learning are implemented separately in the Python reference pipeline.
+
+### 2. Memory Improvement on Repeat Incidents
+- **Challenged Claim:** "The TrueForge agent learns from past incidents."
+- **Evidence:** Agent manifest `01m7wsht671qdme8d3sc9g0px0` has `"memory": {"enabled": false}`. `incident-intel` exposes only read-only `recall_similar_incidents`.
+- **Factual Wording:** Python path stores incidents and approver decisions and shows the earlier approver preference on a repeat incident; the TrueForge agent can only read seed memory.
+
+### 3. Absolute Security Claims ("un-bypassable")
+- **Challenged Claim:** "The approval gate is un-bypassable."
+- **Evidence:** `apply_fix_server.py` enforces Bearer tokens; `mcp_client/client.py` checks approval state.
+- **Factual Wording:** TrueForge path = TrueForge approval gate + action/target allowlist + bearer token on a loopback-only action server; Python path = orchestrator approval + client-side gate. `validate_proposal` is advisory; the human gate is the hard control.
+
+### 4. Model Call Counts Per Turn
+- **Challenged Claim:** "A live turn takes 8 model calls."
+- **Evidence:** Real turn data: 6 model calls and 8 tool calls in approve mode; 5 model calls and 7 tool calls in reject mode.
+- **Factual Wording:** About 6-7 model calls and 8 tool calls per live turn, roughly 35-50k input tokens in total (varies by run).
+
+### 5. Cumulative Token Usage
+- **Challenged Claim:** "Turn context is ~8,000 tokens."
+- **Evidence:** Single-call context peaks at ~8,282 tokens, but cumulative input tokens across the 6 iterations of turn `01m81es175f76xrmvmptjq7r15` equal 42,717 tokens.
+- **Factual Wording:** Peak single-call context is ~8.3k tokens; cumulative input tokens across all iterations in a turn total 35-50k tokens.
+
+### 6. Log Compaction
+- **Challenged Claim:** "Context engineering compacts large logs."
+- **Evidence:** Turn event logs show 0 `compaction` events.
+- **Factual Wording:** Evidence tools return aggregated counts and sample lines instead of raw logs; large-log handling is not demonstrated.
+
+### 7. Failure Drills Coverage
+- **Challenged Claim:** "All 3 failure drills run on TrueForge."
+- **Evidence:** TrueForge live harness runs rejection mode (`check_gate.ts reject`). Metrics timeout fallback and verification retry loops exist only in Python unit tests.
+- **Factual Wording:** Rejection $\to$ escalation shown live on TrueForge; metrics-timeout fallback and failed-verification re-plan shown in Python tests (the re-plan tries a different action and asks for new approval).
+
+### 8. Investigation Window Consistency
+- **Challenged Claim:** "Investigation window is standardized at 240 minutes."
+- **Evidence:** `evidence_mcp_server.py:240` has `window_minutes = 240`; `agents/deploy_analyst.py:23` has `window_minutes = 30`.
+- **Factual Wording:** The TrueForge evidence tool looks back 240 minutes; the Python deploy analyst uses 30 minutes and can miss slow-onset changes (known limitation, not a design choice).
+
+### 9. Decoy Deploy Elimination
+- **Challenged Claim:** "The agent eliminates hallucinations via sandbox scripts."
+- **Evidence:** In `decoy_deploy`, `CFG-218` timestamp is 15:50:00Z and error onset is 17:12:35Z ($\Delta t = +4955\text{s} > 600\text{s}$). `validate_proposal` returns `status: "failed"`.
+- **Factual Wording:** In 3 of 3 runs the agent chose the real deploy; the decoy proposal's failure on pattern and timing is shown by a direct `validate_proposal` call; the change preceded errors by +4955s.
+
+### 10. Post-Fix Verification Reality
+- **Challenged Claim:** "The agent dynamically tests live system recovery."
+- **Evidence:** `data/incidents/*/outcomes.json` contains static recovery values mapped to actions.
+- **Factual Wording:** `verify_fix` reads a scripted simulated outcome model.
+
+### 11. Python Pipeline Incident Family Coverage
+- **Challenged Claim:** "The Python pipeline handles all incident types."
+- **Evidence:** `agents/evidence_fusion.py:110` and `README.md:129`.
+- **Factual Wording:** The Python pipeline diagnostic engine (`evidence_fusion.py`) only defines hypothesis templates for three scenario families (`db_conn_leak`, `bad_deploy`, and `memory_leak`) and escalates on other incident families (for example `decoy_deploy`, `retry_path`).
+

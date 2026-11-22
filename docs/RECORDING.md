@@ -1,59 +1,151 @@
-# Backup Video Recording Shot List
+# Demo Video Recording Script (Target: 2:45 / Max: 3:00)
 
-This document provides the exact **shot list and storyboard** for recording a high-definition backup video of the Incident Response System demonstration. If cloud rate limits (HTTP 429) strike during a live evaluation, this video serves as the verifiable fallback.
-
----
-
-## Video Specifications
-- **Target Duration**: 3 minutes 30 seconds
-- **Resolution**: 1920x1080 (1080p, 60fps)
-- **Audio**: Clear microphone voiceover following the talk track in `docs/DEMO.md`
-- **Layout**: Split screen or clean terminal on left (PowerShell), TrueForge browser UI on right (`http://localhost:8790`)
+**Project:** Incident Response Agent + TrueForge  
+**Video Target Duration:** 2 minutes 45 seconds (Hard limit: 3 minutes 00 seconds)  
+**Resolution:** 1920x1080 (1080p, 60fps)  
+**Layout:** Dual-pane: PowerShell Terminal (Left) + TrueForge Web UI at `http://127.0.0.1:8790` (Right)  
+**Audio:** Crisp narration matching the exact lines below.
 
 ---
 
-## Shot List & Sequence
+## Recording Structure & Modular Clips Note
 
-### Shot 1: Demo State Reset (0:00 - 0:25)
-- **Visual**: PowerShell terminal running `run_demo.ps1` option `[1]`.
-- **Action**: Script backs up `memory.json`, clears `applied_fixes.jsonl`, and restores 3 synthetic seed records.
-- **Narrative**: *"We begin with a clean slate: applied_fixes.jsonl is reset to 0 lines, and baseline memory is restored."*
+> [!IMPORTANT]
+> **Modular Recording Note**: 
+> - **Shot 2 (Memory Story)** is recorded separately as a dedicated terminal screencast running the local Python engine (`run_demo.ps1` option `[2]`), avoiding live LLM latency and rate limits.
+> - **Shot 4 (Live TrueForge Approval)** is recorded in the TrueForge web browser interface demonstrating the real human-in-the-loop checkpoint.
+> - **Shot 5 (Rejection & Escalation)** can be shown either live in TrueForge UI or via the automated reject harness (`check_gate.ts reject`).
 
-### Shot 2: Python Memory Story (0:25 - 1:15)
-- **Visual**: Terminal executing option `[2]`.
-- **Action**:
-  - Run 1 (`db_conn_leak`): Parallel analysts investigate HikariPool errors and `CFG-204`. Orchestrator proposes `revert_config`, verifies recovery (0.35%), and stores operator preferences.
-  - Run 2 (`db_conn_leak_repeat`): Memory engine immediately matches historical incident `HIST-101` and retrieves the note: *"Approved with rolling restart constraint"*.
-- **Narrative**: *"Our local engine runs without cloud LLM calls, accelerating triage when recurring incidents match past signatures."*
+---
 
-### Shot 3: Scripted Deterministic Guardrails (1:15 - 1:45)
-- **Visual**: Terminal executing option `[3]`.
-- **Action**: Direct execution of `validate_proposal` on an invalid action (`revert_config` on `CFG-218` for NullPointerException).
-- **Result Displayed**: Structured JSON showing `status: "failed"` with explicit reasons: pattern mismatch and 4955s > 600s temporal gap.
-- **Narrative**: *"Deterministic guardrails block hallucinations before proposals reach human approvers."*
+## Scene-by-Scene Storyboard & Script
 
-### Shot 4: Security Defense — 401 Bypass Prevention (1:45 - 2:05)
-- **Visual**: Terminal executing option `[4]`.
-- **Action**: `curl.exe -s -i http://127.0.0.1:8792/sse`.
-- **Result Displayed**: `HTTP/1.1 401 Unauthorized` with `{"error": "Unauthorized: invalid or missing bearer token"}`.
-- **Narrative**: *"Action servers enforce pre-shared Bearer tokens, blocking unauthorized executions."*
+### Shot 1: The Problem & Clean Baseline (0:00 – 0:20 | 20s)
+- **Screen**: PowerShell terminal showing `c:\PROJECTS\Incident Response`.
+- **Command Executed**:
+  ```powershell
+  .\scripts\demo\run_demo.ps1
+  # Select [1] Reset Demo State & Telemetry Hygiene
+  ```
+- **Visual**: Terminal displays actual output:
+  ```text
+  ✅ [BACKUP] Backed up memory.json -> ...\memory_backup_<timestamp>.json
+  ✅ [ARCHIVE] Archived fixes to ...\applied_fixes_archive_<timestamp>.jsonl and reset applied_fixes.jsonl
+  ✅ [RESTORE] Restored baseline_memory.json (3 synthetic seed records) -> memory.json
+  [DONE] Demo state reset completed successfully.
+  ```
+- **Narration**:
+  > *"When an on-call incident fires at 3 a.m., engineers lose 45 minutes digging through noisy logs and dashboards. We built an autonomous Incident Response Agent on TrueForge that investigates alerts across logs, metrics, and deploys, enforces deterministic guardrails, pauses for human approval, and verifies recovery. We start with a clean baseline: zero applied fixes and restored memory."*
 
-### Shot 5: Live TrueForge Turn & Web UI Approval (2:05 - 2:50)
-- **Visual**: Browser window at `http://localhost:8790/sessions/<session_id>` next to terminal running `decoy_deploy`.
-- **Action**:
-  - Agent discovers tools on `incident-evidence`, `incident-intel`, and `incident-actions`.
-  - Investigates `IR-005`, correctly bypasses decoy `CFG-218`, and targets `DEPLOY-092`.
-  - Turn pauses in TrueForge UI: approval banner appears displaying `apply_fix` arguments.
-  - Operator clicks **[Approve]** in the TrueForge UI (or SDK confirms auto-approval).
-- **Narrative**: *"In the TrueForge Agent Harness, the agent ignores the decoy and pauses at the human approval checkpoint."*
+---
 
-### Shot 6: Post-Fix Verification & Resolution (2:50 - 3:10)
-- **Visual**: Terminal & TrueForge turn events stream.
-- **Action**: Agent executes `verify_fix(IR-005, operation_id)`. Telemetry shows `5xx_rate_pct` drops to `0.32%` (`recovered`). Incident closes.
-- **Narrative**: *"Post-remediation verification confirms metric recovery against simulated outcome models before closing."*
+### Shot 2: The Memory Story — Learning Past Human Decisions (0:20 – 0:50 | 30s)
+*(Recorded separately as a clean terminal screencast; spliced into final video)*
+- **Screen**: Split terminal view or full-screen terminal.
+- **Command Executed**:
+  ```powershell
+  # Select [2] Python Memory Story: db_conn_leak -> db_conn_leak_repeat
+  ```
+- **Visual**:
+  - **Run 1 (`db_conn_leak`)**:
+    ```text
+    Leading root cause selected: Config change reduced connection pool (confidence 98%)
+    [DEMO] Decision: APPROVE proposed remediation.
+    Simulated remediation applied: revert_config on registration-api (CFG-204)
+    Verification result: recovered (error_rate_pct dropped to 0.35 (below recovery threshold of 2.0). Full recovery verified.)
+    [OK] Final Incident Report written to data\incidents\db_conn_leak\report.md
+    ```
+  - **Run 2 (`db_conn_leak_repeat`)**:
+    ```text
+    [orchestrator] Memory recall: Matched historical incident HIST-101 (revert_config)
+    Decision Notes: Approved with rolling restart constraint
+    Leading root cause selected: Config change reduced connection pool (confidence 98%)
+    Simulated remediation applied: revert_config on registration-api (CFG-211)
+    Verification result: recovered (error_rate_pct dropped to 0.35...)
+    ```
+- **Narration**:
+  > *"Experience accumulates through memory. On the first incident, the team approved a connection pool fix with a rolling restart note. When a repeat leak hits, the agent recalls the earlier approver preference, adapts its proposal, and verifies recovery."*
 
-### Shot 7: Operator Rejection & Safe Escalation (3:10 - 3:30)
-- **Visual**: Terminal running reject mode (`check_gate.ts reject`).
-- **Action**: Operator rejects tool call. Agent produces escalation brief, logs 0 mutations, and never retries.
-- **Narrative**: *"When rejected, the agent immediately halts mutation and escalates to senior engineering."*
+---
 
+### Shot 3: Deterministic Guardrails — Advisory Proposal Validation (0:50 – 1:15 | 25s)
+- **Screen**: Terminal demonstrating the guardrail sandbox engine.
+- **Command Executed**:
+  ```powershell
+  # Select [3] Deterministic Guardrail Validation (Direct Scripted Call)
+  ```
+- **Visual**:
+  - Direct execution of `validate_proposal` on an invalid action (`revert_config` on `CFG-218` for a NullPointerException).
+  - Terminal displays actual JSON output with `"status": "failed"` and exact `failed_reasons`:
+    ```json
+    "failed_reasons": [
+      "Pattern mismatch: action 'revert_config' is not sanctioned for dominant error 'NullPointerException'. Allowed actions: ['rollback_deploy']",
+      "Temporal mismatch: delta 4955s outside allowable causality window (600s). Change occurred at 2026-11-20T15:50:00Z, error onset at 2026-11-20T17:12:35Z."
+    ]
+    ```
+  - Highlight: the change preceded the first error by 4955 s (about 83 minutes), which violates the 600 s causality window.
+- **Narration**:
+  > *"Before any remediation reaches a human, deterministic guardrails inspect the proposal. If an LLM considers an unrelated config change, our advisory temporal check detects that the change preceded the first error by 4955 s (about 83 minutes), outside the 600-second window, and returns a failed status with explicit pattern and temporal mismatch reasons."*
+
+---
+
+### Shot 4: Live TrueForge Turn & Web UI Approval Gate (1:15 – 2:05 | 50s)
+- **Screen**: Split screen: Terminal on left triggering the alert; Browser on right open to TrueForge UI (`http://127.0.0.1:8790`).
+- **Command Executed**:
+  ```powershell
+  # Select [5] Live TrueForge Turn: Decoy Deploy (Approve & Verify - 6-7 model calls, 8 tool calls)
+  ```
+- **Visual**:
+  1. Terminal sends alert `IR-005` (`checkout-api` error rate spike).
+  2. In the TrueForge browser UI, the turn initializes:
+     - Preloaded MCP tools discover logs, metrics, and deploys.
+     - Agent investigates, identifies the decoy `CFG-218` but correctly singles out `DEPLOY-092` (v4.12.0) deployed 35 seconds before error onset.
+     - Agent calls `validate_proposal` -> receives `status: "passed"`.
+  3. Turn enters **PAUSED** state:
+     - The TrueForge Human Approval modal pops up on screen displaying:
+       - Tool: `incident-actions:apply_fix`
+       - Target: `checkout-api` | Action: `rollback_deploy` | Change ID: `DEPLOY-092`
+  4. **The Human Interaction**: Hand moves mouse on screen; clicks **[Approve]** in the TrueForge UI.
+  5. The turn resumes immediately:
+     - `apply_fix` writes exactly 1 record to `applied_fixes.jsonl`.
+     - Agent calls `verify_fix` -> metric drops from 24.8% to 0.32% (`recovered`).
+     - Agent outputs final resolution and closes incident.
+- **Narration**:
+  > *"Now for the live TrueForge agent. On the right, an alert fires for checkout-api. The agent calls our evidence MCP tools in parallel, spots the real bad deploy while ignoring the decoy, and validates its proposal through the guardrail. At the critical remediation step, TrueForge halts execution. Production is protected behind compulsory Tool Approval. The operator reviews the evidence, clicks Approve in the web UI, and the fix is safely applied. The agent verifies that error rates dropped back to 0.32% and closes the incident."*
+
+---
+
+### Shot 5: Operator Rejection & Safe Escalation (2:05 – 2:30 | 25s)
+- **Screen**: TrueForge Browser UI or Terminal showing the reject pathway.
+- **Command Executed**:
+  ```powershell
+  # Select [6] Live TrueForge Turn: Operator Rejection & Escalation (or run command below)
+  npx tsx tests/approval/check_gate.ts reject --auto --scenario decoy_deploy
+  ```
+- **Visual**:
+  - Agent proposes `apply_fix`. Approval checkpoint pauses.
+  - Operator selects **[Reject]** (or automated denial signal is delivered).
+  - Terminal & UI show:
+    - Zero records written to `applied_fixes.jsonl`.
+    - Turn state transitions cleanly.
+    - Agent does NOT retry or guess. It produces an **Incident Escalation Brief** for human on-call handover.
+- **Narration**:
+  > *"What if the operator rejects the fix? When the human clicks Deny, the agent respects the human decision. Zero lines are written to the action ledger, no unapproved actions are taken, and the agent drafts a structured escalation summary for senior engineers."*
+
+---
+
+### Shot 6: Actionable Report & Conclusion (2:30 – 2:45 | 15s)
+- **Screen**: Full-screen display of the generated 1-page report (`docs/examples/sample_report_db_conn_leak.md`).
+- **Visual**: Smooth scroll through the 1-page markdown report showing Incident Summary, Timeline, Root Cause Evidence, Verification Status, and Remaining Risks.
+- **Narration**:
+  > *"In under three minutes, what was once an hour of chaotic debugging becomes a verified resolution backed by a one-page report. This is the Incident Response Agent on TrueForge: autonomous investigation, deterministic guardrails, and absolute human control."*
+
+---
+
+## Production Checklist for Recording
+
+1. [ ] **Pre-Record Reset**: Run `.\scripts\reset_demo_state.ps1`.
+2. [ ] **Pacing Check**: Ensure at least 60 seconds have elapsed since any prior live TrueForge turn to avoid Gemini free-tier 429 rate limits.
+3. [ ] **Browser Window Setup**: Open Chrome to `http://127.0.0.1:8790/agents/01m7wsht671qdme8d3sc9g0px0/sessions`, zoomed to 110% for legibility.
+4. [ ] **Audio Level**: Test mic gain, zero background noise.
+5. [ ] **Timer Validation**: Hard stop at 2 minutes 45 seconds.

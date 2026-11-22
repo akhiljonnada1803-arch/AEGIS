@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   run_demo.ps1 — Incident Response Agent Demonstration Kit (Free-Tier Safe).
 .DESCRIPTION
@@ -33,7 +33,7 @@ function Check-LiveRateLimit {
             try {
                 $lastTime = [DateTime]::Parse($lastTimeStr)
                 $elapsedSec = ([DateTime]::UtcNow - $lastTime).TotalSeconds
-                if ($elapsedSec < 60) {
+                if ($elapsedSec -lt 60) {
                     $waitRemaining = [Math]::Ceiling(60 - $elapsedSec)
                     Write-Host "`n" + ("!" * 72) -ForegroundColor Red
                     Write-Host "  ⚠️  [FREE-TIER RATE LIMIT PROTECTOR]" -ForegroundColor Yellow
