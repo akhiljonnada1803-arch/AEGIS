@@ -157,7 +157,7 @@ To protect against Gemini Free-Tier rate limits (15 RPM / TPM quota), the demons
     validate_proposal returned status=failed (advisory); the human gate is the hard control
     ```
   - Timing check: the change preceded the first error by 4955 s (about 83 minutes), which violates the allowable 600 s causality window.
-  - Note: Deterministic validation is demonstrated here via a direct `validate_proposal` call. In live turns, `validate_proposal` must be called before `apply_fix`. When `ENFORCE_VALIDATION=1` is set in the environment, the actions server on port 8792 strictly rejects any unvalidated `apply_fix` call with a structured error (`status: "rejected"`, `error: "validation_required"`), ensuring remediation proposals are verified against temporal and pattern guardrails prior to execution.
+  - Note on Deterministic Validation & Enforcement Scope: Deterministic validation is demonstrated here via a direct `validate_proposal` call. In live turns, `validate_proposal` must be called before `apply_fix`. When `ENFORCE_VALIDATION=1` is set in the environment, the actions server on port 8792 strictly rejects any unvalidated `apply_fix` call with a structured error (`status: "rejected"`, `error: "validation_required"`), ensuring remediation proposals are verified against temporal and pattern guardrails prior to execution. Enforcement scope note: this mechanism stops an autonomous agent from bypassing validation; it does not protect against someone who can directly write `validations.jsonl` or who holds the server bearer token (local demo integrity control).
 
 ### Step 4: Security Defense — Port 8792 Token Bypass (LLM-Free)
 - **Command:** `powershell -ExecutionPolicy Bypass -File scripts\demo\run_demo.ps1 -Step 4`

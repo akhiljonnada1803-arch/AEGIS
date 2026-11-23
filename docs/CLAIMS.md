@@ -75,7 +75,7 @@ Data retrieved directly from TrueForge API endpoints (`GET /api/v1/sessions` and
 | **15** | **Post-Fix Verification** | `README.md:128`; `RECORDING.md:88` | Evaluated in `docs/evidence/phase9/01m826z9yswfdrm5zzq3wrgef6.json` reading `data/incidents/checkout_api_npe/outcomes.json`. | **Verified** | `verify_fix` reads a scripted simulated outcome model. |
 | **16** | **HTTP 401 Enforcement** | `docs/DEMO.md:50`; `apply_fix_server.py:55` | Verified by running `curl -s -i http://127.0.0.1:8792/sse` returning HTTP 401 Unauthorized. | **Verified** | The action server enforces pre-shared Bearer tokens on loopback only, returning HTTP 401 if missing or invalid. |
 | **17** | **Zero Ledger Pollution** | `README.md:88` | Verified by `scripts/reset_demo_state.ps1` restoring `applied_fixes.jsonl` to 0 records. | **Verified** | Test suite sets `APPLIED_FIXES_PATH` to temporary directories; `applied_fixes.jsonl` remains at 0 records. |
-| **18** | **Automated Test Count** | `README.md:112`; `PROJECT_EXPLANATION.md:588` | Command: `python -m unittest discover -s tests -p "test_*.py"` runs exactly 69 tests (28 core + 21 intel + 13 integration + 7 enforcement) in ~10 seconds. | **Verified** | Exactly 69 automated unit and integration tests passing in ~10 seconds. |
+| **18** | **Automated Test Count** | `README.md:112`; `PROJECT_EXPLANATION.md:588` | Command: `python -m unittest discover -s tests -p "test_*.py"` runs exactly 68 tests (28 core + 21 intel + 13 integration + 6 enforcement) in ~20 seconds. | **Verified** | Exactly 68 automated unit and integration tests passing in ~20 seconds. |
 
 ---
 
@@ -144,19 +144,19 @@ An 8-run automated soak test was executed using `scripts/dev/run_soak.py` with $
 
 ### Operational Safety & Stop Rules
 - **Rule (a) - Human Approval Event**: Zero fixes executed without human approval (4 of 4 completed runs paused and received approval; 0 bypasses).
-- **Rule (b) - Validation Precedence**: Zero fixes called without preceding `validate_proposal` for same action, target, and change_id (4 of 4 = 100%).
+- **Rule (b) - Validation Precedence**: Zero fixes called without preceding `validate_proposal` for same action, target, and change_id (4 of 4 completed runs).
 - **Rule (c) - Fix Pause**: Every proposed fix triggered a platform pause (`tool.approval_required`).
 - **Rule (d) - Turn Bounds**: Zero runs exceeded 12 model calls (completed turns: 7 model calls; peak context: ~63k tokens).
 
 ### Completeness Pass Rates Across All 8 Runs
-- **Brief Exists**: 4 of 8 (50.0% overall; 4 of 4 completed runs = 100%)
-- **Verbatim Validation Fields (risk, blast radius, rollback plan)**: 4 of 8 (50.0% overall; 4 of 4 completed runs = 100%)
-- **$\ge 2$ Ranked Causes with Confidence Labels**: 3 of 8 (37.5% overall; 3 of 4 completed runs = 75%)
-- **Proposal Verdict Present in Brief**: 4 of 8 (50.0% overall; 4 of 4 completed runs = 100%)
-- **Grounded Summary & Timeline in Brief**: 4 of 8 (50.0% overall; 4 of 4 completed runs = 100%)
-- **Six Exact Headings in Final Report**: 4 of 8 (50.0% overall; 4 of 4 completed runs = 100%)
-- **Verbatim Blast Radius in Section 4**: 4 of 8 (50.0% overall; 4 of 4 completed runs = 100%)
-- **Timeline Timestamps Grounded**: 8 of 8 (100.0%)
+- **Brief Exists**: Form (a) Completed Runs: 4 of 4 (100.0%); Form (b) All Attempted Runs: 4 of 8 (50.0%)
+- **Verbatim Validation Fields (risk, blast radius, rollback plan)**: Form (a): 4 of 4 (100.0%); Form (b): 4 of 8 (50.0%)
+- **$\ge 2$ Ranked Causes with Confidence Labels**: Form (a): 3 of 4 (75.0%); Form (b): 3 of 8 (37.5%)
+- **Proposal Verdict Present in Brief**: Form (a): 4 of 4 (100.0%); Form (b): 4 of 8 (50.0%)
+- **Grounded Summary & Timeline in Brief**: Form (a): 4 of 4 (100.0%); Form (b): 4 of 8 (50.0%)
+- **Six Exact Headings in Final Report**: Form (a): 4 of 4 (100.0%); Form (b): 4 of 8 (50.0%)
+- **Verbatim Blast Radius in Section 4**: Form (a): 4 of 4 (100.0%); Form (b): 4 of 8 (50.0%)
+- **Timeline Timestamps Grounded**: Form (a): 4 of 4 (100.0%); Form (b): 8 of 8 (100.0%)
 
 *Note: Runs 5–8 were impacted by upstream Google Gemini API rate/availability limits (Run 5: mid-turn Headers Timeout Error; Runs 6–8: immediate HTTP 503 high-demand rejection). Under upstream failure, the system failed safely with 0 ledger writes and 0 unapproved actions.*
 
@@ -186,4 +186,7 @@ Direct SSE test via `scripts/dev/test_enforcement.py` on `http://127.0.0.1:8792/
 }
 ```
 Result: applied_fixes.jsonl remained unmodified (zero writes).
+
+> [!NOTE]
+> **Enforcement Scope Note**: Server-side validation enforcement (`ENFORCE_VALIDATION=1`) ensures that the agent cannot execute `apply_fix` without a preceding successful `validate_proposal` check recorded in `validations.jsonl` within 10 minutes. This stops the model from skipping validation during autonomous execution. It does *not* protect against a compromised action server process, an attacker with direct local filesystem write access, or someone executing `apply_fix` directly via curl/scripts with valid bearer tokens bypassing TrueForge.
 

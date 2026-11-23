@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   start_mcp_servers.ps1 - Starts the Incident Response MCP Servers for TrueForge.
 .DESCRIPTION

@@ -195,7 +195,7 @@ Incident Response/
 │   ├── RECORDING.md                    ← 7-shot reference video storyboard
 │   └── PROJECT_EXPLANATION.md          ← This document
 │
-└── tests/                              ← Complete automated test suite (69 tests)
+└── tests/                              ← Complete automated test suite (68 tests)
     ├── test_incident_agent.py          ← 28 core orchestrator & pipeline unit tests
     ├── test_intel_mcp.py               ← 21 incident-intel MCP tool tests
     ├── test_mcp_integration.py         ← 13 MCP client, RBAC, schema, and security tests
@@ -588,7 +588,7 @@ The repository includes **6 fully specified incident scenarios** under `data/inc
 ## 19. Verification Test Suites
 
 Automated unit and integration tests are executed via `python -m unittest discover -s tests -p "test_*.py"`.
-**Total Test Count:** **69 tests, 0 failures**.
+**Total Test Count:** **68 tests, 0 failures**.
 
 ```
 tests/
@@ -716,6 +716,6 @@ Every assertion, file path, line range, and configuration parameter in this docu
 | | [`memory/baseline_memory.json`](memory/baseline_memory.json) | Synthetic records `HIST-101`, `HIST-102`, `HIST-103` |
 | **Section 17: MCP Servers** | [`start_mcp.sh`](start_mcp.sh) | Ports 8791 (evidence), 8792 (actions), 8793 (intel) |
 | **Section 18: Scenarios** | [`data/incidents/*/alert.json`](data/incidents/db_conn_leak/alert.json) | Verified IDs `IR-001` through `IR-006` and services |
-| **Section 19: Test Count** | `python -m unittest discover` | Exactly 69 tests (28 core + 21 intel + 13 integration + 7 enforcement) |
+| **Section 19: Test Count** | `python -m unittest discover` | Exactly 68 tests (28 core + 21 intel + 13 integration + 6 enforcement) |
 | **Section 20: TrueForge Agent** | `GET /api/v1/agents/{id}` | Model: `google-gemini/gemini-3-1-flash-lite`, port 8790 |
 

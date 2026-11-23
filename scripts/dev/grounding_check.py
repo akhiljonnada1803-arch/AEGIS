@@ -556,11 +556,13 @@ def main():
 
     if args.recheck_dir:
         import glob
-        files = sorted(glob.glob(os.path.join(args.out_dir, "*.json")))
+        files = sorted([f for f in glob.glob(os.path.join(args.out_dir, "*.json")) if not os.path.basename(f).startswith("soak_summary")])
         docs = []
         for fpath in files:
             with open(fpath, "r", encoding="utf-8") as fp:
                 doc = json.load(fp)
+            if "turn_id" not in doc:
+                continue
             doc["completeness_checks"] = compute_completeness_checks(doc)
             with open(fpath, "w", encoding="utf-8") as fp:
                 json.dump(doc, fp, indent=2)

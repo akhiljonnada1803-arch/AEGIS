@@ -81,13 +81,6 @@ def apply_fix(action: str, target: str, change_id: str = "", reason: str = "") -
         if not matching_records:
             return {
                 "status": "rejected",
-                "error": "validation_required",
-                "message": (
-                    f"apply_fix requires prior validation via validate_proposal for "
-                    f"action='{action}', target='{target}', change_id='{change_id}'. "
-                    f"No valid proposal check found within the last 10 minutes."
-                ),
-                "enforced": True,
                 "reason": (
                     f"Validation enforcement failed: No prior validation record found for "
                     f"action='{action}', target='{target}', change_id='{change_id}'. "
@@ -109,13 +102,6 @@ def apply_fix(action: str, target: str, change_id: str = "", reason: str = "") -
         if age_seconds > 600:
             return {
                 "status": "rejected",
-                "error": "validation_required",
-                "message": (
-                    f"apply_fix requires prior validation via validate_proposal for "
-                    f"action='{action}', target='{target}', change_id='{change_id}'. "
-                    f"No valid proposal check found within the last 10 minutes."
-                ),
-                "enforced": True,
                 "reason": (
                     f"Validation enforcement failed: Prior validation record for action='{action}', "
                     f"target='{target}', change_id='{change_id}' is stale ({int(age_seconds)}s > 600s limit)."
@@ -125,13 +111,6 @@ def apply_fix(action: str, target: str, change_id: str = "", reason: str = "") -
         if rec_status not in ("passed", "warning"):
             return {
                 "status": "rejected",
-                "error": "validation_required",
-                "message": (
-                    f"apply_fix requires prior validation via validate_proposal for "
-                    f"action='{action}', target='{target}', change_id='{change_id}'. "
-                    f"No valid proposal check found within the last 10 minutes."
-                ),
-                "enforced": True,
                 "reason": (
                     f"Validation enforcement failed: Prior validation record for action='{action}', "
                     f"target='{target}', change_id='{change_id}' has status '{rec_status}'. "

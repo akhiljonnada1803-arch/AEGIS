@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   start_all.ps1 - Unified startup script for Incident Response Agent environment.
 .DESCRIPTION
