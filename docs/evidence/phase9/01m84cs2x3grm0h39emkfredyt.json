@@ -1,0 +1,70 @@
+{
+  "session_id": "01m84cs2wmc5hn0y7nzwn82013",
+  "turn_id": "01m84cs2x3grm0h39emkfredyt",
+  "scenario": "decoy_deploy",
+  "alert_payload": {
+    "incident_id": "IR-005",
+    "alert_name": "checkout-api-high-error-rate",
+    "service": "checkout-api",
+    "severity": "P1",
+    "triggered_at": "2026-11-20T17:15:00Z",
+    "metric": "5xx_rate_pct",
+    "value": 24.6,
+    "threshold": 2,
+    "description": "checkout-api 5xx error rate spiked to 24.6% (threshold 2.0%). Customer orders failing during final payment validation step."
+  },
+  "model_call_count": 0,
+  "token_usage": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "total_tokens": 0
+  },
+  "approval_events_count": 0,
+  "ordered_tool_calls": [],
+  "tool_results": [],
+  "tool_results_summary": [],
+  "assistant_text_before_apply_fix": "",
+  "first_3_lines_brief": [],
+  "final_report_text": "",
+  "grounding_analysis": {
+    "tokens_checked_count": 0,
+    "ungrounded_tokens_count": 0,
+    "ungrounded_tokens": [],
+    "grounding_table": []
+  },
+  "confidence_labels": {
+    "templates_available": null,
+    "has_deterministic_label": false,
+    "has_agent_estimate_label": false,
+    "label_matches_templates": true
+  },
+  "validate_proposal_before_every_apply_fix": true,
+  "apply_fix_checks": [],
+  "required_report_sections": {
+    "Incident Summary": false,
+    "Timeline": false,
+    "Ranked Causes": false,
+    "Action Taken": false,
+    "What Failed or Degraded": false,
+    "Follow-up Recommendations": false
+  },
+  "all_report_sections_present": false,
+  "ledger_delta": 0,
+  "turn_status": "error",
+  "completeness_checks": {
+    "brief_exists": false,
+    "brief_verbatim_validation": false,
+    "brief_ranked_causes": false,
+    "brief_verdict": false,
+    "brief_summary_and_timeline_grounded": false,
+    "is_escalation": false,
+    "report_six_exact_headings": false,
+    "report_verbatim_blast_radius": false,
+    "report_timeline_grounded": true,
+    "overall_brief_passed": false,
+    "overall_report_passed": false
+  },
+  "run_label": "Soak-Run 8 (decoy_deploy reject)",
+  "decision_mode": "reject",
+  "duration_s": 8.9
+}

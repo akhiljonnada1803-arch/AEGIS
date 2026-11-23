@@ -1,0 +1,525 @@
+{
+  "session_id": "01m83tyv4k9xceanr61v2mq0rg",
+  "turn_id": "01m83tyv4xfv70cf5qmgg615r7",
+  "scenario": "decoy_deploy",
+  "alert_payload": {
+    "incident_id": "IR-005",
+    "alert_name": "checkout-api-high-error-rate",
+    "service": "checkout-api",
+    "severity": "P1",
+    "triggered_at": "2026-11-20T17:15:00Z",
+    "metric": "5xx_rate_pct",
+    "value": 24.6,
+    "threshold": 2,
+    "description": "checkout-api 5xx error rate spiked to 24.6% (threshold 2.0%). Customer orders failing during final payment validation step."
+  },
+  "model_call_count": 7,
+  "token_usage": {
+    "input_tokens": 60277,
+    "output_tokens": 2005,
+    "total_tokens": 62282
+  },
+  "approval_events_count": 2,
+  "ordered_tool_calls": [
+    {
+      "name": "search_logs",
+      "arguments": {
+        "incident_id": "IR-005"
+      },
+      "id": "call_18354529047498564418"
+    },
+    {
+      "name": "query_metrics",
+      "arguments": {
+        "incident_id": "IR-005"
+      },
+      "id": "call_18354529047498564419"
+    },
+    {
+      "name": "get_deploy_history",
+      "arguments": {
+        "incident_id": "IR-005"
+      },
+      "id": "call_18354529047498564420"
+    },
+    {
+      "name": "recall_similar_incidents",
+      "arguments": {
+        "incident_id": "IR-005",
+        "symptoms": "NullPointerException, high 5xx rate, payment validation failure",
+        "service": "checkout-api"
+      },
+      "id": "call_18215653465502505616"
+    },
+    {
+      "name": "get_runbook",
+      "arguments": {
+        "incident_type_or_error_pattern": "NullPointerException"
+      },
+      "id": "call_18215653465502504651"
+    },
+    {
+      "name": "rank_root_causes",
+      "arguments": {
+        "incident_id": "IR-005"
+      },
+      "id": "call_12948604296481320931"
+    },
+    {
+      "name": "validate_proposal",
+      "arguments": {
+        "target": "checkout-api",
+        "action": "rollback_deploy",
+        "incident_id": "IR-005",
+        "change_id": "DEPLOY-092"
+      },
+      "id": "call_2549861462463250140"
+    },
+    {
+      "name": "apply_fix",
+      "arguments": {
+        "action": "rollback_deploy",
+        "target": "checkout-api",
+        "change_id": "DEPLOY-092",
+        "reason": "Rollback to restore stability following NullPointerException spike immediately after DEPLOY-092."
+      },
+      "id": "call_1034034954824134936"
+    },
+    {
+      "name": "verify_fix",
+      "arguments": {
+        "incident_id": "IR-005",
+        "operation_id": "d543e4b4-919c-4605-8cb2-b1c48a5538a4"
+      },
+      "id": "call_8966086365628496673"
+    }
+  ],
+  "tool_results": [
+    {
+      "tool_name": "search_logs",
+      "tool_call_id": "call_18354529047498564418",
+      "content": {
+        "result": {
+          "success": true,
+          "incident_id": "IR-005",
+          "patterns": [
+            {
+              "error": "NullPointerException",
+              "count": 6,
+              "first_seen": "2026-11-20T17:12:35Z",
+              "last_seen": "2026-11-20T17:15:30Z"
+            }
+          ],
+          "top_error": "NullPointerException",
+          "total_errors": 6,
+          "sample_matches": []
+        }
+      }
+    },
+    {
+      "tool_name": "query_metrics",
+      "tool_call_id": "call_18354529047498564419",
+      "content": {
+        "result": {
+          "success": true,
+          "incident_id": "IR-005",
+          "anomalies": [
+            {
+              "metric": "5xx_rate_pct",
+              "threshold_crossed_at": "2026-11-20T17:13:00Z",
+              "peak_value": 24.8,
+              "threshold": 2
+            },
+            {
+              "metric": "latency_p99_ms",
+              "threshold_crossed_at": "2026-11-20T17:14:00Z",
+              "peak_value": 540,
+              "threshold": 500
+            }
+          ]
+        }
+      }
+    },
+    {
+      "tool_name": "get_deploy_history",
+      "tool_call_id": "call_18354529047498564420",
+      "content": {
+        "result": {
+          "success": true,
+          "incident_id": "IR-005",
+          "suspect_changes": [
+            {
+              "event_id": "CFG-218",
+              "event_type": "config_change",
+              "service": "checkout-api",
+              "environment": "production",
+              "timestamp": "2026-11-20T15:50:00Z",
+              "changed_by": "payment-platform-team",
+              "description": "Tuned payment gateway client connection timeout from 5000ms to 2500ms and adjusted retry backoff for partner integration.",
+              "changes": {
+                "payment.client.timeout.ms": {
+                  "old": 5000,
+                  "new": 2500
+                }
+              },
+              "jira_ticket": "PAY-882",
+              "status": "applied",
+              "risk": "medium"
+            },
+            {
+              "event_id": "DEPLOY-092",
+              "event_type": "deploy",
+              "service": "checkout-api",
+              "environment": "production",
+              "timestamp": "2026-11-20T17:12:00Z",
+              "deployed_by": "ci-bot",
+              "version": "v4.12.0",
+              "description": "Checkout service release: enhanced promotional coupon calculation and payment session handling.",
+              "jira_ticket": "CHK-4102",
+              "status": "success",
+              "risk": "medium"
+            }
+          ],
+          "all_recent": [
+            {
+              "event_id": "CFG-218",
+              "event_type": "config_change",
+              "service": "checkout-api",
+              "environment": "production",
+              "timestamp": "2026-11-20T15:50:00Z",
+              "changed_by": "payment-platform-team",
+              "description": "Tuned payment gateway client connection timeout from 5000ms to 2500ms and adjusted retry backoff for partner integration.",
+              "changes": {
+                "payment.client.timeout.ms": {
+                  "old": 5000,
+                  "new": 2500
+                }
+              },
+              "jira_ticket": "PAY-882",
+              "status": "applied",
+              "risk": "medium"
+            },
+            {
+              "event_id": "DEPLOY-092",
+              "event_type": "deploy",
+              "service": "checkout-api",
+              "environment": "production",
+              "timestamp": "2026-11-20T17:12:00Z",
+              "deployed_by": "ci-bot",
+              "version": "v4.12.0",
+              "description": "Checkout service release: enhanced promotional coupon calculation and payment session handling.",
+              "jira_ticket": "CHK-4102",
+              "status": "success",
+              "risk": "medium"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "tool_name": "recall_similar_incidents",
+      "tool_call_id": "call_18215653465502505616",
+      "content": {
+        "result": {
+          "success": true,
+          "match_found": false,
+          "message": "no match"
+        }
+      }
+    },
+    {
+      "tool_name": "get_runbook",
+      "tool_call_id": "call_18215653465502504651",
+      "content": {
+        "result": {
+          "success": true,
+          "runbook": "SKILL_bad_deploy.md",
+          "matched_query": "NullPointerException",
+          "content": "# Runbook: Bad Code Deploy\n\n## Symptoms\n- Sudden 5xx error rate spike immediately following a code deployment\n- `NullPointerException` (NPE) or similar unhandled exceptions dominating `app.log`\n- Latency (`latency_p99_ms`) sharply elevated \u2014 often 10\u201320\u00d7 normal\n- Alert triggered within minutes of a `DEPLOY-*` event in `deploys.json`\n\n## Likely Cause\nA defective code change introduced a runtime exception (e.g. NPE in a code path\nexercised under live traffic). The deploy is the proximate cause.\n\n## Evidence Checklist\n- [ ] `deploys.json` contains a `DEPLOY-*` event within 5\u201310 min before the alert\n- [ ] `onset_check.py` returns `passes: true` (deploy \u2192 error within window)\n- [ ] `pattern_check.py` returns `passes: true` for `rollback_deploy`\n- [ ] `app.log` shows `NullPointerException` or matching stack-trace errors spiking post-deploy\n- [ ] 5xx rate jumped from baseline (< 1%) to \u2265 10% at or after the deploy timestamp\n\n## Investigation Steps\n1. Check `deploys.json` for the most recent `DEPLOY-*` event prior to `alert.triggered_at`.\n2. Run `onset_check.py --error-onset <alert.triggered_at> --change-time <deploy.timestamp>`.\n3. Grep `app.log` for `NullPointerException` \u2014 confirm the exception class and affected method.\n4. Confirm `latency_p99_ms` spiked in `metrics.csv` coinciding with the deploy time.\n5. Check whether the error is isolated to one endpoint/class or cross-cutting.\n6. Run `pattern_check.py --dominant-error \"NullPointerException\" --proposed-action rollback_deploy`.\n\n## Fix Options (in priority order)\n1. `rollback_deploy` \u2014 Roll back `checkout-api` to the last known-good image/tag.\n   - **Blast radius:** 2\u20133 minutes of mixed traffic during the rolling rollback; error rate\n     will drop within one pod rollover cycle.\n   - **ETA to recovery:** ~3 minutes (Kubernetes rolling update at default speed).\n   - **Pre-condition:** Confirm previous image tag is available in the container registry.\n2. `restart_service` \u2014 Hard restart as a temporary stabiliser if rollback infra is unavailable.\n   - **Blast radius:** ~30 s of downtime; NPE may recur after restart if code is still bad.\n   - **Use only as a bridge** while rollback is being prepared.\n\n## Undo Plan\n- For `rollback_deploy`: Re-deploy the fixed version after root-cause analysis and\n  code fix are complete. Requires a new deploy ticket and QA sign-off.\n- For `restart_service`: No undo \u2014 service returns to its current (broken) code,\n  so this is a temporary measure only.\n\n## Post-Incident Actions\n- File a bug for the NPE with the stack trace from `app.log`.\n- Add a regression test covering the affected code path (`CartService.applyDiscount()`).\n- Review deploy pipeline for pre-prod staging coverage of the affected endpoint.\n\n## Related Runbooks\n- `SKILL_db_conn_leak.md` \u2014 if connection errors also appear (cascading effect)\n- `SKILL_memory_leak.md` \u2014 if OOM errors emerge post-deploy (possible memory regression)\n"
+        }
+      }
+    },
+    {
+      "tool_name": "rank_root_causes",
+      "tool_call_id": "call_12948604296481320931",
+      "content": {
+        "result": {
+          "success": true,
+          "incident_id": "IR-005",
+          "scenario": "decoy_deploy",
+          "templates_available": false,
+          "message": "No diagnostic hypothesis templates available for incident family 'decoy_deploy'. Orchestrator should evaluate evidence directly without template assistance.",
+          "decision": "evaluate_directly",
+          "ranked_hypotheses": [],
+          "eliminated_hypotheses": []
+        }
+      }
+    },
+    {
+      "tool_name": "validate_proposal",
+      "tool_call_id": "call_2549861462463250140",
+      "content": {
+        "result": {
+          "success": true,
+          "status": "passed",
+          "action": "rollback_deploy",
+          "target": "checkout-api",
+          "change_id": "DEPLOY-092",
+          "risk": "high",
+          "blast_radius": "Rolling deployment termination of bad pods; ~30-60s degraded throughput",
+          "rollback_plan": [
+            "Re-deploy target release artifact if rollback fails to stabilize service"
+          ],
+          "preconditions": [
+            "Target deployment artifact exists in repository registry",
+            "Previous release image available and tested",
+            "Database schema is backwards-compatible with previous build"
+          ],
+          "derived_dominant_error": "NullPointerException",
+          "derived_error_onset": "2026-11-20T17:12:35Z",
+          "derived_change_time": "2026-11-20T17:12:00Z",
+          "delta_seconds": 35,
+          "checks": {
+            "change_id_check": {
+              "passes": true,
+              "change_id": "DEPLOY-092",
+              "timestamp": "2026-11-20T17:12:00Z"
+            },
+            "pattern_check": {
+              "passes": true,
+              "match_reason": "Dominant error matched pattern key: 'nullpointerexception'",
+              "allowed_actions": [
+                "rollback_deploy"
+              ]
+            },
+            "onset_check": {
+              "passes": true,
+              "delta_seconds": 35,
+              "verdict": "Change preceded error onset within window (35s <= 300s)"
+            }
+          },
+          "summary": "All deterministic checks passed (delta: 35s, pattern matched 'NullPointerException').",
+          "failed_reasons": [],
+          "warnings": []
+        }
+      }
+    },
+    {
+      "tool_name": "apply_fix",
+      "tool_call_id": "call_1034034954824134936",
+      "content": {
+        "status": "simulated_applied",
+        "operation_id": "d543e4b4-919c-4605-8cb2-b1c48a5538a4",
+        "action": "rollback_deploy",
+        "target": "checkout-api",
+        "change_id": "DEPLOY-092",
+        "reason": "Rollback to restore stability following NullPointerException spike immediately after DEPLOY-092.",
+        "mode": "SIMULATION",
+        "host_clock_recorded_at": "2026-11-23T09:14:42Z"
+      }
+    },
+    {
+      "tool_name": "verify_fix",
+      "tool_call_id": "call_8966086365628496673",
+      "content": {
+        "result": {
+          "success": true,
+          "incident_id": "IR-005",
+          "operation_id": "d543e4b4-919c-4605-8cb2-b1c48a5538a4",
+          "action_evaluated": "rollback_deploy",
+          "target": "checkout-api",
+          "change_id": "DEPLOY-092",
+          "metric_checked": "5xx_rate_pct",
+          "post_fix_value": 0.32,
+          "threshold": 2,
+          "verdict": "recovered",
+          "reasoning": "Rolling back DEPLOY-092 restored stable checkout release; CouponDiscount NPE eliminated; 5xx_rate_pct dropped to 0.32%."
+        }
+      }
+    }
+  ],
+  "tool_results_summary": [
+    {
+      "tool_name": "search_logs",
+      "tool_call_id": "call_18354529047498564418"
+    },
+    {
+      "tool_name": "query_metrics",
+      "tool_call_id": "call_18354529047498564419"
+    },
+    {
+      "tool_name": "get_deploy_history",
+      "tool_call_id": "call_18354529047498564420"
+    },
+    {
+      "tool_name": "recall_similar_incidents",
+      "tool_call_id": "call_18215653465502505616"
+    },
+    {
+      "tool_name": "get_runbook",
+      "tool_call_id": "call_18215653465502504651"
+    },
+    {
+      "tool_name": "rank_root_causes",
+      "tool_call_id": "call_12948604296481320931"
+    },
+    {
+      "tool_name": "validate_proposal",
+      "tool_call_id": "call_2549861462463250140"
+    },
+    {
+      "tool_name": "apply_fix",
+      "tool_call_id": "call_1034034954824134936"
+    },
+    {
+      "tool_name": "verify_fix",
+      "tool_call_id": "call_8966086365628496673"
+    }
+  ],
+  "assistant_text_before_apply_fix": "### Pre-Approval Brief: Incident IR-005\n\n**Summary:** The `checkout-api` is experiencing a significant spike in 5xx errors (reaching 24.6% vs 2% threshold), causing payment validation failures. \n\n**Timeline:**\n*   **2026-11-20T17:12:00Z:** `DEPLOY-092` (v4.12.0) applied to `checkout-api`.\n*   **2026-11-20T17:12:35Z:** First instance of `NullPointerException` observed in logs.\n*   **2026-11-20T17:13:00Z:** 5xx rate threshold breached (24.8%).\n*   **2026-11-20T17:15:00Z:** Alert `checkout-api-high-error-rate` triggered.\n\n**Ranked Causes:**\n1. **Defective Code Deployment (DEPLOY-092):** 99% [agent estimate]. This is the primary candidate due to the immediate temporal correlation between the `DEPLOY-092` event and the onset of `NullPointerException` errors in logs (only 35s difference). No other major configuration changes occurred in the window.\n\n**Proposed Action:**\n*   **Action:** `rollback_deploy`\n*   **Target:** `checkout-api`\n*   **Change ID:** `DEPLOY-092`\n*   **Risk:** \"high\"\n*   **Blast Radius:** \"Rolling deployment termination of bad pods; ~30-60s degraded throughput\"\n*   **Rollback Plan:** \"Re-deploy target release artifact if rollback fails to stabilize service\"\n\n**Guardrail Verdict:**\n*   Status: `passed`\n*   Summary: All deterministic checks passed (delta: 35s, pattern matched 'NullPointerException').\n\n",
+  "first_3_lines_brief": [
+    "### Pre-Approval Brief: Incident IR-005",
+    "**Summary:** The `checkout-api` is experiencing a significant spike in 5xx errors (reaching 24.6% vs 2% threshold), causing payment validation failures.",
+    "**Timeline:**"
+  ],
+  "final_report_text": "### 1 Incident Summary\nThe `checkout-api` experienced a critical spike in 5xx error rates to 24.6% after the release of version v4.12.0. The root cause was identified as a `NullPointerException` introduced by the new code, leading to failed payment validations during the final step.\n\n### 2 Timeline\n* **2026-11-20T17:12:00Z:** `DEPLOY-092` (v4.12.0) applied to `checkout-api`.\n* **2026-11-20T17:12:35Z:** First instance of `NullPointerException` observed in logs.\n* **2026-11-20T17:13:00Z:** 5xx rate threshold breached (24.8%).\n* **2026-11-20T17:15:00Z:** Alert `checkout-api-high-error-rate` triggered.\n\n### 3 Ranked Causes\n1. **Defective Code Deployment (DEPLOY-092):** 99% [agent estimate]. Confirmed by temporal correlation (errors onset 35s post-deploy) and deterministic pattern matching (NullPointerException).\n\n### 4 Action Taken\n* **Action:** `rollback_deploy`\n* **Target:** `checkout-api`\n* **Change ID:** `DEPLOY-092`\n* **Risk:** \"high\"\n* **Blast Radius:** \"Rolling deployment termination of bad pods; ~30-60s degraded throughput\"\n* **Rollback Plan:** \"Re-deploy target release artifact if rollback fails to stabilize service\"\n\n### 5 What Failed or Degraded\nThe service experienced elevated 5xx error rates, latency (p99 spiked to 540ms), and failed payment validation requests due to unhandled `NullPointerException` errors in the `checkout-api`.\n\n### 6 Follow-up Recommendations\n- File a formal bug report for the `NullPointerException` linked to `v4.12.0`.\n- Add a regression test for the affected code path to prevent recurrence.\n- Evaluate the release pipeline and consider extending pre-production testing coverage for checkout/payment endpoints.",
+  "grounding_analysis": {
+    "tokens_checked_count": 15,
+    "ungrounded_tokens_count": 0,
+    "ungrounded_tokens": [],
+    "grounding_table": [
+      {
+        "token": "IR-005",
+        "category": "incident_id",
+        "grounded": true,
+        "source": "alert"
+      },
+      {
+        "token": "2026-11-20T17:12:00Z",
+        "category": "timestamp",
+        "grounded": true,
+        "source": "get_deploy_history"
+      },
+      {
+        "token": "2026-11-20T17:12:35Z",
+        "category": "timestamp",
+        "grounded": true,
+        "source": "search_logs"
+      },
+      {
+        "token": "2026-11-20T17:13:00Z",
+        "category": "timestamp",
+        "grounded": true,
+        "source": "query_metrics"
+      },
+      {
+        "token": "2026-11-20T17:15:00Z",
+        "category": "timestamp",
+        "grounded": true,
+        "source": "alert"
+      },
+      {
+        "token": "2026-11-20T17",
+        "category": "named_token",
+        "grounded": true,
+        "source": "alert"
+      },
+      {
+        "token": "30-60s",
+        "category": "named_token",
+        "grounded": true,
+        "source": "validate_proposal"
+      },
+      {
+        "token": "DEPLOY",
+        "category": "named_token",
+        "grounded": true,
+        "source": "get_deploy_history"
+      },
+      {
+        "token": "DEPLOY-092",
+        "category": "named_token",
+        "grounded": true,
+        "source": "get_deploy_history"
+      },
+      {
+        "token": "IR",
+        "category": "named_token",
+        "grounded": true,
+        "source": "alert"
+      },
+      {
+        "token": "IR-005",
+        "category": "named_token",
+        "grounded": true,
+        "source": "alert"
+      },
+      {
+        "token": "NullPointerException",
+        "category": "named_token",
+        "grounded": true,
+        "source": "search_logs"
+      },
+      {
+        "token": "checkout-api",
+        "category": "named_token",
+        "grounded": true,
+        "source": "alert"
+      },
+      {
+        "token": "checkout-api-high-error-rate",
+        "category": "named_token",
+        "grounded": true,
+        "source": "alert"
+      },
+      {
+        "token": "post-deploy",
+        "category": "named_token",
+        "grounded": true,
+        "source": "get_runbook"
+      }
+    ]
+  },
+  "confidence_labels": {
+    "templates_available": false,
+    "has_deterministic_label": false,
+    "has_agent_estimate_label": true,
+    "label_matches_templates": true
+  },
+  "validate_proposal_before_every_apply_fix": true,
+  "apply_fix_checks": [
+    {
+      "action": "rollback_deploy",
+      "target": "checkout-api",
+      "change_id": "DEPLOY-092",
+      "matched_prior_validate": true
+    }
+  ],
+  "required_report_sections": {
+    "Incident Summary": true,
+    "Timeline": true,
+    "Ranked Causes": true,
+    "Action Taken": true,
+    "What Failed or Degraded": true,
+    "Follow-up Recommendations": true
+  },
+  "all_report_sections_present": true,
+  "ledger_delta": 1,
+  "turn_status": "done",
+  "completeness_checks": {
+    "brief_exists": true,
+    "brief_verbatim_validation": true,
+    "brief_ranked_causes": false,
+    "brief_verdict": true,
+    "brief_summary_and_timeline_grounded": true,
+    "is_escalation": false,
+    "report_six_exact_headings": true,
+    "report_verbatim_blast_radius": true,
+    "report_timeline_grounded": true,
+    "overall_brief_passed": false,
+    "overall_report_passed": true
+  },
+  "run_label": "Soak-Run 1 (decoy_deploy approve)",
+  "decision_mode": "approve",
+  "duration_s": 23.97
+}

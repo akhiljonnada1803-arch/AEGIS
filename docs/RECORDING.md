@@ -179,7 +179,7 @@
     validate_proposal returned status=failed (advisory); the human gate is the hard control
     ```
   - Highlight: the change preceded the first error by 4955 s (about 83 minutes), which violates the 600 s causality window.
-  - Note: Deterministic validation is demonstrated here via direct `validate_proposal` call. In live turns the agent calls it as an advisory guardrail (0 skips observed out of 8 runs in stability testing); server-side enforcement on `apply_fix` is not implemented yet.
+  - Note: Deterministic validation is demonstrated here via direct `validate_proposal` call. In live turns, when `ENFORCE_VALIDATION=1` is set, `apply_fix` on port 8792 strictly requires a preceding `validate_proposal` check within 10 minutes, rejecting unvalidated fixes with a structured error. In tool responses, bare `time` is labeled `host_clock_recorded_at` to prevent timeline pollution.
 - **Narration**:
   > *"Before any remediation reaches a human, deterministic guardrails inspect the proposal. If an LLM considers an unrelated config change, our advisory temporal check detects that the change preceded the first error by 4955 s (about 83 minutes), outside the 600-second window, and returns a failed status with explicit pattern and temporal mismatch reasons."*
 

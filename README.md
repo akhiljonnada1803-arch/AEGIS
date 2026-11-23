@@ -74,13 +74,13 @@ flowchart TD
 
 ## Safety Model: Defense-in-Depth per Path
 
-Remediation safety is enforced by strict, isolated controls depending on the execution path. In both paths, every remediation (rollback, restart, scale-down, config change) goes through one tool, `apply_fix`. TrueForge pauses for a human decision; rejecting leaves the ledger untouched and the agent escalates. `validate_proposal` is advisory; the human gate is the hard control.
+Remediation safety is enforced by strict, isolated controls depending on the execution path. In both paths, every remediation (rollback, restart, scale-down, config change) goes through one tool, `apply_fix`. TrueForge pauses for a human decision; rejecting leaves the ledger untouched and the agent escalates. When `ENFORCE_VALIDATION=1` is set, `apply_fix` additionally enforces prior validation via `validate_proposal` within 10 minutes at the server layer.
 
 | Defense Layer | Python Pipeline Path | TrueForge Platform Path |
 |---|---|---|
 | **Human Approval Gate** | Lifecycle pauses at `AWAITING_HUMAN_APPROVAL`; requires explicit callback approval ([`agents/orchestrator.py`](agents/orchestrator.py), `_run_approval_checkpoint`). | TrueForge suspends turn with `tool.approval_required`; resumes only upon human `allow` or `deny`. Rejecting leaves ledger untouched and agent escalates. |
 | **Server authentication (token)** | Not applicable (runs isolated local stdio subprocesses without network ports). | Server enforces `Authorization: Bearer <ACTIONS_MCP_TOKEN>` header on loopback-only action server ([`apply_fix_server.py`](apply_fix_server.py), `BearerAuthMiddleware`). |
-| **Deterministic Guardrails** | Subprocess checks (`onset_check.py`, `pattern_check.py`) evaluate proposals. | Advisory tool `validate_proposal` on port 8793 evaluates temporal causality and error patterns before the LLM calls `apply_fix`. The human gate is the hard control. |
+| **Deterministic Guardrails** | Subprocess checks (`onset_check.py`, `pattern_check.py`) evaluate proposals. | `validate_proposal` on port 8793 evaluates temporal causality and error patterns before the LLM calls `apply_fix`. Server-side validation enforcement (`ENFORCE_VALIDATION=1`) blocks unvalidated execution. |
 | **Action & Target Allowlists** | Hard-coded action and target validation in [`agents/remediation_planner.py`](agents/remediation_planner.py). | Server-side allowlist in [`apply_fix_server.py`](apply_fix_server.py) rejects unlisted targets or commands. |
 
 ---
@@ -178,10 +178,10 @@ powershell -ExecutionPolicy Bypass -File scripts\demo\run_demo.ps1
 
 ## Running Verification Tests
 
-The repository includes a comprehensive 62-test automated suite covering orchestrator logic, intelligence tools, and MCP client RBAC:
+The repository includes a comprehensive 69-test automated suite covering orchestrator logic, intelligence tools, MCP client RBAC, and server-side validation enforcement:
 
 ```bash
-# Run all 62 Python unit & integration tests
+# Run all 69 Python unit & integration tests
 python -m unittest discover -s tests -p "test_*.py"
 
 # Run automated TrueForge approval gate tests (requires running TrueForge on :8790)
@@ -204,8 +204,9 @@ For verifiable proof of all claims, raw test runs, and shell captures:
 ## Known Limitations
 
 1. **Simulation Model**: All remediation actions append to `applied_fixes.jsonl`; `verify_fix` reads a scripted simulated outcome model in `data/incidents/*/outcomes.json`.
-2. **Deterministic Guardrail Scope**: Deterministic validation is shown by a direct `validate_proposal` call before `apply_fix`. On the TrueForge path, the agent calls `validate_proposal` as an advisory guardrail (0 skips observed out of 8 runs in stability testing); server-side enforcement on `apply_fix` is not implemented yet.
+2. **Deterministic Guardrail Scope**: Deterministic validation is shown by a direct `validate_proposal` call before `apply_fix`. On the TrueForge path, the agent calls `validate_proposal` before `apply_fix`. When `ENFORCE_VALIDATION=1` is set in the environment, the server enforces that `apply_fix` was preceded by a valid proposal check within 10 minutes, rejecting unvalidated calls with a structured error. Bare execution times are returned as `host_clock_recorded_at` to prevent model timeline hallucination.
 3. **Diagnostic Templates**: The Python pipeline diagnostic engine (`evidence_fusion.py`) defines hypothesis templates for three scenario families (`db_conn_leak`, `bad_deploy`, and `memory_leak`) and exposes them via `rank_root_causes`. For untemplated incident families (`decoy_deploy`, `retry_path`), it returns `templates_available: false` and the agent generates grounded candidate estimates directly.
 4. **Investigation Windows**: The TrueForge evidence tool looks back 240 minutes; the Python deploy analyst uses 30 minutes and can miss slow-onset changes (known limitation, not a design choice).
 5. **Loopback Binding**: MCP servers and TrueForge bind strictly to `127.0.0.1` and are not intended for unauthenticated public network exposure.
 6. **Free-Tier Model Quotas & Measured Turn Cost**: The TrueForge agent runs on `google-gemini/gemini-3-1-flash-lite`. In measured stability runs, single-fix turns take 5–7 model calls and ~43–54k input tokens, while multi-stage re-plan turns take ~10 model calls and ~84–90k input tokens. The agent emits a structured incident brief before pausing at the approval gate, and a six-section final report after verification. Demo scripts enforce a 65-second cooldown between live turns. Verified in `docs/evidence/phase9/manifest.sha256`.
+7. **Soak Test & Upstream Availability**: In an 8-run automated soak test (`scripts/dev/run_soak.py`), 100% of completed runs (4 of 4) achieved full brief and report completeness, mandatory approval pausing, and timeline grounding with zero unapproved executions. Runs 5–8 encountered upstream Gemini API timeouts and 503 high-demand errors, under which the system failed safely with 0 ledger writes. Details in `docs/CLAIMS.md`.

@@ -15,7 +15,7 @@
 | **Pitch Deck PDF** | Sec 20: *"max 10 slides, max 10 MB, official template"* | Structure and content mapped directly from PRD into [docs/PROJECT_EXPLANATION.md](docs/PROJECT_EXPLANATION.md). PDF authoring requires user slide generation using official template. | [docs/PROJECT_EXPLANATION.md](docs/PROJECT_EXPLANATION.md) | **Partial** (Content ready; official PDF export pending) |
 | **Agent Card PDF** | Sec 20: *"one page, official template, named AgentCard_<TeamName>.pdf"* | Core agent specifications, tools, safety boundaries documented in [README.md](README.md). Needs export into official 1-page template. | [README.md](README.md) | **Partial** (Specification ready; official PDF export pending) |
 | **Demo Video** | Sec 20: *"max 3 minutes, one live approval and the final report"* | Complete 2:45 video script authored with exact timestamped shots, narration lines, UI approval, guardrail rejection, and memory story. | [docs/RECORDING.md](docs/RECORDING.md) | **Met** (Script ready for recording) |
-| **GitHub Repo** | Sec 20: *"and a GitHub repo"* | Clean git repository initialized, 0 ledger pollution, 62 unit tests passing, clean git log with initial commit `bbadd40`. Pushing to remote pending user approval. | Git log `bbadd40` (`Incident Response Agent: Python pipeline + TrueForge agent with MCP guardrails`) | **Partial** (Committed locally; remote push unapproved) |
+| **GitHub Repo** | Sec 20: *"and a GitHub repo"* | Clean git repository initialized, 0 ledger pollution, 69 unit tests passing, clean git log. Pushing to remote pending user approval. | Git log `bbadd40`, [README.md](README.md) | **Partial** (Committed locally; remote push unapproved) |
 | **Privacy & Keys** | Sec 20: *"Synthetic or anonymized data only, with no committed keys"* | All data synthetic. Zero API keys in git (`.env` and backups in `.gitignore`). Automated secret scanner verified 0 leaks in staged objects. | [.gitignore](.gitignore), [scripts/dev/scan_staged_secrets.py](scripts/dev/scan_staged_secrets.py) | **Met** |
 
 ---
@@ -74,7 +74,9 @@
 | **D-1** | **Hypothesis Elimination** | Lists 3-4 candidate causes; sandbox scripts confirm or eliminate each; report shows eliminated causes with evidence numbers. | `validate_proposal` calculates onset timestamp delta and pattern match. In TrueForge turn `01m81es175f76xrmvmptjq7r15`, decoy `CFG-218` is eliminated because the change preceded errors by +4955s (exceeding 600s threshold). | **Met** |
 | **D-2** | **Memory of Human Decisions** | Stores past incidents and what the approver approved/edited/rejected. Repeat incident proposes human's preferred fix. Demo shows first run and repeat run side by side. | Local Python demo (`db_conn_leak` vs `db_conn_leak_repeat`) demonstrates this. In TrueForge path, memory is read-only baseline only. | **Partial** (Demonstrated in Python demo, not TrueForge agent) |
 | **D-3** | **Relatable Domain Story** | University registration portal failing during peak course registration period. | Scenarios `db_conn_leak` and `retry_path` use `registration-api` with peak course registration context and HikariPool exhaustion. | **Met** |
-| **D-4** | **Evaluation Scoreboard** | Agent runs against 8-10 labeled synthetic incidents and reports scoreboard. | PRD states: *"Could (cut first if time is short)"*. Automated test suite has 6 scenarios and 62 unit tests, but no dedicated 10-incident scoreboard visualizer script. | **Not met** (Explicitly designated as cut first in PRD) |
+| **D-4** | **Evaluation Scoreboard** | Agent runs against 8-10 labeled synthetic incidents and reports scoreboard. | PRD states: *"Could (cut first if time is short)"*. Automated test suite has 6 scenarios and 69 unit tests, plus an 8-run live soak harness (`run_soak.py`), but no dedicated 10-incident scoreboard visualizer script. | **Not met** (Explicitly designated as cut first in PRD) |
+|---|---|---|---|---|
+| **D-5** | **Server Validation Enforcement** | Server strictly refuses unvalidated mutations. | When `ENFORCE_VALIDATION=1`, `apply_fix` verifies prior proposal check in `validations.jsonl` within 10m before executing; refuses with structured error if unvalidated. | [apply_fix_server.py](apply_fix_server.py), [tests/test_validation_enforcement.py](tests/test_validation_enforcement.py) | **Met** |
 
 ---
 
@@ -85,7 +87,7 @@
 | **Agent Design Depth** | Sec 9, 10, 22, 23 | Multi-layered architecture (parallel analysts in Python, deterministic guardrails via MCP, 3 MCP servers, runbooks). | **Partial** (TrueForge path uses single agent + MCP tools rather than dynamic sub-agents) |
 | **Problem & Agent Fit** | Sec 2, 7, 24 | High-impact on-call triage workflow; replaces 30-60 min manual digging with structured actionable report. | **Met** |
 | **Safety & Failure Design** | Sec 11, 12, 24 | Compulsory tool approval, 401 Bearer tokens on action server, deterministic temporal/pattern guardrails, safe escalation on reject. | **Met** |
-| **Architecture & Feasibility** | Sec 9, 16, 19, 22 | Free-tier model (`gemini-3-1-flash-lite`), standard MCP SSE/stdio protocols, clean git repo with 62 passing tests. | **Met** |
+| **Architecture & Feasibility** | Sec 9, 16, 19, 22 | Free-tier model (`gemini-3-1-flash-lite`), standard MCP SSE/stdio protocols, clean git repo with 69 passing tests. | **Met** |
 | **Report & UX** | Sec 11, 14 | Concise 1-page report, clear TrueForge approval banner, clean timeline. | **Met** |
 | **Clarity** | Sec 25 | Unified facts across PRD, README, DEMO, and Project Explanation. | **Met** |
 

@@ -23,6 +23,8 @@ fi
 
 export ACTIONS_MCP_TOKEN
 export INTEL_MCP_TOKEN="${INTEL_MCP_TOKEN:-$ACTIONS_MCP_TOKEN}"
+export ENFORCE_VALIDATION=1
+export VALIDATIONS_PATH="${VALIDATIONS_PATH:-$DIR/validations.jsonl}"
 
 # Force terminate any existing server processes by pattern and bound port
 pkill -9 -f 'evidence_mcp_server.py|apply_fix_server.py|incident_intel_server.py' 2>/dev/null || true

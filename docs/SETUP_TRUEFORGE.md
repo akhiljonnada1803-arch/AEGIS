@@ -73,10 +73,16 @@ TrueForge will start and listen on `http://127.0.0.1:8790`. Verify health with:
 
 Before registering tools with TrueForge, ensure the three MCP servers are running and healthy on their respective ports:
 - **incident-evidence** on port 8791 (SSE, telemetry tools)
-- **incident-actions** on port 8792 (SSE, Bearer token auth required)
-- **incident-intel** on port 8793 (SSE, Bearer token auth required)
+- **incident-actions** on port 8792 (SSE, Bearer token auth required, `ENFORCE_VALIDATION=1`)
+- **incident-intel** on port 8793 (SSE, Bearer token auth required, `ENFORCE_VALIDATION=1`)
 
-Start all three servers via PowerShell:
+### Server-Side Validation Enforcement (`ENFORCE_VALIDATION`)
+- When `ENFORCE_VALIDATION=1` is set in the environment, `apply_fix` enforces that every remediation proposal has been validated by `validate_proposal` with status `passed` or `warning` within the last 10 minutes.
+- `validate_proposal` on `incident-intel` records successful validations (with SHA-256 hash of `action|target|change_id`, UTC timestamp, and status) to `validations.jsonl` (configurable via `VALIDATIONS_PATH`, gitignored).
+- If `apply_fix` is invoked without a matching validation within 600s, it refuses execution with a structured rejection (`status: "rejected"`, `error: "validation_required"`), leaving `applied_fixes.jsonl` unwritten.
+- When `ENFORCE_VALIDATION` is unset or 0, existing behaviour is preserved (no rejection, no log required).
+
+Start all three servers via PowerShell (which automatically configures `ENFORCE_VALIDATION=1`):
 ```powershell
 powershell -ExecutionPolicy Bypass -File start_mcp_servers.ps1
 ```
@@ -85,10 +91,14 @@ Or start each server individually:
 # Terminal 1: Evidence (SSE port 8791)
 python evidence_mcp_server.py sse 8791
 
-# Terminal 2: Actions (SSE port 8792, requires ACTIONS_MCP_TOKEN in .env)
+# Terminal 2: Actions (SSE port 8792, requires ACTIONS_MCP_TOKEN in .env and ENFORCE_VALIDATION=1)
+export ENFORCE_VALIDATION=1
+export VALIDATIONS_PATH=validations.jsonl
 python apply_fix_server.py sse 8792
 
-# Terminal 3: Intel (SSE port 8793, requires INTEL_MCP_TOKEN in .env)
+# Terminal 3: Intel (SSE port 8793, requires INTEL_MCP_TOKEN in .env and ENFORCE_VALIDATION=1)
+export ENFORCE_VALIDATION=1
+export VALIDATIONS_PATH=validations.jsonl
 python incident_intel_server.py sse 8793
 ```
 

@@ -9,10 +9,12 @@ Exposes read-only intelligence and deterministic validation tools for the Incide
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -146,7 +148,14 @@ def recall_similar_incidents(
         return {"success": False, "error": f"Failed to recall past incidents: {str(exc)}"}
 
 
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def get_validations_path() -> Path:
+    env_path = os.environ.get("VALIDATIONS_PATH", "").strip()
+    if env_path:
+        return Path(env_path).resolve()
+    return Path(__file__).resolve().parent / "validations.jsonl"
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False))
 def validate_proposal(
     incident_id: str,
     action: str,
@@ -155,6 +164,7 @@ def validate_proposal(
 ) -> Dict[str, Any]:
     """Execute deterministic sandbox checks (pattern matching and temporal causality) on a proposed remediation.
     
+    Appends a validation record to VALIDATIONS_PATH for server-side enforcement.
     incident_id: The incident identifier or scenario directory.
     action: Proposed remediation action (revert_config, rollback_deploy, restart_service, scale_down).
     target: Target service name (e.g. checkout-api).
@@ -352,6 +362,28 @@ def validate_proposal(
             blast_radius = None
             rollback_plan = None
             preconditions = None
+
+        # Append validation record to VALIDATIONS_PATH
+        try:
+            vpath = get_validations_path()
+            vpath.parent.mkdir(parents=True, exist_ok=True)
+            prop_key = f"{action.strip()}|{target.strip()}|{(change_id or '').strip()}"
+            key_sha = hashlib.sha256(prop_key.encode("utf-8")).hexdigest()
+            now_ts = time.time()
+            utc_str = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now_ts))
+            val_entry = {
+                "sha256": key_sha,
+                "status": status,
+                "utc_time": utc_str,
+                "timestamp": now_ts,
+                "action": action.strip(),
+                "target": target.strip(),
+                "change_id": (change_id or "").strip(),
+            }
+            with vpath.open("a", encoding="utf-8") as vf:
+                vf.write(json.dumps(val_entry) + "\n")
+        except Exception as log_err:
+            warnings.append(f"Could not record validation entry: {log_err}")
 
         return {
             "success": True,

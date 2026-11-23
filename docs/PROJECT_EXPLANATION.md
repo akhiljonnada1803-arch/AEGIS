@@ -107,7 +107,7 @@ flowchart TD
 - Driven by `google-gemini/gemini-3-1-flash-lite` configured with `reasoning_effort: medium`.
 - Interacts with 3 MCP tool servers registered via SSE transport on ports 8791, 8792, and 8793 (including five tools on `incident-intel`: `recall_similar_incidents`, `validate_proposal`, `rank_root_causes`, `get_runbook`, `verify_fix`).
 - In measured stability runs, single-fix turns take 6–7 model calls (~48–60k input tokens), while multi-stage re-plan turns take ~10 model calls (~81–90k input tokens).
-- When proposing a remediation, the agent calls `validate_proposal` on port 8793 as an advisory deterministic sanity-check (0 skips observed out of 8 runs in stability testing; server-side enforcement on `apply_fix` is not implemented yet).
+- When proposing a remediation, the agent must call `validate_proposal` on port 8793 before calling `apply_fix`. When `ENFORCE_VALIDATION=1` is set in the environment, the actions server on port 8792 strictly rejects any unvalidated `apply_fix` call with a structured error (`status: "rejected"`, `error: "validation_required"`), ensuring that only proposals verified with `passed` or `warning` status within the last 10 minutes can be executed. Bare timestamps in the tool response are labeled `host_clock_recorded_at` to prevent timeline pollution.
 - Before calling `apply_fix`, the agent outputs a structured incident brief directly in the chat.
 - Calling `apply_fix` triggers the TrueForge platform runtime approval gate (`require_approval_for_tools: ["apply_fix"]`), which suspends the turn in a `paused` state (`tool.approval_required`), requiring human authorization (`allow` or `deny`).
 - Following fix execution and post-fix verification (`verify_fix`), the agent outputs a complete six-section final report.
@@ -195,7 +195,7 @@ Incident Response/
 │   ├── RECORDING.md                    ← 7-shot reference video storyboard
 │   └── PROJECT_EXPLANATION.md          ← This document
 │
-└── tests/                              ← Complete automated test suite (62 tests)
+└── tests/                              ← Complete automated test suite (69 tests)
     ├── test_incident_agent.py          ← 28 core orchestrator & pipeline unit tests
     ├── test_intel_mcp.py               ← 21 incident-intel MCP tool tests
     ├── test_mcp_integration.py         ← 13 MCP client, RBAC, schema, and security tests
@@ -588,7 +588,7 @@ The repository includes **6 fully specified incident scenarios** under `data/inc
 ## 19. Verification Test Suites
 
 Automated unit and integration tests are executed via `python -m unittest discover -s tests -p "test_*.py"`.
-**Total Test Count:** **62 tests, 0 failures**.
+**Total Test Count:** **69 tests, 0 failures**.
 
 ```
 tests/
@@ -611,13 +611,20 @@ tests/
 │   - Causality window boundary heuristics (300s, 900s, 14400s, 600s)
 │   - verify_fix: correct fix, wrong action, partial fix, missing outcomes, missing file
 │
-└── test_mcp_integration.py  (13 Tests)
-    - Stdio MCP client connection and dynamic tool discovery
-    - DynamicToolRegistry registration, lookup, and RBAC enforcement
-    - JSON schema input validation and control character sanitization
-    - Credential and token redaction in mcp_audit.jsonl
-    - Approval gate enforcement on ACTION tools (blocked without APPROVED state)
-    - Orchestrator end-to-end integration with active MCPClientManager
+├── test_mcp_integration.py  (13 Tests)
+│   - Stdio MCP client connection and dynamic tool discovery
+│   - DynamicToolRegistry registration, lookup, and RBAC enforcement
+│   - JSON schema input validation and control character sanitization
+│   - Credential and token redaction in mcp_audit.jsonl
+│   - Approval gate enforcement on ACTION tools (blocked without APPROVED state)
+│   - Orchestrator end-to-end integration with active MCPClientManager
+│
+└── test_validation_enforcement.py (7 Tests)
+    - Server-side enforcement of validate_proposal before apply_fix (ENFORCE_VALIDATION=1)
+    - Verification of rejection on unvalidated, failed, stale (>10 min), or mismatched action/change_id proposals
+    - Prevention of ledger writes when validation fails
+    - Preservation of unconstrained execution when ENFORCE_VALIDATION=0
+    - Host-clock labeling (host_clock_recorded_at) in tool response
 ```
 
 ---
@@ -709,6 +716,6 @@ Every assertion, file path, line range, and configuration parameter in this docu
 | | [`memory/baseline_memory.json`](memory/baseline_memory.json) | Synthetic records `HIST-101`, `HIST-102`, `HIST-103` |
 | **Section 17: MCP Servers** | [`start_mcp.sh`](start_mcp.sh) | Ports 8791 (evidence), 8792 (actions), 8793 (intel) |
 | **Section 18: Scenarios** | [`data/incidents/*/alert.json`](data/incidents/db_conn_leak/alert.json) | Verified IDs `IR-001` through `IR-006` and services |
-| **Section 19: Test Count** | `python -m unittest discover` | Exactly 62 tests (28 core + 21 intel + 13 integration) |
+| **Section 19: Test Count** | `python -m unittest discover` | Exactly 69 tests (28 core + 21 intel + 13 integration + 7 enforcement) |
 | **Section 20: TrueForge Agent** | `GET /api/v1/agents/{id}` | Model: `google-gemini/gemini-3-1-flash-lite`, port 8790 |
 

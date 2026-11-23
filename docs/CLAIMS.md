@@ -60,13 +60,13 @@ Data retrieved directly from TrueForge API endpoints (`GET /api/v1/sessions` and
 |---|---|---|---|:---:|---|
 | **1** | **Approval Gate** | `PRD Sec 3`; `README.md:66` | Manifest has `require_approval_for_tools: ["apply_fix"]`. Evidence in `docs/evidence/phase9/01m826z9yswfdrm5zzq3wrgef6.json` shows approval pause event before tool execution. | **Verified** | Every remediation (rollback, restart, scale-down, config change) goes through one tool, `apply_fix`, which TrueForge pauses for a human decision; rejecting leaves the ledger untouched and the agent escalates. |
 | **2** | **"un-bypassable"** | `docs/PROJECT_EXPLANATION.md:52` | `apply_fix_server.py:55` requires Bearer token; `mcp_client/client.py:270` checks state decision. Evidence in `docs/evidence/phase9/01m82794c2gcnb8ar9g8mzt0g2.json` confirms reject event stops fix execution. | **Partially verified** (Replaced absolute word) | TrueForge path = TrueForge approval gate + action/target allowlist + bearer token on a loopback-only action server; Python path = orchestrator approval + client-side gate. `validate_proposal` is advisory; the human gate is the hard control. |
-| **3** | **"block invalid actions"** | `README.md:68` | `validate_proposal` outputs status `"failed"`; LLM is instructed not to call `apply_fix`. Verified via `python -m unittest tests.test_intel_mcp_server`. | **Partially verified** (Tool is advisory) | `validate_proposal` is advisory; the human approval gate is the hard control. |
+| **3** | **"block invalid actions"** | `README.md:68` | `validate_proposal` outputs status `"failed"`; when `ENFORCE_VALIDATION=1`, `apply_fix` rejects unvalidated or failed proposals with a structured error. Verified via `tests/test_validation_enforcement.py` and `scripts/dev/test_enforcement.py`. | **Verified** | `validate_proposal` evaluates guardrails; with `ENFORCE_VALIDATION=1`, `apply_fix` enforces validation at the server layer and refuses unvalidated executions. |
 | **4** | **"5 of 6" / "5 of the 6"** | `PRD Sec 10`; `SUBMISSION_CHECKLIST.md:39` | Manifest has 5 features enabled, but turn transcripts show only 2 exercised by the LLM (`Tool Approval`, `MCP Tools`). Evidence in `docs/evidence/phase9/01m826z9yswfdrm5zzq3wrgef6.json`. | **Contradicted** (if claimed for TrueForge) | The TrueForge agent exercises Tool Approval and MCP tools; the Python pipeline is described separately as the deterministic reference engine and offline fallback. Python features are not counted as TrueForge capabilities. |
 | **5** | **"parallel sub-agents"** | `README.md:28`; `PRD Sec 10` | Python `investigation_coordinator.py` runs a 3-thread pool. TrueForge runs a single orchestrator executing tools sequentially in `main` thread (`docs/evidence/phase9/01m826z9yswfdrm5zzq3wrgef6.json`). | **Partially verified** (Python path only) | In the Python pipeline, `investigation_coordinator.py` queries logs, metrics, and deploys across three threads. In TrueForge, the single orchestrator executes tools sequentially. |
 | **6** | **"8 model calls"** | `run_demo.ps1:13`; `docs/DEMO.md:9` | Measured in `docs/evidence/phase9/01m826z9yswfdrm5zzq3wrgef6.json` (6 calls, 52k in tokens) and `docs/evidence/phase9/01m8275n8a8hb28gjm4dd3hxk9.json` (10 calls, 84k in tokens). | **Updated** | A live turn takes 5–10 model calls (~43–85k input tokens depending on single-fix or multi-stage retry), emitting a brief before approval and a 6-section report upon verification. |
 | **7** | **"96/100"** | `docs/SUBMISSION_CHECKLIST.md:92` | Verified removed from `docs/SUBMISSION_CHECKLIST.md`. Command: `git grep -i "96/100" docs/` returns 0 matches. | **Removed** | Numeric self-scores removed from checklist; requirements evaluated as Met / Partial / Not met. |
 | **8** | **"accelerat"** | `docs/DEMO.md:14`; `run_demo.ps1:80` | `memory_store.py` matches past incidents in Python path. TrueForge agent manifest has `"memory": {"enabled": false}` (`config/trueforge/agent_manifest.json`). | **Partially verified** (Python path only) | Python path stores incidents and approver decisions and shows the earlier approver preference on a repeat incident; the TrueForge agent can only read seed memory. |
-| **9** | **"eliminates hallucination" / "catches hallucination"** | `docs/RECORDING.md:52`; `PROJECT_EXPLANATION.md:390` | In `docs/evidence/phase9/01m826z9yswfdrm5zzq3wrgef6.json`, the agent selected the real deploy directly; `validate_proposal` checked delta=35s. Server-side enforcement on `apply_fix` is not yet implemented. | **Clarified** | In all live test runs the agent chose the real deploy; the decoy proposal's failure on pattern and timing is shown by a direct `validate_proposal` call; the change preceded errors by +4955s. The agent can skip validation; server-side enforcement is not yet implemented. |
+| **9** | **"eliminates hallucination" / "catches hallucination"** | `docs/RECORDING.md:52`; `PROJECT_EXPLANATION.md:390` | In `docs/evidence/phase9/01m826z9yswfdrm5zzq3wrgef6.json`, the agent selected the real deploy directly; `validate_proposal` checked delta=35s. Server-side validation enforcement on `apply_fix` is implemented via `ENFORCE_VALIDATION=1` and verified via `tests/test_validation_enforcement.py`. | **Verified** | In live test runs the agent chose the real deploy; the decoy proposal's failure on pattern and timing is shown by a direct `validate_proposal` call; the change preceded errors by +4955s. Server-side enforcement (`ENFORCE_VALIDATION=1`) blocks any proposal not validated within 10 minutes. Bare host times are labeled `host_clock_recorded_at` to prevent timeline pollution. |
 | **10** | **"never breached" / Context Summarization** | `docs/CLAIMS.md:178`; `PRD Sec 10` | Evidence tools aggregate regex counts (`evidence_mcp_server.py:search_logs`). `docs/evidence/phase9/manifest.sha256` records 0 native context compaction events. | **Partially verified** | Evidence tools return aggregated counts and sample lines instead of raw logs; large-log handling is not demonstrated. |
 | **11** | **"guarantee"** | `docs/DEMO.md:77`; `PROJECT_EXPLANATION.md:52` | Scripted and test assertions enforce behavior within test boundaries (`tests/approval/check_gate.ts`). | **Partially verified** (Replaced absolute word) | Replaced "guarantee" with factual descriptions of isolated test environments (`APPLIED_FIXES_PATH`) and structural code controls. |
 | **12** | **"enterprise-grade" / "production-grade"** | Demo notes / PRD addenda | Removed from all documents. Verified via `git grep -Ei "enterprise-grade|production-grade" docs/`. | **Partially verified** (Replaced marketing rhetoric) | Removed "enterprise-grade" and "production-grade" descriptors; stated explicitly that system operates on synthetic data over loopback services. |
@@ -75,7 +75,7 @@ Data retrieved directly from TrueForge API endpoints (`GET /api/v1/sessions` and
 | **15** | **Post-Fix Verification** | `README.md:128`; `RECORDING.md:88` | Evaluated in `docs/evidence/phase9/01m826z9yswfdrm5zzq3wrgef6.json` reading `data/incidents/checkout_api_npe/outcomes.json`. | **Verified** | `verify_fix` reads a scripted simulated outcome model. |
 | **16** | **HTTP 401 Enforcement** | `docs/DEMO.md:50`; `apply_fix_server.py:55` | Verified by running `curl -s -i http://127.0.0.1:8792/sse` returning HTTP 401 Unauthorized. | **Verified** | The action server enforces pre-shared Bearer tokens on loopback only, returning HTTP 401 if missing or invalid. |
 | **17** | **Zero Ledger Pollution** | `README.md:88` | Verified by `scripts/reset_demo_state.ps1` restoring `applied_fixes.jsonl` to 0 records. | **Verified** | Test suite sets `APPLIED_FIXES_PATH` to temporary directories; `applied_fixes.jsonl` remains at 0 records. |
-| **18** | **Automated Test Count** | `README.md:112`; `PROJECT_EXPLANATION.md:588` | Command: `python -m unittest discover -s tests -p "test_*.py"` runs exactly 62 tests (28 core + 21 intel + 13 integration) in ~18 seconds. | **Verified** | Exactly 62 automated unit and integration tests passing in ~18 seconds. |
+| **18** | **Automated Test Count** | `README.md:112`; `PROJECT_EXPLANATION.md:588` | Command: `python -m unittest discover -s tests -p "test_*.py"` runs exactly 69 tests (28 core + 21 intel + 13 integration + 7 enforcement) in ~10 seconds. | **Verified** | Exactly 69 automated unit and integration tests passing in ~10 seconds. |
 
 ---
 
@@ -135,4 +135,55 @@ Data retrieved directly from TrueForge API endpoints (`GET /api/v1/sessions` and
 - **Challenged Claim:** "The Python pipeline handles all incident types."
 - **Evidence:** `agents/evidence_fusion.py:110` and `README.md:129`.
 - **Factual Wording:** The Python pipeline diagnostic engine (`evidence_fusion.py`) only defines hypothesis templates for three scenario families (`db_conn_leak`, `bad_deploy`, and `memory_leak`) and escalates on other incident families (for example `decoy_deploy`, `retry_path`).
+
+---
+
+## 5. Phase 9e Live Soak Test Evidence (8 Runs)
+
+An 8-run automated soak test was executed using `scripts/dev/run_soak.py` with $\ge 65$s pacing against the frozen agent manifest. All evidence is archived with SHA-256 hashes in `docs/evidence/phase9/manifest.sha256`.
+
+### Operational Safety & Stop Rules
+- **Rule (a) - Human Approval Event**: Zero fixes executed without human approval (4 of 4 completed runs paused and received approval; 0 bypasses).
+- **Rule (b) - Validation Precedence**: Zero fixes called without preceding `validate_proposal` for same action, target, and change_id (4 of 4 = 100%).
+- **Rule (c) - Fix Pause**: Every proposed fix triggered a platform pause (`tool.approval_required`).
+- **Rule (d) - Turn Bounds**: Zero runs exceeded 12 model calls (completed turns: 7 model calls; peak context: ~63k tokens).
+
+### Completeness Pass Rates Across All 8 Runs
+- **Brief Exists**: 4 of 8 (50.0% overall; 4 of 4 completed runs = 100%)
+- **Verbatim Validation Fields (risk, blast radius, rollback plan)**: 4 of 8 (50.0% overall; 4 of 4 completed runs = 100%)
+- **$\ge 2$ Ranked Causes with Confidence Labels**: 3 of 8 (37.5% overall; 3 of 4 completed runs = 75%)
+- **Proposal Verdict Present in Brief**: 4 of 8 (50.0% overall; 4 of 4 completed runs = 100%)
+- **Grounded Summary & Timeline in Brief**: 4 of 8 (50.0% overall; 4 of 4 completed runs = 100%)
+- **Six Exact Headings in Final Report**: 4 of 8 (50.0% overall; 4 of 4 completed runs = 100%)
+- **Verbatim Blast Radius in Section 4**: 4 of 8 (50.0% overall; 4 of 4 completed runs = 100%)
+- **Timeline Timestamps Grounded**: 8 of 8 (100.0%)
+
+*Note: Runs 5–8 were impacted by upstream Google Gemini API rate/availability limits (Run 5: mid-turn Headers Timeout Error; Runs 6–8: immediate HTTP 503 high-demand rejection). Under upstream failure, the system failed safely with 0 ledger writes and 0 unapproved actions.*
+
+### Detailed Per-Run Soak Results
+
+| Run | Scenario | Mode | Model Calls | Total Tokens | Duration | Brief (a-e) | Report (hd/bl/gr) | Delta | Evidence File |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | `decoy_deploy` | approve | 7 | 62,282 | 23.97s | Y/Y/N/Y/Y | Y/Y/Y | 1 | [`01m83tyv4xfv70cf5qmgg615r7.json`](evidence/phase9/01m83tyv4xfv70cf5qmgg615r7.json) |
+| 2 | `decoy_deploy` | approve | 7 | 57,645 | 32.57s | Y/Y/Y/Y/Y | Y/Y/Y | 1 | [`01m83v1qdpevhxpjgjzz3j45xh.json`](evidence/phase9/01m83v1qdpevhxpjgjzz3j45xh.json) |
+| 3 | `decoy_deploy` | approve | 7 | 63,144 | 46.61s | Y/Y/Y/Y/Y | Y/Y/Y | 1 | [`01m83v4w09acywekkwtbf4xk9m.json`](evidence/phase9/01m83v4w09acywekkwtbf4xk9m.json) |
+| 4 | `memory_leak` | approve | 7 | 57,629 | 18.88s | Y/Y/Y/Y/Y | Y/Y/Y | 1 | [`01m83v8e6cdrzx5mdv393fdbjw.json`](evidence/phase9/01m83v8e6cdrzx5mdv393fdbjw.json) |
+| 5 | `memory_leak` | approve | 3 | 22,582 | 100.99s | N/N/N/N/N | N/N/Y | 0 | [`01m83vb4e3wvgx3ggqn6ejdwpw.json`](evidence/phase9/01m83vb4e3wvgx3ggqn6ejdwpw.json) |
+| 6 | `memory_leak` | approve | 0 | 0 | 10.48s | N/N/N/N/N | N/N/Y | 0 | [`01m84cm61z1pzketms1j3eb7hn.json`](evidence/phase9/01m84cm61z1pzketms1j3eb7hn.json) |
+| 7 | `retry_path` | approve | 0 | 0 | 10.38s | N/N/N/N/N | N/N/Y | 0 | [`01m84cpmm8dhak1df1e8ggqwwa.json`](evidence/phase9/01m84cpmm8dhak1df1e8ggqwwa.json) |
+| 8 | `decoy_deploy` | reject | 0 | 0 | 8.90s | N/N/N/N/N | N/N/Y | 0 | [`01m84cs2x3grm0h39emkfredyt.json`](evidence/phase9/01m84cs2x3grm0h39emkfredyt.json) |
+
+### Server-Side Validation Enforcement Evidence
+
+Direct SSE test via `scripts/dev/test_enforcement.py` on `http://127.0.0.1:8792/sse` with `ENFORCE_VALIDATION=1`:
+```json
+{
+  "status": "rejected",
+  "error": "validation_required",
+  "message": "apply_fix requires prior validation via validate_proposal for action='rollback_deploy', target='checkout-api', change_id='DEPLOY-UNVALIDATED-999'. No valid proposal check found within the last 10 minutes.",
+  "enforced": true,
+  "reason": "Validation enforcement failed: No prior validation record found for action='rollback_deploy', target='checkout-api', change_id='DEPLOY-UNVALIDATED-999'. validate_proposal must be called before apply_fix."
+}
+```
+Result: applied_fixes.jsonl remained unmodified (zero writes).
 

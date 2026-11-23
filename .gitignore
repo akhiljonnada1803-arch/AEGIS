@@ -4,6 +4,7 @@
 
 # Local state ledgers and caches
 applied_fixes.jsonl
+validations.jsonl
 mcp_audit.jsonl
 .last_live_turn
 memory/memory.json

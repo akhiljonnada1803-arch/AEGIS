@@ -455,5 +455,18 @@
   },
   "all_report_sections_present": false,
   "ledger_delta": 0,
-  "turn_status": "done"
+  "turn_status": "done",
+  "completeness_checks": {
+    "brief_exists": true,
+    "brief_verbatim_validation": true,
+    "brief_ranked_causes": true,
+    "brief_verdict": true,
+    "brief_summary_and_timeline_grounded": true,
+    "is_escalation": true,
+    "report_six_exact_headings": false,
+    "report_verbatim_blast_radius": false,
+    "report_timeline_grounded": true,
+    "overall_brief_passed": true,
+    "overall_report_passed": true
+  }
 }

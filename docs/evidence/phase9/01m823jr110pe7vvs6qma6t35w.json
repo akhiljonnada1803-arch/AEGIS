@@ -492,5 +492,18 @@
   "all_report_sections_present": false,
   "ledger_delta": 0,
   "turn_status": "done",
-  "run_label": "9b-Run4 (decoy_deploy reject)"
+  "run_label": "9b-Run4 (decoy_deploy reject)",
+  "completeness_checks": {
+    "brief_exists": false,
+    "brief_verbatim_validation": false,
+    "brief_ranked_causes": false,
+    "brief_verdict": false,
+    "brief_summary_and_timeline_grounded": false,
+    "is_escalation": true,
+    "report_six_exact_headings": false,
+    "report_verbatim_blast_radius": false,
+    "report_timeline_grounded": true,
+    "overall_brief_passed": false,
+    "overall_report_passed": true
+  }
 }

@@ -101,10 +101,15 @@ $actionsToken = $env:ACTIONS_MCP_TOKEN
 $intelToken = $env:INTEL_MCP_TOKEN
 if (-not $intelToken) { $intelToken = $actionsToken }
 
+$env:ENFORCE_VALIDATION = "1"
+if (-not $env:VALIDATIONS_PATH) {
+    $env:VALIDATIONS_PATH = Join-Path $RootDir "validations.jsonl"
+}
+
 if ($actionsToken) {
-    wsl --cd "$RootDir" bash -c "export ACTIONS_MCP_TOKEN='$actionsToken'; export INTEL_MCP_TOKEN='$intelToken'; bash start_mcp.sh"
+    wsl --cd "$RootDir" bash -c "export ACTIONS_MCP_TOKEN='$actionsToken'; export INTEL_MCP_TOKEN='$intelToken'; export ENFORCE_VALIDATION='1'; export VALIDATIONS_PATH='validations.jsonl'; bash start_mcp.sh"
 } else {
-    wsl --cd "$RootDir" bash start_mcp.sh
+    wsl --cd "$RootDir" bash -c "export ENFORCE_VALIDATION='1'; export VALIDATIONS_PATH='validations.jsonl'; bash start_mcp.sh"
 }
 
 Start-Sleep -Seconds 2

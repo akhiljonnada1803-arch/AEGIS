@@ -90,6 +90,10 @@ Write-Host "====================================================================
 
 # 1. Start MCP Servers (Kill stale processes & launch clean daemons)
 Write-Host "`n[1/3] Terminating any stale MCP processes and starting fresh daemons..." -ForegroundColor Yellow
+$env:ENFORCE_VALIDATION = "1"
+if (-not $env:VALIDATIONS_PATH) {
+    $env:VALIDATIONS_PATH = Join-Path $RootDir "validations.jsonl"
+}
 & (Join-Path $RootDir "start_mcp_servers.ps1")
 
 # 2. Verify MCP Server Ports

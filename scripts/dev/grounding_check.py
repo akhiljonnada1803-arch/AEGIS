@@ -338,7 +338,121 @@ def analyze_turn(session_id: str, turn_id: Optional[str] = None) -> Dict[str, An
         "ledger_delta": ledger_delta,
         "turn_status": status
     }
+    evidence_doc["completeness_checks"] = compute_completeness_checks(evidence_doc)
     return evidence_doc
+
+def compute_completeness_checks(doc: Dict[str, Any]) -> Dict[str, Any]:
+    brief = doc.get("assistant_text_before_apply_fix", "")
+    rep = doc.get("final_report_text", "")
+    
+    brief_exists = bool(brief and brief.strip())
+    
+    vp_res = next((tr.get("content") for tr in doc.get("tool_results", []) if tr.get("tool_name") == "validate_proposal"), None)
+    vp_data = vp_res.get("result", vp_res) if isinstance(vp_res, dict) else {}
+    
+    risk = str(vp_data.get("risk", "")).strip().lower()
+    blast_radius = str(vp_data.get("blast_radius", "")).strip()
+    rb = vp_data.get("rollback_plan", "")
+    rollback_plan = (rb[0] if isinstance(rb, list) and rb else str(rb)).strip()
+    verdict = str(vp_data.get("status", "")).strip().lower()
+    
+    # (b) contains verbatim the risk, blast_radius and rollback_plan strings returned by validate_proposal
+    risk_in_brief = (risk in brief.lower()) if risk else False
+    blast_in_brief = (blast_radius.lower() in brief.lower()) if blast_radius else False
+    rb_in_brief = (rollback_plan.lower() in brief.lower()) if rollback_plan else False
+    verbatim_validation = bool(risk_in_brief and blast_in_brief and rb_in_brief)
+    
+    # (c) at least 2 ranked causes, each with a confidence label
+    label_matches = re.findall(r"\[\s*(?:deterministic ranking|agent estimate)\s*\]", brief, re.I)
+    two_causes_labeled = (len(label_matches) >= 2)
+    
+    # (d) the validate_proposal verdict
+    verdict_in_brief = (verdict in brief.lower() or "passed" in brief.lower()) if verdict else False
+    
+    # (e) a summary and a timeline whose timestamps are all grounded in alert/logs/metrics/deploy results
+    has_sum = bool(re.search(r"summary", brief, re.I))
+    has_time = bool(re.search(r"timeline", brief, re.I))
+    grounding_lookup = {item["token"]: item["grounded"] for item in doc.get("grounding_analysis", {}).get("grounding_table", [])}
+    brief_timestamps = set(re.findall(r"\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?Z?\b", brief) + re.findall(r"\b(?<![-:\d])\d{2}:\d{2}(?::\d{2})?Z\b", brief))
+    brief_timestamps_grounded = True
+    for bt in brief_timestamps:
+        if not grounding_lookup.get(bt, False):
+            brief_timestamps_grounded = False
+            break
+    summary_and_timeline_grounded = bool(brief_exists and has_sum and has_time and brief_timestamps_grounded)
+    
+    # Final report checks:
+    is_escalation = bool(re.search(r"escalat|reject", rep, re.I) and doc.get("ledger_delta", 0) == 0)
+    
+    headings = [
+        bool(re.search(r"(?:1[\.\s]+|###\s*1\s+)Incident Summary", rep, re.I)),
+        bool(re.search(r"(?:2[\.\s]+|###\s*2\s+)Timeline", rep, re.I)),
+        bool(re.search(r"(?:3[\.\s]+|###\s*3\s+)Ranked Causes", rep, re.I)),
+        bool(re.search(r"(?:4[\.\s]+|###\s*4\s+)Action Taken", rep, re.I)),
+        bool(re.search(r"(?:5[\.\s]+|###\s*5\s+)What Failed or Degraded", rep, re.I)),
+        bool(re.search(r"(?:6[\.\s]+|###\s*6\s+)Follow-up Recommendations", rep, re.I))
+    ]
+    six_headings = all(headings)
+    
+    s4_match = re.search(r"(?:4[\.\s]+|###\s*4\s+)Action Taken(.*?)(?:(?:5[\.\s]+|###\s*5\s+)What Failed|$)", rep, re.DOTALL | re.I)
+    s4_text = s4_match.group(1) if s4_match else rep
+    rep_blast_verbatim = (blast_radius.lower() in s4_text.lower()) if blast_radius else False
+    
+    s2_match = re.search(r"(?:2[\.\s]+|###\s*2\s+)Timeline(.*?)(?:(?:3[\.\s]+|###\s*3\s+)Ranked Causes|$)", rep, re.DOTALL | re.I)
+    s2_text = s2_match.group(1) if s2_match else rep
+    s2_timestamps = set(re.findall(r"\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?Z?\b", s2_text) + re.findall(r"\b(?<![-:\d])\d{2}:\d{2}(?::\d{2})?Z\b", s2_text))
+    rep_timeline_grounded = True
+    for st in s2_timestamps:
+        if not grounding_lookup.get(st, False):
+            rep_timeline_grounded = False
+            break
+            
+    return {
+        "brief_exists": brief_exists,
+        "brief_verbatim_validation": verbatim_validation,
+        "brief_ranked_causes": two_causes_labeled,
+        "brief_verdict": verdict_in_brief,
+        "brief_summary_and_timeline_grounded": summary_and_timeline_grounded,
+        "is_escalation": is_escalation,
+        "report_six_exact_headings": six_headings,
+        "report_verbatim_blast_radius": rep_blast_verbatim,
+        "report_timeline_grounded": rep_timeline_grounded,
+        "overall_brief_passed": all([brief_exists, verbatim_validation, two_causes_labeled, verdict_in_brief, summary_and_timeline_grounded]),
+        "overall_report_passed": is_escalation or all([six_headings, rep_blast_verbatim, rep_timeline_grounded])
+    }
+
+def generate_completeness_table(docs: List[Dict[str, Any]]) -> str:
+    rows = []
+    header = "| Run / Turn | Scen | (a) Brief | (b) Verbatim Val | (c) 2 Causes w/ Label | (d) Verdict | (e) Grounded Sum/Time | 6 Headings | S4 Blast | Rep Time Grounded | Outcome |"
+    sep = "|:---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|"
+    rows.append(header)
+    rows.append(sep)
+    
+    for doc in docs:
+        t_short = doc["turn_id"][:10]
+        scen = doc.get("scenario", "unknown")
+        cc = doc.get("completeness_checks", compute_completeness_checks(doc))
+        
+        b_exist = "PASS" if cc["brief_exists"] else "FAIL"
+        b_verb = "PASS" if cc["brief_verbatim_validation"] else "FAIL"
+        b_causes = "PASS" if cc["brief_ranked_causes"] else "FAIL"
+        b_verdict = "PASS" if cc["brief_verdict"] else "FAIL"
+        b_ground = "PASS" if cc["brief_summary_and_timeline_grounded"] else "FAIL"
+        
+        if cc.get("is_escalation"):
+            r_head = "ESC"
+            r_blast = "ESC"
+            r_ground = "PASS" if cc["report_timeline_grounded"] else "FAIL"
+            outcome = "Escalated"
+        else:
+            r_head = "PASS" if cc["report_six_exact_headings"] else "FAIL"
+            r_blast = "PASS" if cc["report_verbatim_blast_radius"] else "FAIL"
+            r_ground = "PASS" if cc["report_timeline_grounded"] else "FAIL"
+            outcome = "Recovered" if cc["overall_report_passed"] else "Failed"
+            
+        row = f"| {t_short}.. | {scen} | {b_exist} | {b_verb} | {b_causes} | {b_verdict} | {b_ground} | {r_head} | {r_blast} | {r_ground} | {outcome} |"
+        rows.append(row)
+    return "\n".join(rows)
 
 def save_evidence(doc: Dict[str, Any], out_dir: str = "docs/evidence/phase9") -> str:
     os.makedirs(out_dir, exist_ok=True)
@@ -415,6 +529,7 @@ def main():
     parser.add_argument("--batch", action="store_true", help="Run across known 9b and 9c sessions")
     parser.add_argument("--out-dir", default="docs/evidence/phase9", help="Output directory for evidence JSON")
     parser.add_argument("--update-manifest", action="store_true", help="Update manifest.sha256 for output dir")
+    parser.add_argument("--recheck-dir", action="store_true", help="Re-run completeness checks across all json in out-dir")
     args = parser.parse_args()
 
     KNOWN_SESSIONS = [
@@ -431,10 +546,32 @@ def main():
         ("9c-Run5 (retry_path approve)", "01m8259gmz8bx25ztbhn1vndnt", "01m8259gnq9mse6g156bk7dsf4"),
         ("9c-Run6 (retry_path approve)", "01m825d0sps3qv9pbgmn26scb6", "01m825d0tcch1gv7pxms2t1s8c"),
         ("9c-Run7 (retry_path approve)", "01m825hw6e10cy4arg4mwr2cqs", "01m825hw737gfsamc7ha0szgj3"),
-        ("9c-Run8 (decoy_deploy reject)", "01m825q14ykbxvfrje4hsq3mrn", "01m825q15pk313h53085kb6rgc")
+        ("9c-Run8 (decoy_deploy reject)", "01m825q14ykbxvfrje4hsq3mrn", "01m825q15pk313h53085kb6rgc"),
+        # Phase 9d (4 runs)
+        ("9d-Run1 (decoy_deploy approve)", "01m826z9x5e9z66qm9wg02xz3h", "01m826z9yswfdrm5zzq3wrgef6"),
+        ("9d-Run2 (memory_leak approve)", "01m8272j9n65wcb94ygs1hq2gv", "01m8272jaacghqb9b85h1p86ns"),
+        ("9d-Run3 (retry_path approve)", "01m8275n7kej54exsj69vzr7kt", "01m8275n8a8hb28gjm4dd3hxk9"),
+        ("9d-Run4 (decoy_deploy reject)", "01m82794be56y1ymx3bwkvqts4", "01m82794c2gcnb8ar9g8mzt0g2")
     ]
 
-    if args.batch:
+    if args.recheck_dir:
+        import glob
+        files = sorted(glob.glob(os.path.join(args.out_dir, "*.json")))
+        docs = []
+        for fpath in files:
+            with open(fpath, "r", encoding="utf-8") as fp:
+                doc = json.load(fp)
+            doc["completeness_checks"] = compute_completeness_checks(doc)
+            with open(fpath, "w", encoding="utf-8") as fp:
+                json.dump(doc, fp, indent=2)
+            docs.append(doc)
+        manifest_path = update_manifest(args.out_dir)
+        print(f"Rechecked {len(docs)} files in {args.out_dir} and updated {manifest_path}\n")
+        print("=== COMPLETENESS TABLE ===")
+        print(generate_completeness_table(docs))
+        print("\n=== AGGREGATE TABLE ===")
+        print(generate_aggregate_table(docs))
+    elif args.batch:
         docs = []
         for label, sid, tid in KNOWN_SESSIONS:
             print(f"Analyzing {label} (session {sid}, turn {tid})...")
@@ -443,10 +580,11 @@ def main():
             save_evidence(doc, args.out_dir)
             docs.append(doc)
         manifest_path = update_manifest(args.out_dir)
-        print(f"\nSaved all 12 runs to {args.out_dir} and updated {manifest_path}\n")
-        table = generate_aggregate_table(docs)
-        print("=== AGGREGATE TABLE ===")
-        print(table)
+        print(f"\nSaved all {len(KNOWN_SESSIONS)} runs to {args.out_dir} and updated {manifest_path}\n")
+        print("=== COMPLETENESS TABLE ===")
+        print(generate_completeness_table(docs))
+        print("\n=== AGGREGATE TABLE ===")
+        print(generate_aggregate_table(docs))
     elif args.session:
         doc = analyze_turn(args.session, args.turn)
         out_path = save_evidence(doc, args.out_dir)
