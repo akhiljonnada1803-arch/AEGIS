@@ -29,6 +29,7 @@ $BackupsDir = Join-Path $RootDir "data\backups"
 $MemoryFile = Join-Path $RootDir "memory\memory.json"
 $BaselineMemory = Join-Path $RootDir "memory\baseline_memory.json"
 $FixesFile = Join-Path $RootDir "applied_fixes.jsonl"
+$ValidationsFile = Join-Path $RootDir "validations.jsonl"
 $IncidentsDir = Join-Path $RootDir "data\incidents"
 
 Write-Host "====================================================================" -ForegroundColor Cyan
@@ -66,6 +67,21 @@ if (Test-Path $FixesFile) {
         Copy-Item -Path $FixesFile -Destination $FixesBackup -Force
         Clear-Content -Path $FixesFile -Force
         Write-Host "✅ [ARCHIVE] Archived $Count fixes to $FixesBackup and reset applied_fixes.jsonl" -ForegroundColor Green
+    }
+}
+
+# 2b. Archive and reset validations.jsonl
+if (Test-Path $ValidationsFile) {
+    $ValCount = (Get-Content -Path $ValidationsFile -ErrorAction SilentlyContinue).Count
+    $ValBackup = Join-Path $BackupsDir "validations_archive_$Timestamp.jsonl"
+    if ($DryRun) {
+        Write-Host "[DRY RUN] Would archive $ValCount validation records -> $ValBackup" -ForegroundColor Yellow
+        Write-Host "[DRY RUN] Would reset $ValidationsFile to 0 lines" -ForegroundColor Yellow
+    }
+    else {
+        Copy-Item -Path $ValidationsFile -Destination $ValBackup -Force
+        Clear-Content -Path $ValidationsFile -Force
+        Write-Host "✅ [ARCHIVE] Archived $ValCount validation records to $ValBackup and reset validations.jsonl" -ForegroundColor Green
     }
 }
 

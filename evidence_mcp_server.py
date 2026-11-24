@@ -44,6 +44,18 @@ def _resolve_incident_path(incident_identifier: str) -> Tuple[Optional[Path], Op
     if not ident:
         return None, "Empty incident identifier provided."
 
+    # Prevent directory traversal
+    if ".." in ident:
+        return None, f"Security violation: path traversal rejected for identifier '{ident}'."
+    try:
+        if not Path(ident).is_absolute():
+            resolved_data_dir = DATA_DIR.resolve()
+            candidate = (DATA_DIR / ident).resolve()
+            if not candidate.is_relative_to(resolved_data_dir):
+                return None, f"Security violation: path traversal rejected for identifier '{ident}'."
+    except (ValueError, Exception):
+        return None, f"Security violation: path traversal rejected for identifier '{ident}'."
+
     # 1. Direct directory match (e.g. "db_conn_leak", "bad_deploy", "memory_leak")
     direct = DATA_DIR / ident
     if direct.is_dir() and (direct / "alert.json").exists():

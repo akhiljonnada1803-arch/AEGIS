@@ -66,5 +66,10 @@
   },
   "run_label": "Soak-Run 6 (memory_leak approve)",
   "decision_mode": "approve",
-  "duration_s": 10.48
+  "duration_s": 10.48,
+  "claims_of_absence": {
+    "has_unsupported_claim_of_absence": false,
+    "suspect_changes_found": [],
+    "flagged_claims": []
+  }
 }

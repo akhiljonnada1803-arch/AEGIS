@@ -96,7 +96,9 @@ class MemoryStore:
             records.append(record)
 
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(records, indent=2), encoding="utf-8")
+        tmp_file = self.path.with_name(f"{self.path.name}.tmp")
+        tmp_file.write_text(json.dumps(records, indent=2), encoding="utf-8")
+        tmp_file.replace(self.path)
 
     def load_all(self) -> List[Dict[str, Any]]:
         """Return all records from memory, or [] if empty/missing."""
@@ -114,4 +116,6 @@ class MemoryStore:
     def clear(self) -> None:
         """Clears memory storage (useful for isolated tests)."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text("[]", encoding="utf-8")
+        tmp_file = self.path.with_name(f"{self.path.name}.tmp")
+        tmp_file.write_text("[]", encoding="utf-8")
+        tmp_file.replace(self.path)

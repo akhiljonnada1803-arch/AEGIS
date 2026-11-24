@@ -287,6 +287,16 @@ class TestIncidentIntelServer(unittest.TestCase):
         self.assertFalse(res_win.get("success"))
         self.assertIn("Path traversal rejected", res_win.get("error", ""))
 
+    def test_resolve_incident_path_traversal(self):
+        from evidence_mcp_server import _resolve_incident_path, search_logs
+        p, err = _resolve_incident_path("../../etc/passwd")
+        self.assertIsNone(p)
+        self.assertIn("Security violation", str(err))
+
+        res = search_logs("../../Windows/System32")
+        self.assertFalse(res.get("success"))
+        self.assertIn("Security violation", str(res.get("error")))
+
     def test_get_runbook_unknown(self):
         res = get_runbook("completely_unknown_pattern_12345")
         self.assertFalse(res.get("success"))

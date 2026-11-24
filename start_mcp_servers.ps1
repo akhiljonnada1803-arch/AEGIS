@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   start_mcp_servers.ps1 - Starts the Incident Response MCP Servers for TrueForge.
 .DESCRIPTION
@@ -105,11 +105,14 @@ $env:ENFORCE_VALIDATION = "1"
 if (-not $env:VALIDATIONS_PATH) {
     $env:VALIDATIONS_PATH = Join-Path $RootDir "validations.jsonl"
 }
+if (-not $env:APPLIED_FIXES_PATH) {
+    $env:APPLIED_FIXES_PATH = Join-Path $RootDir "applied_fixes.jsonl"
+}
 
 if ($actionsToken) {
-    wsl --cd "$RootDir" bash -c "export ACTIONS_MCP_TOKEN='$actionsToken'; export INTEL_MCP_TOKEN='$intelToken'; export ENFORCE_VALIDATION='1'; export VALIDATIONS_PATH='validations.jsonl'; bash start_mcp.sh"
+    wsl --cd "$RootDir" bash -c "export ACTIONS_MCP_TOKEN='$actionsToken'; export INTEL_MCP_TOKEN='$intelToken'; export ENFORCE_VALIDATION='1'; export VALIDATIONS_PATH='validations.jsonl'; export APPLIED_FIXES_PATH='applied_fixes.jsonl'; bash start_mcp.sh"
 } else {
-    wsl --cd "$RootDir" bash -c "export ENFORCE_VALIDATION='1'; export VALIDATIONS_PATH='validations.jsonl'; bash start_mcp.sh"
+    wsl --cd "$RootDir" bash -c "export ENFORCE_VALIDATION='1'; export VALIDATIONS_PATH='validations.jsonl'; export APPLIED_FIXES_PATH='applied_fixes.jsonl'; bash start_mcp.sh"
 }
 
 Start-Sleep -Seconds 2

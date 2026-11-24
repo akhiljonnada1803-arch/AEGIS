@@ -189,10 +189,5 @@ if __name__ == "__main__":
             anyio.run(server.serve)
         else:
             mcp.run(transport="sse", host=host, port=port)
-    elif transport in ("streamable-http", "--streamable-http"):
-        port = int(sys.argv[2]) if len(sys.argv) > 2 else 8792
-        host = "127.0.0.1"
-        print(f"Starting apply_fix_server on {host}:{port} via streamable-http...", flush=True)
-        mcp.run(transport="streamable-http", host=host, port=port)
     else:
         mcp.run(transport="stdio")

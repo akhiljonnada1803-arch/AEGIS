@@ -505,5 +505,13 @@
     "report_timeline_grounded": true,
     "overall_brief_passed": true,
     "overall_report_passed": true
+  },
+  "claims_of_absence": {
+    "has_unsupported_claim_of_absence": false,
+    "suspect_changes_found": [
+      "CFG-218",
+      "DEPLOY-092"
+    ],
+    "flagged_claims": []
   }
 }

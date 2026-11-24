@@ -134,6 +134,23 @@ class TestValidationEnforcement(unittest.TestCase):
         self.assertIn("stale", fix_res.get("reason", ""))
         self.assertFalse(self.fixes_path.exists())
 
+    def test_refusal_for_different_action(self):
+        """When ENFORCE_VALIDATION=1 and validation was for action A, apply_fix for action B refuses."""
+        os.environ["ENFORCE_VALIDATION"] = "1"
+        # Validate rollback_deploy
+        validate_proposal(
+            incident_id="decoy_deploy",
+            action="rollback_deploy",
+            target="checkout-api",
+            change_id="DEPLOY-092",
+        )
+
+        # Attempt to apply restart_service
+        fix_res = apply_fix(action="restart_service", target="checkout-api", change_id="DEPLOY-092")
+        self.assertEqual(fix_res["status"], "rejected")
+        self.assertIn("No prior validation record", fix_res.get("reason", ""))
+        self.assertFalse(self.fixes_path.exists())
+
     def test_refusal_for_different_change_id(self):
         """When ENFORCE_VALIDATION=1 and validation was for a different change_id, apply_fix refuses."""
         os.environ["ENFORCE_VALIDATION"] = "1"

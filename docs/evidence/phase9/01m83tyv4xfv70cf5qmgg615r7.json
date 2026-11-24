@@ -521,5 +521,22 @@
   },
   "run_label": "Soak-Run 1 (decoy_deploy approve)",
   "decision_mode": "approve",
-  "duration_s": 23.97
+  "duration_s": 23.97,
+  "claims_of_absence": {
+    "has_unsupported_claim_of_absence": true,
+    "suspect_changes_found": [
+      "CFG-218",
+      "DEPLOY-092"
+    ],
+    "flagged_claims": [
+      {
+        "sentence": "No other major configuration changes occurred in the window.",
+        "matched_pattern": "\\bno\\s+other\\b",
+        "conflicting_changes": [
+          "CFG-218",
+          "DEPLOY-092"
+        ]
+      }
+    ]
+  }
 }

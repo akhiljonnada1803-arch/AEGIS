@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   start_all.ps1 - Unified startup script for Incident Response Agent environment.
 .DESCRIPTION
@@ -93,6 +93,9 @@ Write-Host "`n[1/3] Terminating any stale MCP processes and starting fresh daemo
 $env:ENFORCE_VALIDATION = "1"
 if (-not $env:VALIDATIONS_PATH) {
     $env:VALIDATIONS_PATH = Join-Path $RootDir "validations.jsonl"
+}
+if (-not $env:APPLIED_FIXES_PATH) {
+    $env:APPLIED_FIXES_PATH = Join-Path $RootDir "applied_fixes.jsonl"
 }
 & (Join-Path $RootDir "start_mcp_servers.ps1")
 

@@ -66,5 +66,10 @@
   },
   "run_label": "Soak-Run 8 (decoy_deploy reject)",
   "decision_mode": "reject",
-  "duration_s": 8.9
+  "duration_s": 8.9,
+  "claims_of_absence": {
+    "has_unsupported_claim_of_absence": false,
+    "suspect_changes_found": [],
+    "flagged_claims": []
+  }
 }
