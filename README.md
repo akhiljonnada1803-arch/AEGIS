@@ -13,9 +13,24 @@ AEGIS is an automated incident response system that investigates alerts, queries
 
 `Alert Ingestion` $\rightarrow$ `Parallel Telemetry Gathering` $\rightarrow$ `Root Cause Analysis & Sandbox Guardrail` $\rightarrow$ `Human Approval Decision` $\rightarrow$ `Simulated Remediation & Post-Fix Verification`
 
-AEGIS provides two complementary execution paths:
-- **Python Reference Pipeline**: An offline, deterministic reference engine and test harness. It runs specialized analysts in parallel threads (`ThreadPoolExecutor`), scores and ranks candidate hypotheses across three known failure families, validates proposals via local sandbox subprocesses, and enforces an explicit human approval callback before dispatching actions.
-- **TrueForge Platform Agent**: An autonomous LLM-driven agent powered by `google-gemini/gemini-3-1-flash-lite`. It queries live tools over standard MCP (SSE), calls `validate_proposal` on the intelligence server as an advisory guardrail, and is suspended at runtime by TrueForge's native tool approval gate whenever `apply_fix` is invoked.
+AEGIS provides three integrated layers:
+- **Python Reference Pipeline**: An offline, deterministic reference engine and test harness. It runs specialized analysts in parallel threads (`ThreadPoolExecutor`), scores and ranks candidate hypotheses, validates proposals via local sandbox subprocesses, and enforces an explicit human approval callback before dispatching actions.
+- **TrueForge Platform Agent**: An autonomous LLM-driven agent powered by `google-gemini/gemini-3-1-flash-lite`. It queries live tools over standard MCP (SSE), calls `validate_proposal` on the intelligence server, and is suspended at runtime by TrueForge's native tool approval gate whenever `apply_fix` is invoked.
+- **Operations Command Center (Dashboard v2)**: A unified FastAPI gateway (`gateway/app.py` on port `8088`) serving a React + Vite + TypeScript + Zustand + React Three Fiber (2D/3D) command center with real-time SSE streaming (`Last-Event-ID` replay), incident stage visualization, server-enforced approval decisions, cost telemetry, and security status.
+
+---
+
+## AEGIS v2 Architecture: Privacy, Cost Intelligence & SOLID Modularity
+
+- **Privacy & Encryption (`security/`, `storage/`)**:
+  - `PrivacyGateway` (`DataClassifier`, `SecretDetector`, `PIIDetector`, `EvidenceSanitizer`, `OutboundDataPolicy`) classifies data (`PUBLIC`, `INTERNAL`, `CONFIDENTIAL`, `RESTRICTED`), redacts secrets/PII, enforces allowlists, and fails closed on policy violations.
+  - `KeyManager` & `EncryptionManager` provide `AES-256-GCM` envelope encryption (`KEK`/`DEK`), enforce key separation (`AEGIS_DATA_ENCRYPTION_KEY != APPROVAL_SIGNING_SECRET`), and support tamper-evident SHA-256 hash-chained records (`AuditChain`, `EncryptedRecordStore`).
+- **Cost Intelligence (`cost_intelligence/`)**:
+  - `PricingRegistry`, `CostTracker`, `BudgetController`, and deterministic-first `ModelRouter` track token/tool usage and escalate safely (`TIER_3_HUMAN_ESCALATION`) when budgets or LLM call caps are reached.
+- **SOLID & Protocol Interfaces (`core/interfaces/`, `gateway/services/`)**:
+  - Structural `Protocol` contracts (`MCPClientProtocol`, `MemoryRepositoryProtocol`, `CostRecorderProtocol`, `PrivacyGatewayProtocol`) decouple `IncidentOrchestrator` from concrete implementations.
+  - `TopologyProvider` and `DependencyHealthService` isolate topology, dependency health, and security status from `GatewayController`.
+  - Gateway endpoints: `/api/health`, `/api/topology`, `/api/incidents`, `/api/incidents/trigger`, `/api/approvals`, `/api/approvals/{id}/decision`, `/api/events`, `/api/memory`, `/api/ledger`, `/api/cost/summary`, `/api/cost/incidents/{id}`, `/api/security/status`.
 
 ---
 
@@ -160,7 +175,14 @@ Run the local pipeline without any LLM quota consumption or running servers:
 python main.py --incident db_conn_leak --demo
 ```
 
-### Step 4: Boot Local Services (For TrueForge / SSE Mode)
+### Step 4: Launch the AEGIS Operations Command Center (Port 8088)
+```powershell
+$env:ENFORCE_VALIDATION="1"
+python -m uvicorn gateway.app:app --host 127.0.0.1 --port 8088
+```
+Open `http://127.0.0.1:8088/` in your browser. (To develop the frontend with hot reload, run `npm run dev` inside `frontend/` on port `5173`.)
+
+### Step 5: Boot MCP + TrueForge Services (For TrueForge / SSE Mode)
 To launch all 3 MCP servers (8791, 8792, 8793) and TrueForge (8790):
 ```powershell
 powershell -ExecutionPolicy Bypass -File start_all.ps1
@@ -178,12 +200,21 @@ powershell -ExecutionPolicy Bypass -File scripts\demo\run_demo.ps1
 
 ## Running Verification Tests
 
-The repository includes a comprehensive 68-test automated suite covering orchestrator logic, intelligence tools, MCP client RBAC, and server-side validation enforcement:
+The repository includes **120 Python tests** (orchestrator lifecycle, MCP integration, adversarial security, approval bridge, FastAPI gateway/SSE, privacy/encryption, and cost routing) plus **5 Frontend Vitest tests**:
 
-```bash
-# Run all 68 Python unit & integration tests
+```powershell
+# Run all 120 Python unit, security, and gateway tests
+$env:ENFORCE_VALIDATION="1"
 python -m unittest discover -s tests -p "test_*.py"
 
+# Run frontend typecheck, production build, and 5 Vitest tests
+Set-Location frontend
+npx tsc --noEmit
+npm run build
+npx vitest run
+```
+
+```bash
 # Run automated TrueForge approval gate tests (requires running TrueForge on :8790)
 npx tsx tests/approval/check_gate.ts approve --auto --scenario decoy_deploy
 npx tsx tests/approval/check_gate.ts reject --auto --scenario decoy_deploy
