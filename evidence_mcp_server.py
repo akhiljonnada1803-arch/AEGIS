@@ -10,12 +10,16 @@ Exposes read-only tools for incident investigation:
 from __future__ import annotations
 
 import csv
+import hmac
 import json
+import os
 import re
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+from state import DEFAULT_INVESTIGATION_WINDOW_MINUTES, sanitize_evidence_text
 
 try:
     from mcp.server import MCPServer
@@ -143,7 +147,7 @@ def search_logs(incident_id: str, query: str = "", limit: int = 50) -> Dict[str,
             # Query match filtering
             if query_lower and query_lower in line_str.lower():
                 if len(sample_matches) < limit:
-                    sample_matches.append(line_str)
+                    sample_matches.append(sanitize_evidence_text(line_str))
 
             # Error pattern extraction
             if "[ERROR]" in line_str or "[WARN]" in line_str:
@@ -254,7 +258,7 @@ def query_metrics(
 def get_deploy_history(
     incident_id: str,
     service: str = "",
-    window_minutes: int = 240,
+    window_minutes: int = DEFAULT_INVESTIGATION_WINDOW_MINUTES,
 ) -> Dict[str, Any]:
     """Retrieve recent deployments and config changes for an incident within a time window.
     incident_id: The incident ID or directory name.
@@ -315,13 +319,55 @@ def get_deploy_history(
     }
 
 
+class BearerAuthMiddleware:
+    """Optional ASGI middleware enforcing Authorization: Bearer <token> when EVIDENCE_MCP_TOKEN is configured."""
+    def __init__(self, app: Any, token: str):
+        self.app = app
+        self.token = token.strip()
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "http":
+            headers = dict(scope.get("headers", []))
+            auth_header = headers.get(b"authorization", b"").decode("utf-8", errors="replace").strip()
+            expected = f"Bearer {self.token}" if self.token else ""
+            is_valid = bool(self.token and hmac.compare_digest(auth_header, expected))
+            if not is_valid:
+                body = json.dumps({"error": "Unauthorized: invalid or missing bearer token"}).encode("utf-8")
+                await send({
+                    "type": "http.response.start",
+                    "status": 401,
+                    "headers": [
+                        [b"content-type", b"application/json"],
+                        [b"content-length", str(len(body)).encode("ascii")],
+                    ],
+                })
+                await send({
+                    "type": "http.response.body",
+                    "body": body,
+                })
+                return
+        await self.app(scope, receive, send)
+
+
 if __name__ == "__main__":
     transport = sys.argv[1] if len(sys.argv) > 1 else "stdio"
+    token = os.environ.get("EVIDENCE_MCP_TOKEN", "").strip()
     if transport in ("sse", "--sse"):
         port = int(sys.argv[2]) if len(sys.argv) > 2 else 8791
         host = "127.0.0.1"
         print(f"Starting evidence_mcp_server on {host}:{port} via SSE...", flush=True)
-        mcp.run(transport="sse", host=host, port=port)
+        if token:
+            print("[AUTH] Bearer token protection enabled for incident-evidence SSE transport.", flush=True)
+            import anyio
+            import uvicorn
+
+            starlette_app = mcp.sse_app(host=host)
+            authed_app = BearerAuthMiddleware(starlette_app, token)
+            config = uvicorn.Config(authed_app, host=host, port=port, log_level="info")
+            server = uvicorn.Server(config)
+            anyio.run(server.serve)
+        else:
+            mcp.run(transport="sse", host=host, port=port)
     elif transport in ("streamable-http", "--streamable-http"):
         port = int(sys.argv[2]) if len(sys.argv) > 2 else 8791
         host = "127.0.0.1"

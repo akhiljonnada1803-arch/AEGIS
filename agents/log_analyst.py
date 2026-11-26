@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger("LogAnalyst")
 
 
 @dataclass
@@ -44,14 +47,15 @@ def analyze_logs(
                     total_errors=res.get("total_errors", 0),
                     success=True,
                 )
-            elif res.get("status") == "blocked":
+            elif res.get("status") in ("blocked", "timeout"):
                 return LogFindings(
                     success=False,
-                    failure_reason=res.get("error", "MCP tool blocked by security gate"),
+                    failure_reason=res.get("error", f"MCP tool {res.get('status')}"),
                 )
+            elif res.get("success") is False:
+                logger.warning(f"search_logs MCP returned error for '{target_id}': {res.get('error')}")
         except Exception as e:
-            # Fall back to file analysis on MCP client error
-            pass
+            logger.warning(f"search_logs MCP invocation failed for '{target_id}': {e}; falling back to local file")
 
     # 2. Local file analysis fallback
     path = Path(log_path)

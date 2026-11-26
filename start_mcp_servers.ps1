@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   start_mcp_servers.ps1 - Starts the Incident Response MCP Servers for TrueForge.
 .DESCRIPTION
@@ -99,9 +99,11 @@ Write-Host "[START] Launching Incident Intel Server (SSE on 127.0.0.1:8793)..." 
 # Launch using setsid in WSL to ensure direct loopback binding and daemon persistence for TrueForge
 $actionsToken = $env:ACTIONS_MCP_TOKEN
 $intelToken = $env:INTEL_MCP_TOKEN
-if (-not $intelToken) { $intelToken = $actionsToken }
+$approvalSecret = $env:APPROVAL_SIGNING_SECRET
 
 $env:ENFORCE_VALIDATION = "1"
+$env:ENFORCE_APPROVAL = "1"
+$env:PRODUCTION_MODE = "1"
 if (-not $env:VALIDATIONS_PATH) {
     $env:VALIDATIONS_PATH = Join-Path $RootDir "validations.jsonl"
 }
@@ -110,9 +112,9 @@ if (-not $env:APPLIED_FIXES_PATH) {
 }
 
 if ($actionsToken) {
-    wsl --cd "$RootDir" bash -c "export ACTIONS_MCP_TOKEN='$actionsToken'; export INTEL_MCP_TOKEN='$intelToken'; export ENFORCE_VALIDATION='1'; export VALIDATIONS_PATH='validations.jsonl'; export APPLIED_FIXES_PATH='applied_fixes.jsonl'; bash start_mcp.sh"
+    wsl --cd "$RootDir" bash -c "export ACTIONS_MCP_TOKEN='$actionsToken'; export INTEL_MCP_TOKEN='$intelToken'; export APPROVAL_SIGNING_SECRET='$approvalSecret'; export ENFORCE_VALIDATION='1'; export ENFORCE_APPROVAL='1'; export PRODUCTION_MODE='1'; export VALIDATIONS_PATH='validations.jsonl'; export APPLIED_FIXES_PATH='applied_fixes.jsonl'; bash start_mcp.sh"
 } else {
-    wsl --cd "$RootDir" bash -c "export ENFORCE_VALIDATION='1'; export VALIDATIONS_PATH='validations.jsonl'; export APPLIED_FIXES_PATH='applied_fixes.jsonl'; bash start_mcp.sh"
+    wsl --cd "$RootDir" bash -c "export ENFORCE_VALIDATION='1'; export ENFORCE_APPROVAL='1'; export PRODUCTION_MODE='1'; export VALIDATIONS_PATH='validations.jsonl'; export APPLIED_FIXES_PATH='applied_fixes.jsonl'; bash start_mcp.sh"
 }
 
 Start-Sleep -Seconds 2

@@ -68,70 +68,107 @@ def verify_remediation(
         elif mp.is_dir() and (mp / "outcomes.json").exists():
             target_dir = mp
 
-    if target_dir and (target_dir / "outcomes.json").exists() and simulated_post_value is None:
-        try:
-            res = evaluate_outcome(
-                inc_dir=target_dir,
-                action=proposal.action,
-                change_id=proposal.change_id or "",
-                target=proposal.target,
-            )
-            v_str = res.get("verdict", "still_failing")
-            try:
-                verdict = VerificationVerdict(v_str)
-            except ValueError:
-                verdict = VerificationVerdict.STILL_FAILING
-
+    if simulated_post_value is not None:
+        if simulated_post_value < 0:
             return VerificationResult(
-                verdict=verdict,
-                metric_checked=res.get("metric_checked", "error_rate_pct"),
-                post_fix_value=float(res.get("post_fix_value", 15.0)),
-                threshold=float(res.get("threshold", 2.0)),
-                details=res.get("reasoning", ""),
+                verdict=VerificationVerdict.VERIFICATION_FAILED,
+                metric_checked="error_rate_pct",
+                post_fix_value=float(simulated_post_value),
+                threshold=2.0,
+                details="Verification failed (fail-closed): invalid negative metric reading.",
                 timestamp=now_iso,
             )
-        except Exception:
-            pass  # Fallback to standard evaluation below
-
-    # 2. Fallback heuristic evaluation (used when outcomes.json is absent or simulated_post_value provided)
-    metric = "error_rate_pct"
-    if proposal.target == "checkout-api":
-        metric = "5xx_rate_pct"
-    elif proposal.target == "notification-service":
-        metric = "mem_used_pct"
-    elif proposal.target == "registration-api":
-        metric = "db_connections_active" if proposal.action == "restart_service" else "error_rate_pct"
-    elif proposal.action == "revert_config":
         metric = "error_rate_pct"
-
-    threshold = THRESHOLDS.get(metric, 2.0)
-
-    post_value = simulated_post_value
-    if post_value is None:
-        if proposal.action in ("revert_config", "rollback_deploy") and not proposal.change_id:
-            post_value = 14.8  # Did not fix root cause
-        elif proposal.action == "scale_down" and metric == "mem_used_pct":
-            post_value = 75.0  # Partially recovered
-        elif proposal.action == "restart_service" and metric == "db_connections_active":
-            post_value = 2.0  # Active connections reset
+        if proposal.target == "checkout-api":
+            metric = "5xx_rate_pct"
+        elif proposal.target == "notification-service":
+            metric = "mem_used_pct"
+        threshold = THRESHOLDS.get(metric, 2.0)
+        if simulated_post_value < threshold:
+            verdict = VerificationVerdict.RECOVERED
+            details = f"{metric} dropped to {simulated_post_value} (below recovery threshold of {threshold}). Full recovery verified."
+        elif simulated_post_value < threshold * 2.0:
+            verdict = VerificationVerdict.PARTIALLY_RECOVERED
+            details = f"{metric} dropped to {simulated_post_value}, but remains above normal baseline {threshold}. Partial recovery observed."
         else:
-            post_value = 0.35  # Fully recovered
+            verdict = VerificationVerdict.STILL_FAILING
+            details = f"{metric} remains critical at {simulated_post_value} (threshold {threshold}). Service still failing."
+        return VerificationResult(
+            verdict=verdict,
+            metric_checked=metric,
+            post_fix_value=simulated_post_value,
+            threshold=threshold,
+            details=details,
+            timestamp=now_iso,
+        )
 
-    if post_value < threshold:
-        verdict = VerificationVerdict.RECOVERED
-        details = f"{metric} dropped to {post_value} (below recovery threshold of {threshold}). Full recovery verified."
-    elif post_value < threshold * 2.0:
-        verdict = VerificationVerdict.PARTIALLY_RECOVERED
-        details = f"{metric} dropped to {post_value}, but remains above normal baseline {threshold}. Partial recovery observed."
-    else:
-        verdict = VerificationVerdict.STILL_FAILING
-        details = f"{metric} remains critical at {post_value} (threshold {threshold}). Service still failing."
+    if not target_dir or not (target_dir / "outcomes.json").exists():
+        return VerificationResult(
+            verdict=VerificationVerdict.VERIFICATION_FAILED,
+            metric_checked="unknown",
+            post_fix_value=-1.0,
+            threshold=2.0,
+            details="Verification failed (fail-closed): outcomes.json missing; cannot verify recovery without fresh post-fix evidence.",
+            timestamp=now_iso,
+        )
 
-    return VerificationResult(
-        verdict=verdict,
-        metric_checked=metric,
-        post_fix_value=post_value,
-        threshold=threshold,
-        details=details,
-        timestamp=now_iso,
-    )
+    try:
+        res = evaluate_outcome(
+            inc_dir=target_dir,
+            action=proposal.action,
+            change_id=proposal.change_id or "",
+            target=proposal.target,
+        )
+        v_str = res.get("verdict", "")
+        post_val = float(res.get("post_fix_value"))
+        thresh = float(res.get("threshold"))
+        metric_chk = res.get("metric_checked", "error_rate_pct")
+        try:
+            verdict = VerificationVerdict(v_str)
+        except ValueError:
+            return VerificationResult(
+                verdict=VerificationVerdict.VERIFICATION_FAILED,
+                metric_checked=metric_chk,
+                post_fix_value=post_val,
+                threshold=thresh,
+                details=f"Verification failed (fail-closed): unrecognized verdict '{v_str}' in outcomes.json.",
+                timestamp=now_iso,
+            )
+
+        # Fail-closed check for contradictory verification evidence
+        if verdict == VerificationVerdict.RECOVERED and post_val >= thresh:
+            return VerificationResult(
+                verdict=VerificationVerdict.VERIFICATION_FAILED,
+                metric_checked=metric_chk,
+                post_fix_value=post_val,
+                threshold=thresh,
+                details=f"Contradictory verification evidence: verdict='recovered' but {metric_chk}={post_val} >= threshold {thresh}.",
+                timestamp=now_iso,
+            )
+        if verdict == VerificationVerdict.STILL_FAILING and post_val < thresh:
+            return VerificationResult(
+                verdict=VerificationVerdict.VERIFICATION_FAILED,
+                metric_checked=metric_chk,
+                post_fix_value=post_val,
+                threshold=thresh,
+                details=f"Contradictory verification evidence: verdict='still_failing' but {metric_chk}={post_val} < threshold {thresh}.",
+                timestamp=now_iso,
+            )
+
+        return VerificationResult(
+            verdict=verdict,
+            metric_checked=metric_chk,
+            post_fix_value=post_val,
+            threshold=thresh,
+            details=res.get("reasoning", ""),
+            timestamp=now_iso,
+        )
+    except Exception as exc:
+        return VerificationResult(
+            verdict=VerificationVerdict.VERIFICATION_FAILED,
+            metric_checked="unknown",
+            post_fix_value=-1.0,
+            threshold=2.0,
+            details=f"Verification failed (fail-closed): malformed outcomes.json ({exc}).",
+            timestamp=now_iso,
+        )

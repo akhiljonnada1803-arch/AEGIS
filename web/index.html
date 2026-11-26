@@ -411,6 +411,55 @@
     let autoPlayTimer = null;
     let viewMode = 'story'; // 'story' | 'grid'
     let localLedger = [];
+    let liveStatus = null;
+    let liveScenarioData = null;
+
+    function syncFromServerStatus(statusPayload) {
+      if (!statusPayload) return;
+      liveStatus = statusPayload;
+      if (statusPayload.current_scenario && SCENARIOS[statusPayload.current_scenario]) {
+        activeKey = statusPayload.current_scenario;
+      }
+      const st = statusPayload.incident_state;
+      if (st) {
+        const sc = SCENARIOS[activeKey];
+        if (sc) {
+          if (Array.isArray(st.hypotheses) && st.hypotheses.length > 0) sc.hypotheses = st.hypotheses;
+          if (st.proposal) {
+            sc.action = st.proposal.change_id ? `${st.proposal.action} (${st.proposal.change_id})` : st.proposal.action;
+            sc.rawAction = st.proposal.action;
+            sc.target = st.proposal.change_id || st.proposal.target;
+            sc.risk = st.proposal.risk || sc.risk;
+            sc.blast = st.proposal.blast_radius || sc.blast;
+            sc.rollback = Array.isArray(st.proposal.rollback_plan) ? st.proposal.rollback_plan.join('; ') : (st.proposal.rollback_plan || sc.rollback);
+          }
+          if (st.sandbox) {
+            sc.guardrail = `Sandbox: ${st.sandbox.status.toUpperCase()}`;
+            sc.guardrailOk = st.sandbox.status !== 'failed';
+          }
+          if (st.verification) {
+            sc.recoveredVal = st.verification.post_fix_value;
+            sc.report.verifiedMetric = `${st.verification.post_fix_value} (${st.verification.metric_checked})`;
+          }
+        }
+        isApproved = st.approval && st.approval.decision === 'APPROVED';
+        isRejected = st.approval && st.approval.decision === 'REJECTED';
+      }
+    }
+
+    function fetchScenarioData(key) {
+      fetch(`/api/scenario?id=${encodeURIComponent(key)}`)
+        .then(res => res.json())
+        .then(data => {
+          liveScenarioData = data;
+          const sc = SCENARIOS[key];
+          if (sc && data) {
+            if (Array.isArray(data.logs) && data.logs.length > 0) sc.logs = data.logs;
+            if (Array.isArray(data.telemetry) && data.telemetry.length > 0) sc.curve = data.telemetry.map(p => p.value);
+          }
+          render();
+        }).catch(() => {});
+    }
 
     function setViewMode(mode) {
       viewMode = mode;
@@ -441,11 +490,19 @@
       document.getElementById('nextStepBtn').disabled = false;
       document.getElementById('autoPlayBtn').disabled = false;
       render();
+      fetchScenarioData(activeKey);
 
       fetch('/api/action', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ type: 'trigger_incident', scenario: activeKey })
+      })
+      .then(res => res.json())
+      .then(resp => {
+        if (resp && resp.status) {
+          syncFromServerStatus(resp.status);
+          render();
+        }
       }).catch(() => {});
     }
 
@@ -1050,41 +1107,36 @@
     }
 
     function submitDecision(decision) {
-      const sc = SCENARIOS[activeKey];
-      if (decision === 'approve') {
-        isApproved = true;
-        isRejected = false;
-        localLedger.unshift({
-          timestamp: new Date().toISOString(),
-          scenario: activeKey,
-          incident_id: sc.id,
-          action: sc.rawAction,
-          target: sc.target,
-          status: "success",
-          notes: "Approved via TrueForge Tool Gate."
-        });
-        renderLedger(localLedger);
-        setTimeout(() => {
-          currentStep = 5;
-          render();
-        }, 1200);
-
-        fetch('/api/action', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ type: 'approve' })
-        }).catch(() => {});
-
-      } else {
-        isApproved = false;
-        isRejected = true;
-        fetch('/api/action', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ type: 'reject' })
-        }).catch(() => {});
-      }
-      render();
+      fetch('/api/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: decision })
+      })
+      .then(res => res.json())
+      .then(resp => {
+        if (!resp || !resp.ok) {
+          alert((resp && resp.error) || 'Backend rejected decision request.');
+          return;
+        }
+        if (resp.status) syncFromServerStatus(resp.status);
+        if (decision === 'approve') {
+          isApproved = true;
+          isRejected = false;
+          fetchLedger();
+          fetchMemory();
+          setTimeout(() => {
+            currentStep = 5;
+            render();
+          }, 800);
+        } else {
+          isApproved = false;
+          isRejected = true;
+        }
+        render();
+      })
+      .catch(() => {
+        alert('Could not reach backend server at /api/action.');
+      });
     }
 
     function drawStoryCanvas() {
@@ -1266,10 +1318,20 @@
       drawGridCanvas();
     });
 
+    function fetchStatus() {
+      fetch('/api/status')
+        .then(res => res.json())
+        .then(data => {
+          if (data) syncFromServerStatus(data);
+        }).catch(() => {});
+    }
+
     render();
+    fetchStatus();
     fetchLedger();
     fetchMemory();
     setInterval(fetchLedger, 3000);
+    setInterval(fetchStatus, 3000);
   </script>
 
 </body>

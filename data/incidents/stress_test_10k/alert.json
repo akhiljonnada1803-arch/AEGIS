@@ -1,0 +1,12 @@
+{
+  "incident_id": "STRESS-10K-001",
+  "alert_name": "checkout-api-stress-5xx-spike",
+  "service": "checkout-api",
+  "severity": "P1",
+  "triggered_at": "2026-11-24T10:36:30Z",
+  "metric": "5xx_rate_pct",
+  "value": 18.5,
+  "threshold": 2.0,
+  "description": "SYNTHETIC STRESS TEST: checkout-api 5xx rate spiked to 18.5% with 10k log dataset.",
+  "provenance": "SYNTHETIC_STRESS_TEST_FIXTURE_10K"
+}

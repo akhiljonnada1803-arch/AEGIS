@@ -76,12 +76,28 @@ class TestValidationEnforcement(unittest.TestCase):
             action="rollback_deploy",
             target="checkout-api",
             change_id="DEPLOY-092",
+            proposal_id="PROP-092",
         )
         self.assertEqual(val_res["status"], "passed")
         self.assertTrue(self.validations_path.exists())
 
-        # 2. apply_fix succeeds
-        fix_res = apply_fix(action="rollback_deploy", target="checkout-api", change_id="DEPLOY-092")
+        # 2. apply_fix succeeds with matching incident_id, proposal_id, and signed approval_token
+        from state import issue_approval_token
+        tok = issue_approval_token(
+            incident_id="decoy_deploy",
+            proposal_id="PROP-092",
+            action="rollback_deploy",
+            target_service="checkout-api",
+            change_id="DEPLOY-092",
+        )
+        fix_res = apply_fix(
+            action="rollback_deploy",
+            target="checkout-api",
+            change_id="DEPLOY-092",
+            incident_id="decoy_deploy",
+            proposal_id="PROP-092",
+            approval_token=tok,
+        )
         self.assertEqual(fix_res["status"], "simulated_applied")
         self.assertIn("host_clock_recorded_at", fix_res)
         self.assertNotIn("time", fix_res, "Bare 'time' must not appear in response dict")
@@ -101,11 +117,18 @@ class TestValidationEnforcement(unittest.TestCase):
             action="revert_config",
             target="checkout-api",
             change_id="CFG-218",
+            proposal_id="PROP-218",
         )
         self.assertEqual(val_res["status"], "failed")
 
         # apply_fix refuses
-        fix_res = apply_fix(action="revert_config", target="checkout-api", change_id="CFG-218")
+        fix_res = apply_fix(
+            action="revert_config",
+            target="checkout-api",
+            change_id="CFG-218",
+            incident_id="decoy_deploy",
+            proposal_id="PROP-218",
+        )
         self.assertEqual(fix_res["status"], "rejected")
         self.assertIn("status 'failed'", fix_res.get("reason", ""))
         self.assertFalse(self.fixes_path.exists())
@@ -113,12 +136,14 @@ class TestValidationEnforcement(unittest.TestCase):
     def test_refusal_for_stale_record(self):
         """When ENFORCE_VALIDATION=1 and matching validation record is > 10m old, apply_fix refuses."""
         os.environ["ENFORCE_VALIDATION"] = "1"
-        key_str = "rollback_deploy|checkout-api|DEPLOY-092"
+        key_str = "decoy_deploy|PROP-092|rollback_deploy|checkout-api|DEPLOY-092"
         key_sha = hashlib.sha256(key_str.encode("utf-8")).hexdigest()
         stale_ts = time.time() - 700  # 11 minutes ago
         utc_str = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(stale_ts))
         stale_entry = {
             "sha256": key_sha,
+            "incident_id": "decoy_deploy",
+            "proposal_id": "PROP-092",
             "status": "passed",
             "utc_time": utc_str,
             "timestamp": stale_ts,
@@ -129,7 +154,7 @@ class TestValidationEnforcement(unittest.TestCase):
         with self.validations_path.open("w", encoding="utf-8") as f:
             f.write(json.dumps(stale_entry) + "\n")
 
-        fix_res = apply_fix(action="rollback_deploy", target="checkout-api", change_id="DEPLOY-092")
+        fix_res = apply_fix(action="rollback_deploy", target="checkout-api", change_id="DEPLOY-092", incident_id="decoy_deploy", proposal_id="PROP-092")
         self.assertEqual(fix_res["status"], "rejected")
         self.assertIn("stale", fix_res.get("reason", ""))
         self.assertFalse(self.fixes_path.exists())
@@ -143,10 +168,11 @@ class TestValidationEnforcement(unittest.TestCase):
             action="rollback_deploy",
             target="checkout-api",
             change_id="DEPLOY-092",
+            proposal_id="PROP-092",
         )
 
         # Attempt to apply restart_service
-        fix_res = apply_fix(action="restart_service", target="checkout-api", change_id="DEPLOY-092")
+        fix_res = apply_fix(action="restart_service", target="checkout-api", change_id="DEPLOY-092", incident_id="decoy_deploy", proposal_id="PROP-092")
         self.assertEqual(fix_res["status"], "rejected")
         self.assertIn("No prior validation record", fix_res.get("reason", ""))
         self.assertFalse(self.fixes_path.exists())
@@ -163,9 +189,20 @@ class TestValidationEnforcement(unittest.TestCase):
         )
 
         # Attempt to apply DEPLOY-092
-        fix_res = apply_fix(action="rollback_deploy", target="checkout-api", change_id="DEPLOY-092")
+        fix_res = apply_fix(action="rollback_deploy", target="checkout-api", change_id="DEPLOY-092", incident_id="decoy_deploy", proposal_id="PROP-092")
         self.assertEqual(fix_res["status"], "rejected")
-        self.assertIn("No prior validation record", fix_res.get("reason", ""))
+        self.assertFalse(self.fixes_path.exists())
+
+    def test_refusal_for_missing_proposal_id_under_enforce(self):
+        """When ENFORCE_VALIDATION=1, missing proposal_id or incident_id must be rejected."""
+        os.environ["ENFORCE_VALIDATION"] = "1"
+        res_no_prop = apply_fix(action="rollback_deploy", target="checkout-api", change_id="DEPLOY-092", incident_id="decoy_deploy")
+        self.assertEqual(res_no_prop["status"], "rejected")
+        self.assertIn("proposal_id", res_no_prop["reason"])
+
+        res_no_inc = apply_fix(action="rollback_deploy", target="checkout-api", change_id="DEPLOY-092", proposal_id="PROP-092")
+        self.assertEqual(res_no_inc["status"], "rejected")
+        self.assertIn("incident_id", res_no_inc["reason"])
         self.assertFalse(self.fixes_path.exists())
 
 

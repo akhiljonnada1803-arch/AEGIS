@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   start_all.ps1 - Unified startup script for Incident Response Agent environment.
 .DESCRIPTION
@@ -39,13 +39,16 @@ if (Test-Path $EnvFile) {
 if (-not $Stop) {
     $actionsToken = [System.Environment]::GetEnvironmentVariable("ACTIONS_MCP_TOKEN", "Process")
     $intelToken = [System.Environment]::GetEnvironmentVariable("INTEL_MCP_TOKEN", "Process")
+    $approvalSecret = [System.Environment]::GetEnvironmentVariable("APPROVAL_SIGNING_SECRET", "Process")
     $placeholderActions = "your_actions_mcp_token_here"
     $placeholderIntel = "your_intel_mcp_token_here"
+    $placeholderApproval = "your_dedicated_approval_signing_secret_here"
 
     if ([string]::IsNullOrWhiteSpace($actionsToken) -or $actionsToken -eq $placeholderActions -or
-        [string]::IsNullOrWhiteSpace($intelToken) -or $intelToken -eq $placeholderIntel) {
+        [string]::IsNullOrWhiteSpace($intelToken) -or $intelToken -eq $placeholderIntel -or
+        [string]::IsNullOrWhiteSpace($approvalSecret) -or $approvalSecret -eq $placeholderApproval) {
         Write-Host "`n[SECURITY ERROR] Cannot start services:" -ForegroundColor Red
-        Write-Host "  ACTIONS_MCP_TOKEN or INTEL_MCP_TOKEN is unset, empty, or still set to the placeholder in .env.example." -ForegroundColor Red
+        Write-Host "  ACTIONS_MCP_TOKEN, INTEL_MCP_TOKEN, or APPROVAL_SIGNING_SECRET is unset, empty, or still set to a placeholder." -ForegroundColor Red
         Write-Host "  Please set genuine secret tokens in your .env file or environment before starting servers.`n" -ForegroundColor Yellow
         exit 1
     }
@@ -91,6 +94,8 @@ Write-Host "====================================================================
 # 1. Start MCP Servers (Kill stale processes & launch clean daemons)
 Write-Host "`n[1/3] Terminating any stale MCP processes and starting fresh daemons..." -ForegroundColor Yellow
 $env:ENFORCE_VALIDATION = "1"
+$env:ENFORCE_APPROVAL = "1"
+$env:PRODUCTION_MODE = "1"
 if (-not $env:VALIDATIONS_PATH) {
     $env:VALIDATIONS_PATH = Join-Path $RootDir "validations.jsonl"
 }
@@ -126,34 +131,40 @@ Write-Host "  - Port 8792 (incident-actions):  $(if ($p8792) { 'ONLINE ✅' } el
 Write-Host "  - Port 8793 (incident-intel):    $(if ($p8793) { 'ONLINE ✅' } else { 'OFFLINE ❌' })" -ForegroundColor $(if ($p8793) { 'Green' } else { 'Red' })
 
 # 3. Check / Start TrueForge
-Write-Host "`n[3/3] Checking TrueForge Agent Harness (http://127.0.0.1:8790)..." -ForegroundColor Yellow
+Write-Host "`n[3/3] Checking TrueForge Agent Harness (http://localhost:8790)..." -ForegroundColor Yellow
 $tfOnline = $false
-try {
-    $res = Invoke-RestMethod -Uri "http://127.0.0.1:8790/api/v1/agents" -Method Get -TimeoutSec 3 -ErrorAction SilentlyContinue
-    if ($res) { $tfOnline = $true }
-} catch {
-    $tfOnline = $false
+$tfUrl = "http://localhost:8790"
+foreach ($candidate in @("http://localhost:8790", "http://127.0.0.1:8790")) {
+    try {
+        $res = Invoke-RestMethod -Uri "$candidate/api/v1/agents" -Method Get -TimeoutSec 3 -ErrorAction SilentlyContinue
+        if ($res) { $tfOnline = $true; $tfUrl = $candidate; break }
+    } catch {}
 }
 
 if ($tfOnline) {
-    Write-Host "  TrueForge is already running and healthy at http://127.0.0.1:8790 ✅" -ForegroundColor Green
+    Write-Host "  TrueForge is already running and healthy at $tfUrl ✅" -ForegroundColor Green
 } else {
     Write-Host "  TrueForge is offline. Launching TrueForge with OUTBOUND_URL_ALLOWED_HOSTS..." -ForegroundColor Cyan
     $env:OUTBOUND_URL_ALLOWED_HOSTS = '["127.0.0.1","localhost"]'
-    Start-Process -FilePath "npx" -ArgumentList "@truefoundry/trueforge" -NoNewWindow
+    $npxCmd = if ($env:OS -eq "Windows_NT") { "npx.cmd" } else { "npx" }
+    Start-Process -FilePath $npxCmd -ArgumentList "@truefoundry/trueforge" -NoNewWindow
     
     # Wait for health
     $elapsed = 0
     while ($elapsed -lt $TimeoutSeconds) {
         Start-Sleep -Seconds 2
         $elapsed += 2
-        try {
-            $check = Invoke-RestMethod -Uri "http://127.0.0.1:8790/api/v1/agents" -Method Get -TimeoutSec 2 -ErrorAction SilentlyContinue
-            if ($check) {
-                $tfOnline = $true
-                break
-            }
-        } catch {}
+        foreach ($candidate in @("http://localhost:8790", "http://127.0.0.1:8790")) {
+            try {
+                $check = Invoke-RestMethod -Uri "$candidate/api/v1/agents" -Method Get -TimeoutSec 2 -ErrorAction SilentlyContinue
+                if ($check) {
+                    $tfOnline = $true
+                    $tfUrl = $candidate
+                    break
+                }
+            } catch {}
+        }
+        if ($tfOnline) { break }
     }
 }
 

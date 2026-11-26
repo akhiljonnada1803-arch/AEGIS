@@ -1,0 +1,2 @@
+"""AEGIS FastAPI Gateway package."""
+

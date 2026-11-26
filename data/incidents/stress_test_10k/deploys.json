@@ -1,0 +1,29 @@
+[
+  {
+    "event_id": "CFG-301",
+    "event_type": "config_change",
+    "service": "checkout-api",
+    "environment": "production",
+    "timestamp": "2026-11-24T09:15:00Z",
+    "changed_by": "sre-oncall",
+    "description": "DECOY CHANGE: Updated analytics log verbosity to DEBUG.",
+    "risk": "low",
+    "provenance": "SYNTHETIC_STRESS_TEST_FIXTURE_10K"
+  },
+  {
+    "event_id": "DEPLOY-105",
+    "event_type": "deploy",
+    "service": "checkout-api",
+    "environment": "production",
+    "timestamp": "2026-11-24T10:35:00Z",
+    "deployed_by": "ci-bot",
+    "version": "v4.15.0",
+    "description": "CRITICAL INJECTED DEPLOY: Cart promo calculation refactor.",
+    "status": "success",
+    "risk": "high",
+    "changed_files": [
+      "src/services/CartService.java"
+    ],
+    "provenance": "SYNTHETIC_STRESS_TEST_FIXTURE_10K"
+  }
+]

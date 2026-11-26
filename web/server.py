@@ -1,184 +1,357 @@
 """
 Incident Response Agent — Live Monitoring & Dashboard Server
 Runs on http://127.0.0.1:8088
-Provides real-time REST API, step-by-step state tracking, and static web dashboard.
+Provides real-time REST API backed by IncidentOrchestrator, MCPClientManager,
+MemoryStore, and real socket health checks. Never writes directly to applied_fixes.jsonl.
 """
+
+from __future__ import annotations
 
 import csv
 import json
 import os
+import socket
 import sys
-import time
+import threading
+import urllib.parse
+from collections import deque
 from datetime import datetime, timezone
 from http.server import HTTPServer, SimpleHTTPRequestHandler
-import urllib.parse
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+
+from agents.orchestrator import IncidentOrchestrator, load_alert_from_file
+from apply_fix_server import get_fixes_log_path
+from state import (
+    ApprovalDecision,
+    IncidentState,
+    IncidentStatus,
+    RemediationProposal,
+    sanitize_evidence_text,
+)
+
 DATA_DIR = os.path.join(ROOT_DIR, "data")
 INCIDENTS_DIR = os.path.join(DATA_DIR, "incidents")
 MEMORY_FILE = os.path.join(ROOT_DIR, "memory", "memory.json")
 BASELINE_MEMORY_FILE = os.path.join(ROOT_DIR, "memory", "baseline_memory.json")
-APPLIED_FIXES_FILE = os.path.join(ROOT_DIR, "applied_fixes.jsonl")
-
-# Live in-memory system state
-STATE = {
-    "status": "STANDBY",  # STANDBY, TRIGGERED, IN_PROGRESS, AWAITING_APPROVAL, EXECUTED, VERIFIED, ESCALATED
-    "current_scenario": "db_conn_leak",
-    "step_index": -1,  # -1: Standby, 0: Alert, 1: Triage, 2: Hypotheses, 3: Approval Checkpoint, 4: Executing, 5: Verified
-    "approval_status": "NONE",  # NONE, WAITING_FOR_DECISION, APPROVED, REJECTED
-    "last_decision": None,
-    "last_decision_timestamp": None,
-    "last_action_applied": None,
-    "status_message": "Standby. Select a scenario and click 'Trigger Incident' to start.",
-    "escalated": False,
-    "escalation_reason": None,
-}
-
-SCENARIO_METADATA = {
-    "db_conn_leak": {
-        "id": "IR-001",
-        "title": "DB Connection Pool Exhaustion",
-        "service": "registration-api",
-        "severity": "P1",
-        "metric": "error_rate_pct",
-        "trigger_val": 21.3,
-        "recovered_val": 0.35,
-        "threshold": 1.0,
-        "alert_name": "registration-api-error-rate-high",
-        "alert_desc": "University registration portal error rate 21.3% (normal <1%). Peak course registration period.",
-        "action": "revert_config",
-        "target": "CFG-204",
-        "risk_level": "low",
-        "blast_radius": "~2-5s transient reconnect during HikariPool refresh",
-        "rollback_plan": "Re-apply CFG-204 if downstream DB exhibits unmanaged connection spikes",
-        "memory_hint": "HIST-101: Approver previously approved revert_config; requested rolling drain window.",
-        "guardrail_status": "PASSED (onset delta 120s <= 300s window)",
-        "guardrail_ok": True,
-        "hypotheses": [
-            {"id": "H1", "label": "Config change reduced connection pool size", "status": "SELECTED", "conf": "98%", "reason": "Onset delta 120s <= 300s; HikariPool connection timeout exceptions dominant."},
-            {"id": "H2", "label": "Bad code deploy introduced connection leak", "status": "ELIMINATED", "conf": "5%", "reason": "No code deployment in last 24 hours."},
-            {"id": "H3", "label": "Traffic spike exceeding database capacity", "status": "ELIMINATED", "conf": "5%", "reason": "Request volume constant at 410 rpm (well within capacity)."},
-            {"id": "H4", "label": "Downstream payment gateway outage", "status": "ELIMINATED", "conf": "5%", "reason": "Timeouts occurred after HikariPool exhaustion (cascading effect)."}
-        ]
-    },
-    "bad_deploy": {
-        "id": "IR-003",
-        "title": "Bad Code Deploy (NullPointerException)",
-        "service": "checkout-api",
-        "severity": "P1",
-        "metric": "5xx_rate_pct",
-        "trigger_val": 15.2,
-        "recovered_val": 0.20,
-        "threshold": 1.0,
-        "alert_name": "checkout-api-5xx-error-rate-high",
-        "alert_desc": "Checkout API 5xx error rate spiked to 15.2% immediately following deployment DEPLOY-087. Latency p99 also jumped to 2400ms.",
-        "action": "rollback_deploy",
-        "target": "DEPLOY-087",
-        "risk_level": "medium",
-        "blast_radius": "~30-60s rolling restart of checkout pods",
-        "rollback_plan": "Fast-forward to hotfix branch DEPLOY-088 if rollback corrupts active sessions",
-        "memory_hint": "HIST-087: Prior deploy rollback recovered checkout-api in 45 seconds.",
-        "guardrail_status": "PASSED (onset delta 180s <= 300s window)",
-        "guardrail_ok": True,
-        "hypotheses": [
-            {"id": "H1", "label": "Bad code deploy causing NPE in CartService", "status": "SELECTED", "conf": "98%", "reason": "DEPLOY-087 deployed 3 min before error spike; CartService NPE in 94% of error traces."},
-            {"id": "H2", "label": "Underlying database failure causing 5xx errors", "status": "ELIMINATED", "conf": "10%", "reason": "Database health check OK; zero query timeouts reported."},
-            {"id": "H3", "label": "Config change broke checkout flow", "status": "ELIMINATED", "conf": "5%", "reason": "No config changes applied in the past 48 hours."},
-            {"id": "H4", "label": "Traffic spike saturation", "status": "ELIMINATED", "conf": "5%", "reason": "Request volume constant at 320 rpm."}
-        ]
-    },
-    "memory_leak": {
-        "id": "IR-004",
-        "title": "Memory Leak & GC Overhead",
-        "service": "notification-service",
-        "severity": "P2",
-        "metric": "mem_used_pct",
-        "trigger_val": 94.1,
-        "recovered_val": 42.0,
-        "threshold": 90.0,
-        "alert_name": "notification-service-memory-critical",
-        "alert_desc": "notification-service heap memory at 94.1%, GC overhead limit exceeded. Gradual memory growth observed since 14:30. OOM errors beginning.",
-        "action": "restart_service",
-        "target": "notification-service",
-        "risk_level": "low",
-        "blast_radius": "~30s transient delay for outgoing push notifications",
-        "rollback_plan": "Restore backup replica pod if restart fails to initialize queue workers",
-        "memory_hint": "HIST-042: Service restart flushes JVM heap; root heap dump scheduled.",
-        "guardrail_status": "PASSED (gradual 90-min heap ascent without recent deploy)",
-        "guardrail_ok": True,
-        "hypotheses": [
-            {"id": "H1", "label": "Application memory leak (unbounded heap / GC)", "status": "SELECTED", "conf": "88%", "reason": "OutOfMemoryError stack traces; steady 90-min linear heap ascent; GC pause > 4000ms."},
-            {"id": "H2", "label": "Recent deploy introduced memory regression", "status": "ELIMINATED", "conf": "10%", "reason": "Last deploy was 22 hours prior; no recent deploy."},
-            {"id": "H3", "label": "Traffic spike causing sudden OOM", "status": "ELIMINATED", "conf": "5%", "reason": "Queue consumption rate flat; gradual growth observed."},
-            {"id": "H4", "label": "Host VM noisy neighbor", "status": "ELIMINATED", "conf": "5%", "reason": "Host memory capacity healthy; container cgroup limited."}
-        ]
-    },
-    "decoy_deploy": {
-        "id": "IR-005",
-        "title": "Decoy Deploy (Advisory Guardrail Triggered)",
-        "service": "checkout-api",
-        "severity": "P1",
-        "metric": "5xx_rate_pct",
-        "trigger_val": 24.6,
-        "recovered_val": 24.6,
-        "threshold": 2.0,
-        "alert_name": "checkout-api-high-error-rate",
-        "alert_desc": "checkout-api 5xx error rate spiked to 24.6% (threshold 2.0%). Customer orders failing during final payment validation step.",
-        "action": "rollback_deploy (SUSPECT)",
-        "target": "DEPLOY-088",
-        "risk_level": "high",
-        "blast_radius": "High risk of unnecessary downtime: deploy is unrelated to outage",
-        "rollback_plan": "Escalate to senior on-call engineer immediately",
-        "memory_hint": "GUARDRAIL ADVISORY: Change preceded error by 4955s (~83 min > 300s window).",
-        "guardrail_status": "TRIPPED ADVISORY: Change preceded first error by 4955s (~83m > 300s)",
-        "guardrail_ok": False,
-        "hypotheses": [
-            {"id": "H1", "label": "Recent deploy DEPLOY-088 caused 5xx errors", "status": "REJECTED_BY_GUARDRAIL", "conf": "35%", "reason": "Failed causal onset check: change preceded error by 4955s (83m > 300s window)."},
-            {"id": "H2", "label": "Upstream payment gateway timeout", "status": "SELECTED", "conf": "92%", "reason": "Correlated error timestamps align with external provider outage."},
-            {"id": "H3", "label": "Database connection saturation", "status": "ELIMINATED", "conf": "5%", "reason": "DB connections healthy at 12% capacity."},
-            {"id": "H4", "label": "Pod OOM crash loop", "status": "ELIMINATED", "conf": "5%", "reason": "Container memory stable at 45%."}
-        ]
-    },
-    "retry_path": {
-        "id": "IR-006",
-        "title": "Recurrent DB Pool Saturation (Elective Rush)",
-        "service": "registration-api",
-        "severity": "P1",
-        "metric": "error_rate_pct",
-        "trigger_val": 22.4,
-        "recovered_val": 0.35,
-        "threshold": 1.0,
-        "alert_name": "registration-api-db-pool-exhausted",
-        "alert_desc": "Registration portal error rate spiked to 22.4% with database connection timeouts during elective enrolment rush.",
-        "action": "revert_config",
-        "target": "CFG-208",
-        "risk_level": "low",
-        "blast_radius": "~2-5s transient reconnect during pool refresh",
-        "rollback_plan": "Re-apply CFG-208 if downstream DB exhibits unmanaged connection spikes",
-        "memory_hint": "HIST-101: Approver previously approved revert_config; requested rolling drain window.",
-        "guardrail_status": "PASSED (onset delta 140s <= 300s window)",
-        "guardrail_ok": True,
-        "hypotheses": [
-            {"id": "H1", "label": "Exponential retry storm amplifying downstream saturation", "status": "SELECTED", "conf": "95%", "reason": "Retry amplification factor 4.8x detected on downstream timeouts."},
-            {"id": "H2", "label": "Database slow query lock", "status": "ELIMINATED", "conf": "10%", "reason": "DB lock wait time under 5ms."},
-            {"id": "H3", "label": "Recent code deploy regression", "status": "ELIMINATED", "conf": "5%", "reason": "Zero deploys in past 72 hours."},
-            {"id": "H4", "label": "Host network interface packet loss", "status": "ELIMINATED", "conf": "5%", "reason": "NIC packet drop rate 0.00%."}
-        ]
-    }
-}
 
 
-def get_scenario_telemetry(scenario_name):
-    """Reads metric telemetry curve points from metrics.csv."""
-    metrics_path = os.path.join(INCIDENTS_DIR, scenario_name, "metrics.csv")
+def _check_port_open(port: int, host: str = "127.0.0.1", timeout: float = 0.15) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _load_scenarios_from_disk() -> Dict[str, Dict[str, Any]]:
+    """Loads real scenario metadata from data/incidents/*/alert.json."""
+    scenarios: Dict[str, Dict[str, Any]] = {}
+    inc_root = Path(INCIDENTS_DIR)
+    if not inc_root.is_dir():
+        return scenarios
+    for d in sorted(inc_root.iterdir()):
+        alert_file = d / "alert.json"
+        if d.is_dir() and alert_file.exists():
+            try:
+                data = json.loads(alert_file.read_text(encoding="utf-8"))
+                scenarios[d.name] = {
+                    "id": data.get("incident_id", d.name),
+                    "title": data.get("alert_name", d.name),
+                    "service": data.get("service", "unknown"),
+                    "severity": data.get("severity", "P2"),
+                    "metric": data.get("metric", "error_rate_pct"),
+                    "trigger_val": float(data.get("value", 0.0)),
+                    "threshold": float(data.get("threshold", 1.0)),
+                    "alert_name": data.get("alert_name", d.name),
+                    "alert_desc": data.get("description", ""),
+                    "triggered_at": data.get("triggered_at", ""),
+                }
+            except Exception:
+                continue
+    return scenarios
+
+
+class BackendSessionManager:
+    """Thread-safe controller running IncidentOrchestrator with real HITL pause/resume."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.current_scenario: str = "db_conn_leak"
+        self.step_index: int = -1
+        self.status_message: str = "Standby. Select a scenario and click 'Trigger Incident' to start."
+        self.incident_state: Optional[IncidentState] = None
+        self.last_decision: Optional[str] = None
+        self.last_decision_timestamp: Optional[str] = None
+
+        self._approval_ready = threading.Event()
+        self._decision_event = threading.Event()
+        self._run_done = threading.Event()
+        self._pending_decision: Optional[Tuple[ApprovalDecision, str, Optional[str], Optional[RemediationProposal]]] = None
+        self._worker: Optional[threading.Thread] = None
+
+    def trigger(self, scenario: str) -> Dict[str, Any]:
+        inc_dir = Path(INCIDENTS_DIR) / scenario
+        if not (inc_dir / "alert.json").exists():
+            return {"ok": False, "error": f"Unknown scenario '{scenario}'"}
+
+        with self._lock:
+            # Unblock any stale waiting worker
+            if self._worker and self._worker.is_alive():
+                self._pending_decision = (ApprovalDecision.REJECTED, "System", "Superseded by new trigger", None)
+                self._decision_event.set()
+                self._worker.join(timeout=2.0)
+
+            self.current_scenario = scenario
+            self.step_index = 0
+            self.incident_state = None
+            self.last_decision = None
+            self.last_decision_timestamp = None
+            self.status_message = f"Running investigation for {scenario}..."
+            self._approval_ready.clear()
+            self._decision_event.clear()
+            self._run_done.clear()
+            self._pending_decision = None
+
+            def web_approval_callback(
+                proposal: RemediationProposal,
+                state: IncidentState,
+            ) -> Tuple[ApprovalDecision, str, Optional[str], Optional[RemediationProposal]]:
+                with self._lock:
+                    self.incident_state = state
+                    self.status_message = f"Awaiting human decision for {proposal.action} on {proposal.target}"
+                self._approval_ready.set()
+                # Wait up to 10 minutes for operator decision via /api/action
+                if not self._decision_event.wait(timeout=600):
+                    return ApprovalDecision.REJECTED, "Web-Timeout", "Approval timed out", None
+                with self._lock:
+                    dec = self._pending_decision or (ApprovalDecision.REJECTED, "Web-UI", "No decision", None)
+                    self._decision_event.clear()
+                    return dec
+
+            def worker() -> None:
+                try:
+                    inc_type = scenario.replace("_repeat", "")
+                    orch = IncidentOrchestrator(
+                        incident_dir=str(inc_dir),
+                        incident_type=inc_type,
+                        approval_callback=web_approval_callback,
+                        enable_mcp=True,
+                    )
+                    final_state = orch.run()
+                    with self._lock:
+                        self.incident_state = final_state
+                        self.status_message = f"Incident {final_state.incident_id} finished: {final_state.status.value}"
+                except Exception as exc:
+                    with self._lock:
+                        self.status_message = f"Orchestrator error: {exc}"
+                finally:
+                    self._approval_ready.set()
+                    self._run_done.set()
+
+            self._worker = threading.Thread(target=worker, daemon=True, name="WebOrchestratorWorker")
+            self._worker.start()
+
+        # Wait briefly until orchestrator reaches approval pause or finishes (e.g. insufficient_evidence)
+        self._approval_ready.wait(timeout=10.0)
+        return {"ok": True, "status": self.get_status_payload()}
+
+    def submit_decision(self, decision_type: str, approver: str = "Web-Operator", reason: str = "") -> Dict[str, Any]:
+        with self._lock:
+            st = self.incident_state
+            if not st or st.status != IncidentStatus.AWAITING_HUMAN_APPROVAL:
+                return {"ok": False, "error": "No incident is currently awaiting human approval."}
+
+            if decision_type == "approve":
+                dec = ApprovalDecision.APPROVED
+                r_text = reason or "Approved via Web Dashboard"
+                self.last_decision = "APPROVE"
+            elif decision_type == "reject":
+                dec = ApprovalDecision.REJECTED
+                r_text = reason or "Rejected via Web Dashboard"
+                self.last_decision = "REJECT"
+            else:
+                return {"ok": False, "error": f"Unsupported decision '{decision_type}'"}
+
+            self.last_decision_timestamp = datetime.now(timezone.utc).isoformat()
+            self._pending_decision = (dec, approver, r_text, None)
+            self._decision_event.set()
+
+        self._run_done.wait(timeout=15.0)
+        return {"ok": True, "status": self.get_status_payload()}
+
+    def set_step(self, step: int) -> None:
+        with self._lock:
+            self.step_index = max(-1, min(5, int(step)))
+
+    def reset(self) -> Dict[str, Any]:
+        with self._lock:
+            if self._worker and self._worker.is_alive():
+                self._pending_decision = (ApprovalDecision.REJECTED, "System", "Reset requested", None)
+                self._decision_event.set()
+                self._worker.join(timeout=2.0)
+
+            self.step_index = -1
+            self.incident_state = None
+            self.last_decision = None
+            self.last_decision_timestamp = None
+            self.status_message = "Standby. Select a scenario and click 'Trigger Incident' to start."
+            self._approval_ready.clear()
+            self._decision_event.clear()
+            self._run_done.clear()
+
+            if os.path.exists(BASELINE_MEMORY_FILE):
+                with open(BASELINE_MEMORY_FILE, "r", encoding="utf-8") as f:
+                    base_data = f.read()
+                with open(MEMORY_FILE, "w", encoding="utf-8") as f:
+                    f.write(base_data)
+
+        return {"ok": True, "status": self.get_status_payload()}
+
+    def get_status_payload(self) -> Dict[str, Any]:
+        scenarios = _load_scenarios_from_disk()
+        meta = scenarios.get(self.current_scenario, {})
+        fixes = get_applied_fixes()
+        mems = get_memory_data()
+
+        mcp_status = {
+            "evidence": {"port": 8791, "online": _check_port_open(8791), "status": "ONLINE (SSE)" if _check_port_open(8791) else "OFFLINE"},
+            "actions": {"port": 8792, "online": _check_port_open(8792), "status": "ONLINE (Bearer Auth)" if _check_port_open(8792) else "OFFLINE"},
+            "intel": {"port": 8793, "online": _check_port_open(8793), "status": "ONLINE (Guardrails & Memory)" if _check_port_open(8793) else "OFFLINE"},
+            "trueforge": {"port": 8790, "online": _check_port_open(8790), "status": "ONLINE (Harness & UI)" if _check_port_open(8790) else "OFFLINE"},
+        }
+
+        st = self.incident_state
+        state_payload: Optional[Dict[str, Any]] = None
+        if st:
+            hypotheses = [
+                {
+                    "id": h.id,
+                    "label": h.label,
+                    "status": "ELIMINATED" if h.eliminated else ("SELECTED" if st.selected_root_cause and h.id == st.selected_root_cause.id else "CANDIDATE"),
+                    "conf": f"{int(h.confidence * 100)}%",
+                    "reason": h.elimination_reason or "; ".join(h.supporting_evidence) or h.summary,
+                }
+                for h in st.root_cause_hypotheses
+            ]
+            prop = st.proposed_remediation
+            proposal_dict = None
+            if prop:
+                proposal_dict = {
+                    "action_id": prop.action_id,
+                    "action": prop.action,
+                    "target": prop.target,
+                    "change_id": prop.change_id,
+                    "risk": prop.risk,
+                    "description": prop.description,
+                    "blast_radius": prop.blast_radius,
+                    "rollback_plan": prop.rollback_plan,
+                }
+            sb_dict = None
+            if st.sandbox_results:
+                sb_dict = {
+                    "status": st.sandbox_results.status,
+                    "warnings": st.sandbox_results.warnings,
+                    "failed_checks": st.sandbox_results.failed_checks,
+                }
+            exec_dict = None
+            if st.execution_result:
+                exec_dict = {
+                    "operation_id": st.execution_result.operation_id,
+                    "action": st.execution_result.action,
+                    "target": st.execution_result.target,
+                    "change_id": st.execution_result.change_id,
+                    "status": st.execution_result.status,
+                    "error": st.execution_result.error,
+                }
+            ver_dict = None
+            if st.verification_result:
+                ver_dict = {
+                    "verdict": st.verification_result.verdict.value,
+                    "metric_checked": st.verification_result.metric_checked,
+                    "post_fix_value": st.verification_result.post_fix_value,
+                    "threshold": st.verification_result.threshold,
+                    "details": st.verification_result.details,
+                }
+            inc_dir = Path(INCIDENTS_DIR) / self.current_scenario
+            report_text = ""
+            if st.status == IncidentStatus.CLOSED and (inc_dir / "report.md").exists():
+                report_text = (inc_dir / "report.md").read_text(encoding="utf-8")
+            elif st.status == IncidentStatus.ESCALATED and (inc_dir / "escalation_summary.md").exists():
+                report_text = (inc_dir / "escalation_summary.md").read_text(encoding="utf-8")
+
+            state_payload = {
+                "incident_id": st.incident_id,
+                "status": st.status.value,
+                "severity": st.severity,
+                "confidence": st.confidence,
+                "hypotheses": hypotheses,
+                "evidence": [{"source": e.source, "timestamp": e.timestamp, "description": e.description, "corroborating": e.is_corroborating} for e in st.all_evidence],
+                "missing_evidence": st.missing_evidence,
+                "proposal": proposal_dict,
+                "sandbox": sb_dict,
+                "approval": {
+                    "decision": st.approval_status.decision.value,
+                    "approver": st.approval_status.approver,
+                    "reason": st.approval_status.decision_reason,
+                },
+                "execution": exec_dict,
+                "verification": ver_dict,
+                "memory_context": st.memory_context,
+                "escalation_reason": st.escalation_reason,
+                "errors": st.errors,
+                "timeline": [{"timestamp": t.timestamp, "status": t.status.value, "actor": t.actor, "description": t.event_description} for t in st.timeline],
+                "report_text": report_text,
+            }
+
+        return {
+            "status": st.status.value if st else "STANDBY",
+            "current_scenario": self.current_scenario,
+            "scenario_meta": meta,
+            "step_index": self.step_index,
+            "approval_status": st.approval_status.decision.value if st else "NONE",
+            "status_message": self.status_message,
+            "escalated": bool(st and st.status == IncidentStatus.ESCALATED),
+            "escalation_reason": st.escalation_reason if st else None,
+            "last_decision": self.last_decision,
+            "last_decision_timestamp": self.last_decision_timestamp,
+            "ledger_count": len(fixes),
+            "memory_count": len(mems),
+            "mcp_status": mcp_status,
+            "incident_state": state_payload,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+
+
+SESSION_MGR = BackendSessionManager()
+
+
+def get_scenario_telemetry(scenario_name: str):
+    """Reads metric telemetry curve points from metrics.csv, filtered by the scenario's primary metric."""
+    inc_dir = Path(INCIDENTS_DIR) / scenario_name
+    metrics_path = inc_dir / "metrics.csv"
+    primary_metric = ""
+    if (inc_dir / "alert.json").exists():
+        try:
+            primary_metric = load_alert_from_file(inc_dir / "alert.json").metric
+        except Exception:
+            primary_metric = ""
+
     points = []
-    if os.path.exists(metrics_path):
+    if metrics_path.exists():
         try:
             with open(metrics_path, "r", encoding="utf-8") as f:
                 reader = csv.DictReader(f)
                 for row in reader:
+                    row_metric = row.get("metric", "")
+                    if primary_metric and row_metric and row_metric != primary_metric:
+                        continue
                     val = None
-                    for col in ["error_rate_pct", "5xx_rate_pct", "mem_used_pct", "latency_p99_ms", "value"]:
+                    for col in ["value", "error_rate_pct", "5xx_rate_pct", "mem_used_pct", "latency_p99_ms"]:
                         if col in row and row[col]:
                             try:
                                 val = float(row[col])
@@ -187,45 +360,39 @@ def get_scenario_telemetry(scenario_name):
                                 pass
                     timestamp = row.get("timestamp", "")
                     if val is not None:
-                        points.append({"time": timestamp[-8:], "value": val})
+                        points.append({"time": timestamp[-9:-1] if timestamp.endswith("Z") else timestamp[-8:], "value": val})
         except Exception:
             pass
-    if not points:
-        meta = SCENARIO_METADATA.get(scenario_name, SCENARIO_METADATA["db_conn_leak"])
-        base = 0.3
-        peak = meta["trigger_val"]
-        rec = meta["recovered_val"]
-        curve_vals = [base, base, base * 1.2, base * 1.5, peak * 0.3, peak * 0.7, peak, peak * 0.98, peak * 0.95]
-        if STATE["step_index"] >= 5 and STATE["approval_status"] == "APPROVED":
-            curve_vals.extend([peak * 0.4, peak * 0.1, rec, rec])
-        points = [{"time": f"09:{i*2:02d}", "value": v} for i, v in enumerate(curve_vals)]
     return points
 
 
-def get_scenario_logs(scenario_name, max_lines=25):
-    """Reads recent error logs from app.log."""
+def get_scenario_logs(scenario_name: str, max_lines: int = 25):
+    """Streams recent error/warn log lines from app.log with secret/PII redaction."""
     log_path = os.path.join(INCIDENTS_DIR, scenario_name, "app.log")
-    lines = []
+    err_tail: deque[str] = deque(maxlen=max_lines)
+    all_tail: deque[str] = deque(maxlen=max_lines)
     if os.path.exists(log_path):
         try:
             with open(log_path, "r", encoding="utf-8", errors="replace") as f:
-                all_lines = f.readlines()
-                err_lines = [l.strip() for l in all_lines if "ERROR" in l or "WARN" in l or "FATAL" in l or "Exception" in l]
-                if err_lines:
-                    lines = err_lines[-max_lines:]
-                else:
-                    lines = [l.strip() for l in all_lines[-max_lines:]]
+                for line in f:
+                    clean = sanitize_evidence_text(line.strip())
+                    if not clean:
+                        continue
+                    all_tail.append(clean)
+                    if "ERROR" in clean or "WARN" in clean or "FATAL" in clean or "Exception" in clean:
+                        err_tail.append(clean)
         except Exception:
             pass
-    return lines
+    return list(err_tail) if err_tail else list(all_tail)
 
 
 def get_applied_fixes():
-    """Reads applied_fixes.jsonl."""
+    """Reads applied_fixes.jsonl from get_fixes_log_path()."""
+    fixes_file = get_fixes_log_path()
     records = []
-    if os.path.exists(APPLIED_FIXES_FILE):
+    if fixes_file.exists():
         try:
-            with open(APPLIED_FIXES_FILE, "r", encoding="utf-8") as f:
+            with fixes_file.open("r", encoding="utf-8") as f:
                 for line in f:
                     line = line.strip()
                     if line:
@@ -255,7 +422,7 @@ class IncidentDashboardHandler(SimpleHTTPRequestHandler):
         super().__init__(*args, directory=web_dir, **kwargs)
 
     def end_headers(self):
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Origin", "http://127.0.0.1:8088")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
@@ -271,23 +438,33 @@ class IncidentDashboardHandler(SimpleHTTPRequestHandler):
         query = urllib.parse.parse_qs(parsed.query)
 
         if path == "/api/status":
-            self.send_json_response(self.handle_api_status())
+            self.send_json_response(SESSION_MGR.get_status_payload())
         elif path == "/api/scenarios":
-            self.send_json_response(self.handle_api_scenarios())
+            scenarios = _load_scenarios_from_disk()
+            self.send_json_response({"scenarios": [{"id": k, **v} for k, v in scenarios.items()]})
         elif path == "/api/scenario":
-            scenario_id = query.get("id", [STATE["current_scenario"]])[0]
-            self.send_json_response(self.handle_api_scenario(scenario_id))
+            scenario_id = query.get("id", [SESSION_MGR.current_scenario])[0]
+            scenarios = _load_scenarios_from_disk()
+            if scenario_id not in scenarios:
+                scenario_id = "db_conn_leak"
+            self.send_json_response({
+                "scenario_id": scenario_id,
+                "metadata": scenarios.get(scenario_id, {}),
+                "telemetry": get_scenario_telemetry(scenario_id),
+                "logs": get_scenario_logs(scenario_id, max_lines=20),
+            })
         elif path == "/api/ledger":
-            self.send_json_response({"records": get_applied_fixes(), "count": len(get_applied_fixes())})
+            fixes = get_applied_fixes()
+            self.send_json_response({"records": fixes, "count": len(fixes)})
         elif path == "/api/memory":
-            self.send_json_response({"episodes": get_memory_data(), "count": len(get_memory_data())})
+            mems = get_memory_data()
+            self.send_json_response({"episodes": mems, "count": len(mems)})
         else:
             super().do_GET()
 
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
-
         content_length = int(self.headers.get("Content-Length", 0))
         body = self.rfile.read(content_length).decode("utf-8") if content_length > 0 else "{}"
         try:
@@ -297,7 +474,8 @@ class IncidentDashboardHandler(SimpleHTTPRequestHandler):
 
         if path == "/api/action":
             resp = self.handle_api_action(data)
-            self.send_json_response(resp)
+            status_code = 200 if resp.get("ok") else 400
+            self.send_json_response(resp, status=status_code)
         else:
             self.send_error(404, "Endpoint not found")
 
@@ -307,175 +485,33 @@ class IncidentDashboardHandler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(json.dumps(obj, indent=2).encode("utf-8"))
 
-    def handle_api_status(self):
-        fixes = get_applied_fixes()
-        mems = get_memory_data()
-        meta = SCENARIO_METADATA.get(STATE["current_scenario"], SCENARIO_METADATA["db_conn_leak"])
-
-        step_names = [
-            "Alert Ingestion",
-            "Parallel Triage (Scan)",
-            "Evidence Fusion & Hypotheses",
-            "Human Approval Gate",
-            "MCP Remediation Execution",
-            "Verification & Report"
-        ]
-        step_name = "Standby (Ready to Trigger)" if STATE["step_index"] < 0 else step_names[min(STATE["step_index"], 5)]
-
-        mcp_status = {
-            "evidence": {"port": 8791, "status": "ONLINE (SSE)"},
-            "actions": {"port": 8792, "status": "ONLINE (Bearer Auth)"},
-            "intel": {"port": 8793, "status": "ONLINE (Guardrails & Memory)"},
-            "trueforge": {"port": 8790, "status": "ONLINE (Harness & UI)"}
-        }
-
-        return {
-            "status": STATE["status"],
-            "current_scenario": STATE["current_scenario"],
-            "scenario_meta": meta,
-            "step_index": STATE["step_index"],
-            "step_name": step_name,
-            "approval_status": STATE["approval_status"],
-            "status_message": STATE["status_message"],
-            "escalated": STATE["escalated"],
-            "escalation_reason": STATE["escalation_reason"],
-            "last_decision": STATE["last_decision"],
-            "last_decision_timestamp": STATE["last_decision_timestamp"],
-            "ledger_count": len(fixes),
-            "memory_count": len(mems),
-            "mcp_status": mcp_status,
-            "timestamp": datetime.now(timezone.utc).isoformat()
-        }
-
-    def handle_api_scenarios(self):
-        return {
-            "scenarios": [
-                {"id": k, **v} for k, v in SCENARIO_METADATA.items()
-            ]
-        }
-
-    def handle_api_scenario(self, scenario_id):
-        if scenario_id not in SCENARIO_METADATA:
-            scenario_id = "db_conn_leak"
-        meta = SCENARIO_METADATA[scenario_id]
-        telemetry = get_scenario_telemetry(scenario_id)
-        logs = get_scenario_logs(scenario_id, max_lines=20)
-        return {
-            "scenario_id": scenario_id,
-            "metadata": meta,
-            "telemetry": telemetry,
-            "logs": logs
-        }
-
-    def handle_api_action(self, data):
+    def handle_api_action(self, data: Dict[str, Any]) -> Dict[str, Any]:
         action_type = data.get("type")
-        scenario = data.get("scenario", STATE["current_scenario"])
+        scenario = data.get("scenario", SESSION_MGR.current_scenario)
 
         if action_type == "select_scenario":
-            if scenario in SCENARIO_METADATA:
-                STATE["current_scenario"] = scenario
-                STATE["status"] = "STANDBY"
-                STATE["step_index"] = -1
-                STATE["approval_status"] = "NONE"
-                STATE["escalated"] = False
-                STATE["status_message"] = f"Selected {scenario}. Ready to trigger."
-            return {"ok": True, "state": STATE}
+            scenarios = _load_scenarios_from_disk()
+            if scenario not in scenarios:
+                return {"ok": False, "error": f"Unknown scenario '{scenario}'"}
+            SESSION_MGR.current_scenario = scenario
+            return {"ok": True, "status": SESSION_MGR.get_status_payload()}
 
         elif action_type == "trigger_incident":
-            if scenario in SCENARIO_METADATA:
-                STATE["current_scenario"] = scenario
-            meta = SCENARIO_METADATA[STATE["current_scenario"]]
-            STATE["status"] = "TRIGGERED"
-            STATE["step_index"] = 0  # Step 1: Alert Ingestion
-            STATE["approval_status"] = "NONE"
-            STATE["escalated"] = False
-            STATE["escalation_reason"] = None
-            STATE["status_message"] = f"ALERT RECEIVED: {meta['alert_name']} on {meta['service']} (metric: {meta['trigger_val']})."
-            return {"ok": True, "state": STATE}
+            return SESSION_MGR.trigger(scenario)
 
-        elif action_type == "next_step":
-            if STATE["step_index"] < 0:
-                STATE["step_index"] = 0
-            elif STATE["step_index"] < 3:
-                STATE["step_index"] += 1
-            elif STATE["step_index"] == 3:
-                # Can only advance past Step 3 if approved or rejected
-                if STATE["approval_status"] == "APPROVED":
-                    STATE["step_index"] = 4
-                elif STATE["approval_status"] == "REJECTED":
-                    pass  # stays escalated
-            elif STATE["step_index"] == 4:
-                STATE["step_index"] = 5
-            return {"ok": True, "state": STATE}
-
-        elif action_type == "prev_step":
-            if STATE["step_index"] > 0:
-                STATE["step_index"] -= 1
-            return {"ok": True, "state": STATE}
+        elif action_type in ("approve", "reject"):
+            approver = str(data.get("approver", "Web-Operator"))[:64]
+            reason = str(data.get("reason", ""))[:256]
+            return SESSION_MGR.submit_decision(action_type, approver=approver, reason=reason)
 
         elif action_type == "set_step":
-            new_step = max(-1, min(5, int(data.get("step", 0))))
-            STATE["step_index"] = new_step
-            return {"ok": True, "state": STATE}
-
-        elif action_type == "approve":
-            meta = SCENARIO_METADATA.get(STATE["current_scenario"], SCENARIO_METADATA["db_conn_leak"])
-            STATE["approval_status"] = "APPROVED"
-            STATE["step_index"] = 5  # Advanced to verified
-            STATE["status"] = "VERIFIED"
-            STATE["last_decision"] = "APPROVE"
-            STATE["last_decision_timestamp"] = datetime.now(timezone.utc).isoformat()
-            STATE["status_message"] = f"Remediation APPROVED! Executed {meta['action']} on {meta['target']}. Full recovery verified."
-
-            # Append to applied_fixes.jsonl
-            fix_record = {
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "scenario": STATE["current_scenario"],
-                "incident_id": meta["id"],
-                "action": meta["action"],
-                "target": meta["target"],
-                "status": "success",
-                "verified_metric": meta["recovered_val"],
-                "notes": f"Executed via Actions MCP (Port 8792) under Human Approval Gate."
-            }
-            with open(APPLIED_FIXES_FILE, "a", encoding="utf-8") as f:
-                f.write(json.dumps(fix_record) + "\n")
-
-            return {"ok": True, "state": STATE, "fix_record": fix_record}
-
-        elif action_type == "reject":
-            meta = SCENARIO_METADATA.get(STATE["current_scenario"], SCENARIO_METADATA["db_conn_leak"])
-            STATE["approval_status"] = "REJECTED"
-            STATE["status"] = "ESCALATED"
-            STATE["escalated"] = True
-            STATE["escalation_reason"] = "Remediation rejected by human approver. Zero fixes dispatched. Ledger untouched."
-            STATE["last_decision"] = "REJECT"
-            STATE["last_decision_timestamp"] = datetime.now(timezone.utc).isoformat()
-            STATE["status_message"] = f"REJECTED: Execution halted. Zero ledger writes. Escalation brief sent to on-call engineer."
-            return {"ok": True, "state": STATE}
+            SESSION_MGR.set_step(data.get("step", 0))
+            return {"ok": True, "status": SESSION_MGR.get_status_payload()}
 
         elif action_type == "reset":
-            STATE["status"] = "STANDBY"
-            STATE["step_index"] = -1
-            STATE["approval_status"] = "NONE"
-            STATE["escalated"] = False
-            STATE["escalation_reason"] = None
-            STATE["status_message"] = "Demo state reset to standby. Ready to trigger."
+            return SESSION_MGR.reset()
 
-            # Clear applied_fixes.jsonl
-            with open(APPLIED_FIXES_FILE, "w", encoding="utf-8") as f:
-                pass
-
-            # Restore baseline memory
-            if os.path.exists(BASELINE_MEMORY_FILE):
-                with open(BASELINE_MEMORY_FILE, "r", encoding="utf-8") as f:
-                    base_data = f.read()
-                with open(MEMORY_FILE, "w", encoding="utf-8") as f:
-                    f.write(base_data)
-
-            return {"ok": True, "state": STATE}
-
-        return {"ok": False, "error": f"Unknown action {action_type}"}
+        return {"ok": False, "error": f"Unknown action '{action_type}'"}
 
 
 def run_server(port=8088):

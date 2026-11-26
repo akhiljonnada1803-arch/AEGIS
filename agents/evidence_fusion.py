@@ -232,17 +232,34 @@ def fuse_and_rank_evidence(
                 contradicting.append(elimination_reason)
                 confidence = 0.05
             else:
-                # Find the relevant change
-                matching_change = next(
-                    (c for c in suspect_changes if (c.get("event_type") or c.get("type")) == req_change),
-                    None
-                )
-                ch_time = matching_change.get("timestamp") or matching_change.get("time", "") if matching_change else None
-                supporting.append(f"{req_change} confirmed ({matching_change.get('event_id') or matching_change.get('id')})")
-                
+                # Find the most relevant change (prefer matching service and passing onset check)
+                candidates = [
+                    c for c in suspect_changes
+                    if (c.get("event_type") or c.get("type")) == req_change
+                ]
+                matching_change = None
+                best_onset = None
+                for cand in candidates:
+                    c_time = cand.get("timestamp") or cand.get("time", "")
+                    if c_time and error_onset:
+                        o_res = run_onset_check(error_onset, c_time, window_seconds=ONSET_WINDOW_SECONDS)
+                        if o_res.get("passes"):
+                            matching_change = cand
+                            best_onset = o_res
+                            break
+                        elif best_onset is None:
+                            matching_change = cand
+                            best_onset = o_res
+                    elif matching_change is None:
+                        matching_change = cand
+
+                ch_time = (matching_change.get("timestamp") or matching_change.get("time", "")) if matching_change else None
+                ch_id = (matching_change.get("event_id") or matching_change.get("id")) if matching_change else "unknown"
+                supporting.append(f"{req_change} confirmed ({ch_id})")
+
                 # Check Temporal Causality via Sandbox
                 if ch_time and error_onset:
-                    onset_check = run_onset_check(error_onset, ch_time, window_seconds=ONSET_WINDOW_SECONDS)
+                    onset_check = best_onset or run_onset_check(error_onset, ch_time, window_seconds=ONSET_WINDOW_SECONDS)
                     if onset_check.get("passes"):
                         supporting.append(f"Onset check passed: delta {onset_check.get('delta_seconds')}s within window")
                         confidence += 0.10

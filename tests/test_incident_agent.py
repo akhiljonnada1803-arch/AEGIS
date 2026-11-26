@@ -49,6 +49,7 @@ from agents.remediation_planner import plan_remediation
 from agents.remediation_executor import execute_approved_remediation
 from agents.verifier import verify_remediation
 from agents.orchestrator import IncidentOrchestrator
+from agents.report_writer import write_escalation_summary
 from memory.memory_store import MemoryStore
 
 
@@ -205,10 +206,10 @@ class TestIncidentResponseAgent(unittest.TestCase):
             if calls[0] == 1:
                 edited = RemediationProposal(
                     action_id=f"{proposal.action_id}-EDITED",
-                    action="restart_service",
+                    action=proposal.action,
                     target=proposal.target,
                     change_id=proposal.change_id,
-                    description="Restart service instead of config revert",
+                    description=f"{proposal.description} [EDIT: Rolling drain constraint]",
                     reason=proposal.reason,
                     risk="low",
                     requires_approval=True
@@ -254,7 +255,12 @@ class TestIncidentResponseAgent(unittest.TestCase):
             alert=self.alert,
             severity="P1",
             status=IncidentStatus.APPROVED,
-            approval_status=HumanApprovalRecord(decision=ApprovalDecision.APPROVED, approver="Lead")
+            approval_status=HumanApprovalRecord(
+                decision=ApprovalDecision.APPROVED,
+                approver="Lead",
+                original_action_id="FIX-TEST",
+                incident_id="IR-999",
+            )
         )
         proposal = RemediationProposal(
             action_id="FIX-TEST",
@@ -544,6 +550,237 @@ class TestIncidentResponseAgent(unittest.TestCase):
         # Degraded metrics penalty applied: confidence reduced from 0.98 to ~0.83 (0.98 * 0.85)
         self.assertLess(state.confidence, 0.90)
 
+    # 17. Incident session and rejection report isolation
+    def test_incident_and_rejection_session_isolation(self):
+        """Verifies that separate incidents maintain complete session and rejection report isolation.
+        
+        IR-005 (decoy_deploy, DEPLOY-092) and IR-003 (bad_deploy, DEPLOY-087) must never leak
+        identifiers, rejection details, or audit evidence across each other's escalation reports.
+        """
+        # Incident A: IR-005 (decoy_deploy)
+        alert_a = AlertDetails(
+            incident_id="IR-005",
+            alert_name="checkout-api-high-error-rate",
+            service="checkout-api",
+            severity="P1",
+            triggered_at="2026-11-20T17:15:00Z",
+            metric="5xx_rate_pct",
+            value=24.6,
+            threshold=2.0,
+            description="checkout-api 5xx rate spiked to 24.6%"
+        )
+        state_a = IncidentState(
+            incident_id="IR-005",
+            alert=alert_a,
+            severity="P1",
+            status=IncidentStatus.ESCALATED,
+            escalation_reason="Human operator rejected rollback of DEPLOY-092 via TrueForge approval interface."
+        )
+        proposal_a = RemediationProposal(
+            action_id="PROP-IR005-01",
+            action="rollback_deploy",
+            target="checkout-api",
+            change_id="DEPLOY-092",
+            description="Rollback release DEPLOY-092",
+            reason="NullPointerException after v4.12.0",
+            risk="high"
+        )
+        state_a.proposed_remediation = proposal_a
+        state_a.approval_status = HumanApprovalRecord(
+            decision=ApprovalDecision.REJECTED,
+            approver="trueforge-admin",
+            decision_reason="Operator decided to investigate config CFG-218 first"
+        )
+
+        # Incident B: IR-003 (bad_deploy)
+        alert_b = AlertDetails(
+            incident_id="IR-003",
+            alert_name="checkout-api-5xx-error-rate-high",
+            service="checkout-api",
+            severity="P1",
+            triggered_at="2026-11-20T11:30:00Z",
+            metric="5xx_rate_pct",
+            value=15.2,
+            threshold=1.0,
+            description="Checkout API 5xx rate spiked to 15.2%"
+        )
+        state_b = IncidentState(
+            incident_id="IR-003",
+            alert=alert_b,
+            severity="P1",
+            status=IncidentStatus.ESCALATED,
+            escalation_reason="Human operator rejected rollback of DEPLOY-087."
+        )
+        proposal_b = RemediationProposal(
+            action_id="PROP-IR003-01",
+            action="rollback_deploy",
+            target="checkout-api",
+            change_id="DEPLOY-087",
+            description="Rollback release DEPLOY-087",
+            reason="NullPointerException in CartService",
+            risk="high"
+        )
+        state_b.proposed_remediation = proposal_b
+        state_b.approval_status = HumanApprovalRecord(
+            decision=ApprovalDecision.REJECTED,
+            approver="on-call-sre",
+            decision_reason="Awaiting hotfix confirmation from checkout team"
+        )
+
+        # Generate escalation reports
+        report_a = write_escalation_summary(state_a, state_a.escalation_reason)
+        report_b = write_escalation_summary(state_b, state_b.escalation_reason)
+
+        # Strict Isolation Assertions for Incident A (IR-005)
+        self.assertIn("IR-005", report_a)
+        self.assertIn("DEPLOY-092", report_a)
+        self.assertIn("Operator decided to investigate config CFG-218 first", report_a)
+        self.assertNotIn("IR-003", report_a)
+        self.assertNotIn("DEPLOY-087", report_a)
+        self.assertNotIn("Awaiting hotfix confirmation from checkout team", report_a)
+
+        # Strict Isolation Assertions for Incident B (IR-003)
+        self.assertIn("IR-003", report_b)
+        self.assertIn("DEPLOY-087", report_b)
+        self.assertIn("Awaiting hotfix confirmation from checkout team", report_b)
+        self.assertNotIn("IR-005", report_b)
+        self.assertNotIn("DEPLOY-092", report_b)
+        self.assertNotIn("Operator decided to investigate config CFG-218 first", report_b)
+
+    # 18. Large context and telemetry stress test (10,000+ entries)
+    def test_large_context_and_telemetry_stress(self):
+        """Stress test verifying that 10,000+ log lines are summarized without signal loss.
+        
+        Asserts:
+        - 10,500 lines ingested.
+        - Critical anomaly (NullPointerException, count=50, onset=10:35:15Z) survives summarization.
+        - Decoy errors do not become the top cause.
+        - Evidence fusion identifies DEPLOY-105 as root cause with high confidence (>= 0.90).
+        - Decoy change CFG-301 is eliminated.
+        - Provenance is preserved.
+        """
+        fixture_dir = Path("data/incidents/stress_test_10k")
+        self.assertTrue(fixture_dir.exists(), "stress_test_10k fixture must exist")
+
+        log_file = fixture_dir / "app.log"
+        with open(log_file, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+        self.assertGreaterEqual(len(lines), 10000, "Must contain at least 10,000 log lines")
+
+        # 1. Test log analyst streaming extraction
+        from agents.log_analyst import analyze_logs
+        findings = analyze_logs(str(log_file))
+        self.assertTrue(findings.success)
+        self.assertEqual(findings.top_error, "NullPointerException")
+        self.assertEqual(findings.total_errors, 50)
+        self.assertEqual(findings.patterns[0]["first_seen"], "2026-11-24T10:35:15Z")
+
+        # 2. Test MCP tool direct invocation
+        from evidence_mcp_server import search_logs
+        mcp_res = search_logs("stress_test_10k")
+        self.assertTrue(mcp_res["success"])
+        self.assertEqual(mcp_res["top_error"], "NullPointerException")
+        self.assertEqual(mcp_res["total_errors"], 50)
+
+        # 3. Test full parallel coordinator investigation
+        with open(fixture_dir / "alert.json", "r", encoding="utf-8") as f:
+            alert_data = json.load(f)
+        alert = AlertDetails(**{k: v for k, v in alert_data.items() if k != "provenance"})
+
+        t_start = time.perf_counter()
+        inv = run_parallel_investigation(str(fixture_dir), alert)
+        duration = time.perf_counter() - t_start
+
+        # Sub-second processing of 10k logs
+        self.assertLess(duration, 2.0, "Investigation of 10k entries must finish in under 2 seconds")
+        self.assertTrue(inv["logs"].success)
+        self.assertTrue(inv["metrics"].success)
+        self.assertTrue(inv["deploys"].success)
+
+        # 4. Test evidence fusion & root cause ranking
+        all_ev, hypotheses, leading, decision, missing = fuse_and_rank_evidence(
+            "bad_deploy", alert, inv["logs"], inv["metrics"], inv["deploys"]
+        )
+        self.assertIsNotNone(leading)
+        self.assertEqual(leading.id, "H1")
+        self.assertIn("Bad code deploy", leading.label)
+        self.assertGreaterEqual(leading.confidence, 0.90)
+        self.assertEqual(leading.recommended_action, "rollback_deploy")
+
+        # Verify decoy change CFG-301 (at 09:15:00Z) was eliminated
+        h2 = next((h for h in hypotheses if h.id == "H2"), None)
+        self.assertIsNotNone(h2)
+        self.assertTrue(h2.eliminated)
+        self.assertLessEqual(h2.confidence, 0.10)
+
+    def test_e2e_lifecycle_bad_deploy_and_rejection_drill(self):
+        """AEGIS Test 4 automated regression test: full 8-stage lifecycle and rejection drill."""
+        fixture_dir = Path("data/incidents/bad_deploy")
+        from apply_fix_server import get_fixes_log_path
+        ledger_path = get_fixes_log_path()
+
+        # Run A: Full Approval Lifecycle
+        def oncall_approve(proposal, state):
+            return ApprovalDecision.APPROVED, "SRE-OnCall-Lead", "Verified NPE correlation with DEPLOY-087", None
+
+        orch_a = IncidentOrchestrator(
+            incident_dir=str(fixture_dir),
+            incident_type="bad_deploy",
+            approval_callback=oncall_approve
+        )
+        state_a = orch_a.run()
+
+        self.assertEqual(state_a.status, IncidentStatus.CLOSED)
+        self.assertIsNotNone(state_a.selected_root_cause)
+        self.assertEqual(state_a.selected_root_cause.recommended_action, "rollback_deploy")
+        self.assertGreaterEqual(state_a.confidence, 0.90)
+        self.assertIsNotNone(state_a.execution_result)
+        self.assertEqual(state_a.execution_result.status, "simulated_applied")
+        self.assertEqual(state_a.execution_result.change_id, "DEPLOY-087")
+        self.assertIsNotNone(state_a.verification_result)
+        self.assertEqual(state_a.verification_result.verdict, VerificationVerdict.RECOVERED)
+        self.assertAlmostEqual(state_a.verification_result.post_fix_value, 0.35, places=2)
+
+        report_file = fixture_dir / "report.md"
+        self.assertTrue(report_file.exists())
+        report_text = report_file.read_text(encoding="utf-8")
+        for marker in ["INCIDENT RESOLUTION REPORT", "── TIMELINE", "── ROOT CAUSE ANALYSIS", "── ACTIONS TAKEN & APPROVAL"]:
+            self.assertIn(marker, report_text)
+
+        # Run B: Isolated Rejection Drill
+        def director_reject(proposal, state):
+            return ApprovalDecision.REJECTED, "SRE-Director", "Change freeze in effect; manual hotfix required", None
+
+        # Capture count before rejection
+        def count_lines(p):
+            if not p.exists():
+                return 0
+            with open(p, "r", encoding="utf-8") as f:
+                return sum(1 for line in f if line.strip())
+
+        count_before_reject = count_lines(ledger_path)
+
+        orch_b = IncidentOrchestrator(
+            incident_dir=str(fixture_dir),
+            incident_type="bad_deploy",
+            approval_callback=director_reject
+        )
+        state_b = orch_b.run()
+
+        self.assertEqual(state_b.status, IncidentStatus.ESCALATED)
+        self.assertIsNone(state_b.execution_result)
+        self.assertEqual(count_lines(ledger_path), count_before_reject, "apply_fix must not write on rejection")
+
+        esc_file = fixture_dir / "escalation_summary.md"
+        self.assertTrue(esc_file.exists())
+        esc_text = esc_file.read_text(encoding="utf-8")
+        self.assertIn("DEPLOY-087", esc_text)
+        self.assertIn("rejected", esc_text.lower())
+
+        # Cleanup ledger
+        if ledger_path.exists():
+            with open(ledger_path, "w", encoding="utf-8") as f:
+                pass
 
 
 if __name__ == "__main__":

@@ -16,6 +16,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
+from state import sanitize_evidence_text
+
 
 def _tokenize(text: str) -> set[str]:
     """Lower-case, strip punctuation, return a set of non-trivial tokens."""
@@ -79,6 +81,11 @@ class MemoryStore:
         Enforces deduplication: if record with matching incident_id exists, updates it.
         """
         records = self.load_all()
+        # Sanitize string fields before persisting to prevent secret/PII storage
+        sanitized_record: Dict[str, Any] = {}
+        for k, v in record.items():
+            sanitized_record[k] = sanitize_evidence_text(v) if isinstance(v, str) else v
+        record = sanitized_record
         incident_id = record.get("incident_id")
         
         if "timestamp" not in record:

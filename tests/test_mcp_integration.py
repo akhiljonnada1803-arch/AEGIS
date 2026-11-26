@@ -307,9 +307,26 @@ class TestMCPIntegration(unittest.TestCase):
         self.assertEqual(rec_p.status, "blocked")
 
         # 10b: With explicit human approval (Status: APPROVED) -> Must succeed
+        from agents.sandbox_runner import validate_remediation_proposal
+        val_res = validate_remediation_proposal(
+            dominant_error="connection pool exhausted",
+            proposed_action=proposal.action,
+            target_service=proposal.target,
+            change_id=proposal.change_id or "",
+            incident_id="IR-001",
+            proposal_id=proposal.action_id,
+            record_validation=True,
+        )
+        self.assertIn(val_res.status, ("passed", "warning"))
+
         state_approved = IncidentState("IR-001", alert, "P1", status=IncidentStatus.APPROVED)
+        state_approved.sandbox_results = val_res
         state_approved.approval_status = HumanApprovalRecord(
-            decision=ApprovalDecision.APPROVED, approver="SiteReliabilityLead", decision_reason="Approved for mitigation"
+            decision=ApprovalDecision.APPROVED,
+            approver="SiteReliabilityLead",
+            decision_reason="Approved for mitigation",
+            original_action_id=proposal.action_id,
+            incident_id="IR-001",
         )
         success_a, rec_a = execute_approved_remediation(state_approved, proposal, mcp_client=self.client)
         self.assertTrue(success_a)

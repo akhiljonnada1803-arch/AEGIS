@@ -8,11 +8,159 @@ remediation execution, verification, and retry/escalation tracking.
 
 from __future__ import annotations
 
+import base64
 import enum
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import time
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
+
+_EPHEMERAL_APPROVAL_SECRET = secrets.token_hex(32)
+
+
+def get_approval_signing_secret(require_persistent: Optional[bool] = None) -> str:
+    """Returns the dedicated HMAC signing secret for approval tokens (never shares ACTIONS_MCP_TOKEN)."""
+    secret = os.environ.get("APPROVAL_SIGNING_SECRET", "").strip()
+    is_prod = (
+        require_persistent
+        if require_persistent is not None
+        else (
+            os.environ.get("PRODUCTION_MODE", "").strip() == "1"
+            or os.environ.get("AEGIS_ENV", "").strip().lower() == "production"
+        )
+    )
+    if not secret:
+        if is_prod:
+            raise RuntimeError("APPROVAL_SIGNING_SECRET must be configured in production mode.")
+        secret = _EPHEMERAL_APPROVAL_SECRET
+        os.environ.setdefault("APPROVAL_SIGNING_SECRET", secret)
+    return secret
+
+
+def issue_approval_token(
+    incident_id: str,
+    proposal_id: str,
+    action: str,
+    target_service: str,
+    change_id: str = "",
+    decision: str = "APPROVED",
+    approver: str = "human-operator",
+    ttl_seconds: int = 300,
+    approval_id: Optional[str] = None,
+) -> str:
+    """Issues a short-lived HMAC-SHA256 signed approval token bound to exact proposal fields."""
+    now = time.time()
+    payload = {
+        "approval_id": approval_id or str(uuid.uuid4()),
+        "incident_id": (incident_id or "").strip(),
+        "proposal_id": (proposal_id or "").strip(),
+        "action": (action or "").strip(),
+        "target_service": (target_service or "").strip(),
+        "change_id": (change_id or "").strip(),
+        "decision": (decision or "").strip().upper(),
+        "approver": (approver or "human-operator").strip(),
+        "issued_at": now,
+        "expires_at": now + ttl_seconds,
+    }
+    raw_json = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    b64_payload = base64.urlsafe_b64encode(raw_json).decode("ascii").rstrip("=")
+    sig = hmac.new(
+        get_approval_signing_secret().encode("utf-8"),
+        b64_payload.encode("ascii"),
+        hashlib.sha256,
+    ).hexdigest()
+    return f"{b64_payload}.{sig}"
+
+
+def verify_approval_token(
+    token: str,
+    expected_incident_id: str,
+    expected_proposal_id: str,
+    expected_action: str,
+    expected_target: str,
+    expected_change_id: str = "",
+) -> Tuple[bool, Dict[str, Any], str]:
+    """Verifies HMAC signature, expiration, decision, and exact proposal binding."""
+    tok = (token or "").strip()
+    if not tok or "." not in tok:
+        return False, {}, "Approval enforcement failed: missing or malformed approval_token."
+
+    b64_payload, provided_sig = tok.split(".", 1)
+    try:
+        signing_secret = get_approval_signing_secret()
+    except RuntimeError as sec_err:
+        return False, {}, f"Approval enforcement failed: {sec_err}"
+    expected_sig = hmac.new(
+        signing_secret.encode("utf-8"),
+        b64_payload.encode("ascii"),
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(provided_sig, expected_sig):
+        return False, {}, "Approval enforcement failed: invalid approval_token signature."
+
+    try:
+        padded = b64_payload + "=" * (-len(b64_payload) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+    except Exception:
+        return False, {}, "Approval enforcement failed: unreadable approval_token payload."
+
+    if payload.get("decision") != "APPROVED":
+        return False, payload, f"Approval enforcement failed: decision is '{payload.get('decision')}', not APPROVED."
+
+    exp = payload.get("expires_at", 0)
+    if not isinstance(exp, (int, float)) or time.time() > exp:
+        return False, payload, "Approval enforcement failed: approval_token has expired."
+
+    if not payload.get("approval_id"):
+        return False, payload, "Approval enforcement failed: missing approval_id."
+
+    checks = [
+        ("incident_id", payload.get("incident_id", ""), (expected_incident_id or "").strip()),
+        ("proposal_id", payload.get("proposal_id", ""), (expected_proposal_id or "").strip()),
+        ("action", payload.get("action", ""), (expected_action or "").strip()),
+        ("target_service", payload.get("target_service", ""), (expected_target or "").strip()),
+        ("change_id", payload.get("change_id", ""), (expected_change_id or "").strip()),
+    ]
+    for field_name, got, want in checks:
+        if got != want:
+            return False, payload, (
+                f"Approval enforcement failed: {field_name} mismatch "
+                f"(token='{got}', requested='{want}')."
+            )
+
+    return True, payload, ""
+
+
+def sanitize_evidence_text(text: str) -> str:
+    """Redacts secrets, API keys, tokens, and PII from log/evidence strings before LLM or memory storage."""
+    if not text:
+        return text
+    s = str(text)
+    # Secrets / Tokens / API Keys
+    s = re.sub(r"(?i)(bearer\s+)[a-zA-Z0-9_\-\.]+", r"\1***REDACTED***", s)
+    s = re.sub(r"\bsk-[A-Za-z0-9_\-]{16,}\b", "***REDACTED_KEY***", s)
+    s = re.sub(r"\bAIza[0-9A-Za-z_\-]{20,}\b", "***REDACTED_KEY***", s)
+    s = re.sub(r"\bghp_[A-Za-z0-9]{20,}\b", "***REDACTED_KEY***", s)
+    s = re.sub(r"\bAKIA[0-9A-Z]{16}\b", "***REDACTED_KEY***", s)
+    s = re.sub(r"(?i)\b(password|passwd|pwd|api_key|apikey|secret|token|authorization)\s*[:=]\s*([^\s,;\"']+)", r"\1=***REDACTED***", s)
+    # Database / URI connection string credentials (scheme://user:pass@host)
+    s = re.sub(r"([a-zA-Z][a-zA-Z0-9+.-]*://[^:\s/]+:)([^@\s]+)(@)", r"\1***REDACTED***\3", s)
+    # PII (emails, SSNs)
+    s = re.sub(r"\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b", "[REDACTED_EMAIL]", s)
+    s = re.sub(r"\b\d{3}-\d{2}-\d{4}\b", "[REDACTED_SSN]", s)
+    return s
+
+
+# Configurable investigation lookback window (minutes) shared across MCP and Python analysts
+DEFAULT_INVESTIGATION_WINDOW_MINUTES: int = max(1, int(os.environ.get("INVESTIGATION_WINDOW_MINUTES", "240")))
 
 # Temporal causality window heuristics (in seconds)
 ONSET_WINDOW_DEPLOY_EXCEPTION_SECONDS: int = 300      # 5 minutes: code deploys with runtime exceptions/crashes
@@ -207,6 +355,14 @@ class HumanApprovalRecord:
     original_action_id: Optional[str] = None
     edited_action: Optional[RemediationProposal] = None
     timestamp: Optional[str] = None
+    incident_id: Optional[str] = None
+    approved_action: Optional[str] = None
+    approved_target: Optional[str] = None
+    approved_change_id: Optional[str] = None
+    used: bool = False
+    expires_at: Optional[float] = None
+    approval_id: Optional[str] = None
+    approval_token: Optional[str] = None
 
 
 @dataclass

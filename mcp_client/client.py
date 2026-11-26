@@ -67,9 +67,8 @@ def redact_sensitive_data(obj: Any, redact_keys: Optional[List[str]] = None) -> 
     elif isinstance(obj, list):
         return [redact_sensitive_data(item, keys_to_match) for item in obj]
     elif isinstance(obj, str):
-        if re.search(r"bearer\s+[a-zA-Z0-9_\-\.]+", obj, re.IGNORECASE):
-            return re.sub(r"(bearer\s+)[a-zA-Z0-9_\-\.]+", r"\1***REDACTED***", obj, flags=re.IGNORECASE)
-        return obj
+        from state import sanitize_evidence_text
+        return sanitize_evidence_text(obj)
     return obj
 
 

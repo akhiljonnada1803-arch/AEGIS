@@ -7,15 +7,63 @@ to validate causality, temporal alignment, and remediation pattern safety.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from state import ONSET_WINDOW_SECONDS, SandboxValidationResult
 
 SANDBOX_DIR = Path(__file__).resolve().parent.parent / "sandbox"
+ROOT_DIR = Path(__file__).resolve().parent.parent
+
+
+def _get_validations_path() -> Path:
+    env_path = os.environ.get("VALIDATIONS_PATH", "").strip()
+    if env_path:
+        return Path(env_path).resolve()
+    return ROOT_DIR / "validations.jsonl"
+
+
+def record_validation_result(
+    action: str,
+    target: str,
+    change_id: str,
+    status: str,
+    incident_id: str = "",
+    proposal_id: str = "",
+) -> None:
+    """Persists a deterministic validation record to VALIDATIONS_PATH for server-side enforcement."""
+    vpath = _get_validations_path()
+    vpath.parent.mkdir(parents=True, exist_ok=True)
+    inc_s = (incident_id or "").strip()
+    prop_s = (proposal_id or "").strip()
+    act_s = action.strip()
+    tgt_s = target.strip()
+    cid_s = (change_id or "").strip()
+    prop_key = f"{inc_s}|{prop_s}|{act_s}|{tgt_s}|{cid_s}"
+    key_sha = hashlib.sha256(prop_key.encode("utf-8")).hexdigest()
+    now_ts = time.time()
+    utc_str = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now_ts))
+    val_entry = {
+        "sha256": key_sha,
+        "incident_id": inc_s,
+        "proposal_id": prop_s,
+        "action_id": prop_s,
+        "action": act_s,
+        "target_service": tgt_s,
+        "target": tgt_s,
+        "change_id": cid_s,
+        "status": status,
+        "utc_time": utc_str,
+        "timestamp": now_ts,
+    }
+    with vpath.open("a", encoding="utf-8") as vf:
+        vf.write(json.dumps(val_entry) + "\n")
 
 
 def run_onset_check(
@@ -80,6 +128,11 @@ def validate_remediation_proposal(
     window_seconds: int = ONSET_WINDOW_SECONDS,
     window_minutes: Optional[int] = None,
     requires_change_onset: bool = False,
+    target_service: Optional[str] = None,
+    change_id: Optional[str] = None,
+    incident_id: Optional[str] = None,
+    proposal_id: Optional[str] = None,
+    record_validation: bool = False,
 ) -> SandboxValidationResult:
     """
     Performs comprehensive sandbox verification before allowing a remediation
@@ -114,6 +167,19 @@ def validate_remediation_proposal(
         failed_checks.append("Missing change time or error onset for required causal check.")
 
     status = "failed" if failed_checks else ("warning" if warnings else "passed")
+    if (record_validation or target_service) and target_service:
+        try:
+            record_validation_result(
+                action=proposed_action,
+                target=target_service,
+                change_id=change_id or "",
+                status=status,
+                incident_id=incident_id or "",
+                proposal_id=proposal_id or "",
+            )
+        except Exception as rec_err:
+            warnings.append(f"Could not persist validation record: {rec_err}")
+
     return SandboxValidationResult(
         status=status,
         checks=checks,

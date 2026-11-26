@@ -2,11 +2,16 @@
 from __future__ import annotations
 
 import json
+import logging
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+from state import DEFAULT_INVESTIGATION_WINDOW_MINUTES
+
+logger = logging.getLogger("DeployAnalyst")
 
 
 @dataclass
@@ -20,9 +25,10 @@ class DeployFindings:
 def analyze_deploys(
     deploys_path: str,
     alert_time: str,
-    window_minutes: int = 30,
+    window_minutes: int = DEFAULT_INVESTIGATION_WINDOW_MINUTES,
     mcp_client: Optional[Any] = None,
     incident_id: str = "",
+    service: str = "",
 ) -> DeployFindings:
     """
     Reads deploys JSON or invokes the MCP get_deploy_history tool to find suspect changes.
@@ -31,9 +37,12 @@ def analyze_deploys(
     if mcp_client and hasattr(mcp_client, "invoke_tool"):
         target_id = incident_id or Path(deploys_path).parent.name
         try:
+            args_payload: Dict[str, Any] = {"incident_id": target_id, "window_minutes": window_minutes}
+            if service:
+                args_payload["service"] = service
             res = mcp_client.invoke_tool(
                 "get_deploy_history",
-                {"incident_id": target_id, "window_minutes": window_minutes},
+                args_payload,
                 caller="deploy_analyst",
             )
             if res.get("success") is True and "suspect_changes" in res:
@@ -42,13 +51,15 @@ def analyze_deploys(
                     all_recent=res.get("all_recent", []),
                     success=True,
                 )
-            elif res.get("status") == "blocked":
+            elif res.get("status") in ("blocked", "timeout"):
                 return DeployFindings(
                     success=False,
-                    failure_reason=res.get("error", "MCP tool blocked by security gate"),
+                    failure_reason=res.get("error", f"MCP tool {res.get('status')}"),
                 )
-        except Exception:
-            pass
+            elif res.get("success") is False:
+                logger.warning(f"get_deploy_history MCP returned error for '{target_id}': {res.get('error')}")
+        except Exception as e:
+            logger.warning(f"get_deploy_history MCP invocation failed for '{target_id}': {e}; falling back to local file")
 
     # 2. Local file analysis fallback
     path = Path(deploys_path)
@@ -64,6 +75,8 @@ def analyze_deploys(
     suspects = []
     recent = []
     for d in deploys:
+        if service and d.get("service") and d.get("service") != service:
+            continue
         # Support both "timestamp" and "time" field names
         ts = d.get("timestamp") or d.get("time", "")
         if not ts:

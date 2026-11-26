@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import textwrap
+import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -25,6 +26,7 @@ from state import (
     RemediationProposal,
     VerificationVerdict,
     compute_error_onset,
+    issue_approval_token,
 )
 from agents.investigation_coordinator import run_parallel_investigation
 from agents.evidence_fusion import fuse_and_rank_evidence
@@ -33,6 +35,12 @@ from agents.remediation_planner import plan_remediation
 from agents.remediation_executor import execute_approved_remediation
 from agents.verifier import verify_remediation
 from agents.report_writer import write_escalation_summary, write_report_from_state
+from core.interfaces import (
+    CostRecorderProtocol,
+    MCPClientProtocol,
+    MemoryRepositoryProtocol,
+    PrivacyGatewayProtocol,
+)
 from memory.memory_store import MemoryStore
 
 logger = logging.getLogger("IncidentOrchestrator")
@@ -67,8 +75,11 @@ class IncidentOrchestrator:
         force_verification_verdict: Optional[VerificationVerdict] = None,
         max_retries: int = 1,
         enable_mcp: bool = False,
-        mcp_client: Optional[Any] = None,
+        mcp_client: Optional[MCPClientProtocol | Any] = None,
         timeout_per_agent_s: float = 5.0,
+        memory_store: Optional[MemoryRepositoryProtocol] = None,
+        cost_tracker: Optional[CostRecorderProtocol] = None,
+        privacy_gateway: Optional[PrivacyGatewayProtocol] = None,
     ) -> None:
         self.incident_dir = Path(incident_dir)
         self.incident_type = incident_type
@@ -80,6 +91,9 @@ class IncidentOrchestrator:
         self.mcp_client = mcp_client
         self._owned_mcp_client = False
         self.timeout_per_agent_s = timeout_per_agent_s
+        self.memory_store = memory_store
+        self.cost_tracker = cost_tracker
+        self.privacy_gateway = privacy_gateway
 
     def run(self) -> IncidentState:
         # Initialize MCP if enabled
@@ -126,9 +140,19 @@ class IncidentOrchestrator:
 
         # 2. INITIALIZE_INCIDENT & Memory Recall
         state.transition_to(IncidentStatus.INITIALIZE_INCIDENT)
-        mem_store = MemoryStore()
+        mem_store = self.memory_store or MemoryStore()
         signature = f"{self.incident_type} {alert.service} {alert.metric}"
         mem_match = mem_store.find_similar(signature)
+        if self.cost_tracker is not None:
+            self.cost_tracker.record_usage({
+                "incident_id": alert.incident_id,
+                "provider": "deterministic",
+                "model": "deterministic/python",
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "tool_calls": 1,
+                "duration_ms": 0.0,
+            })
         if mem_match:
             state.memory_context = mem_match
             state.add_timeline_event(
@@ -154,6 +178,22 @@ class IncidentOrchestrator:
             f"metrics={state.metrics_findings.success if state.metrics_findings else False}, "
             f"deploys={state.deployment_findings.success if state.deployment_findings else False}"
         )
+
+        failed_analysts = []
+        for label, finding in (
+            ("logs", state.logs_findings),
+            ("metrics", state.metrics_findings),
+            ("deploys", state.deployment_findings),
+        ):
+            if not finding or not finding.success:
+                err_detail = finding.error if (finding and finding.error) else "unknown failure"
+                failed_analysts.append(f"{label} ({err_detail})")
+                state.errors.append(f"Analyst '{label}' failed or degraded: {err_detail}")
+        if failed_analysts:
+            state.add_timeline_event(
+                f"Investigation degraded — unavailable signals: {'; '.join(failed_analysts)}",
+                actor="investigation_coordinator",
+            )
 
         # 4. EVIDENCE_FUSION & ROOT_CAUSE_ANALYSIS
         state.transition_to(IncidentStatus.EVIDENCE_FUSION)
@@ -211,7 +251,12 @@ class IncidentOrchestrator:
                 error_onset=error_onset,
                 suspect_change_time=suspect_time,
                 window_seconds=ONSET_WINDOW_SECONDS,
-                requires_change_onset=bool(proposal.action in ("revert_config", "rollback_deploy") and suspect_time)
+                requires_change_onset=bool(proposal.action in ("revert_config", "rollback_deploy") and suspect_time),
+                target_service=proposal.target,
+                change_id=proposal.change_id or "",
+                incident_id=state.incident_id,
+                proposal_id=proposal.action_id,
+                record_validation=True,
             )
             state.sandbox_results = sandbox_res
 
@@ -250,6 +295,7 @@ class IncidentOrchestrator:
             state.transition_to(IncidentStatus.VERIFICATION)
             v_result = verify_remediation(
                 proposal=approved_proposal,
+                incident_dir=str(self.incident_dir),
                 force_verdict=self.force_verification_verdict
             )
             state.verification_result = v_result
@@ -326,11 +372,29 @@ class IncidentOrchestrator:
                 decision, approver, reason, edited_proposal = self._cli_approval_prompt(current_proposal, state)
 
             if decision == ApprovalDecision.APPROVED:
+                appr_id = str(uuid.uuid4())
+                appr_tok = issue_approval_token(
+                    incident_id=state.incident_id,
+                    proposal_id=current_proposal.action_id,
+                    action=current_proposal.action,
+                    target_service=current_proposal.target,
+                    change_id=current_proposal.change_id or "",
+                    decision="APPROVED",
+                    approver=approver,
+                    approval_id=appr_id,
+                )
                 state.approval_status = HumanApprovalRecord(
                     decision=ApprovalDecision.APPROVED,
                     approver=approver,
                     decision_reason=reason or "approved",
-                    original_action_id=current_proposal.action_id
+                    original_action_id=current_proposal.action_id,
+                    incident_id=state.incident_id,
+                    approved_action=current_proposal.action,
+                    approved_target=current_proposal.target,
+                    approved_change_id=current_proposal.change_id,
+                    used=False,
+                    approval_id=appr_id,
+                    approval_token=appr_tok,
                 )
                 state.transition_to(IncidentStatus.APPROVED, f"Approved by {approver}")
                 return current_proposal
@@ -364,7 +428,12 @@ class IncidentOrchestrator:
                         error_onset=error_onset,
                         suspect_change_time=suspect_time,
                         window_seconds=ONSET_WINDOW_SECONDS,
-                        requires_change_onset=bool(current_proposal.action in ("revert_config", "rollback_deploy") and suspect_time)
+                        requires_change_onset=bool(current_proposal.action in ("revert_config", "rollback_deploy") and suspect_time),
+                        target_service=current_proposal.target,
+                        change_id=current_proposal.change_id or "",
+                        incident_id=state.incident_id,
+                        proposal_id=current_proposal.action_id,
+                        record_validation=True,
                     )
                     state.sandbox_results = sandbox_res
                     if sandbox_res.status == "failed":
