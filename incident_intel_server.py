@@ -10,6 +10,7 @@ Exposes read-only intelligence and deterministic validation tools for the Incide
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -18,6 +19,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+from storage.encrypted_records import append_jsonl_record, read_jsonl_records
 
 try:
     from mcp.server import MCPServer
@@ -179,8 +182,10 @@ def get_validations_path() -> Path:
 def validate_proposal(
     incident_id: str,
     action: str,
-    target: str,
+    target: str = "",
     change_id: str = "",
+    proposal_id: str = "",
+    target_service: str = "",
 ) -> Dict[str, Any]:
     """Execute deterministic sandbox checks (pattern matching and temporal causality) on a proposed remediation.
     
@@ -189,13 +194,17 @@ def validate_proposal(
     action: Proposed remediation action (revert_config, rollback_deploy, restart_service, scale_down).
     target: Target service name (e.g. checkout-api).
     change_id: Optional ID of the deployment or config change being reverted.
+    proposal_id: Unique proposal identifier bound across validation, approval, and execution.
+    target_service: Optional alias for target service name.
     """
     try:
-        if not action or not target:
+        eff_target = (target_service or target or "").strip()
+        if not action or not eff_target:
             return {
                 "success": False,
-                "error": "Missing required arguments: both 'action' and 'target' must be provided.",
+                "error": "Missing required arguments: both 'action' and 'target' (or 'target_service') must be provided.",
             }
+        target = eff_target
 
         inc_dir, err = _resolve_incident_path(incident_id)
         if err:
@@ -391,21 +400,29 @@ def validate_proposal(
         try:
             vpath = get_validations_path()
             vpath.parent.mkdir(parents=True, exist_ok=True)
-            prop_key = f"{action.strip()}|{target.strip()}|{(change_id or '').strip()}"
+            inc_s = incident_id.strip()
+            prop_s = (proposal_id or "").strip()
+            act_s = action.strip()
+            tgt_s = target.strip()
+            cid_s = (change_id or "").strip()
+            prop_key = f"{inc_s}|{prop_s}|{act_s}|{tgt_s}|{cid_s}"
             key_sha = hashlib.sha256(prop_key.encode("utf-8")).hexdigest()
             now_ts = time.time()
             utc_str = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now_ts))
             val_entry = {
                 "sha256": key_sha,
+                "incident_id": inc_s,
+                "proposal_id": prop_s,
+                "action_id": prop_s,
+                "action": act_s,
+                "target_service": tgt_s,
+                "target": tgt_s,
+                "change_id": cid_s,
                 "status": status,
                 "utc_time": utc_str,
                 "timestamp": now_ts,
-                "action": action.strip(),
-                "target": target.strip(),
-                "change_id": (change_id or "").strip(),
             }
-            with vpath.open("a", encoding="utf-8") as vf:
-                vf.write(json.dumps(val_entry) + "\n")
+            append_jsonl_record(vpath, val_entry, aad="validations")
         except Exception as log_err:
             warnings.append(f"Could not record validation entry: {log_err}")
 
@@ -593,18 +610,10 @@ def verify_fix(
 
     applied_record = None
     try:
-        with open(fixes_file, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    rec = json.loads(line)
-                    if rec.get("operation_id") == operation_id.strip():
-                        applied_record = rec
-                        break
-                except Exception:
-                    continue
+        for rec in read_jsonl_records(fixes_file):
+            if rec.get("operation_id") == operation_id.strip():
+                applied_record = rec
+                break
     except Exception as e:
         return {"success": False, "error": f"Error reading applied fixes log: {e}"}
 
@@ -658,8 +667,9 @@ class BearerAuthMiddleware:
         if scope["type"] == "http":
             headers = dict(scope.get("headers", []))
             auth_header = headers.get(b"authorization", b"").decode("utf-8", errors="replace").strip()
-            expected = f"Bearer {self.token}"
-            if auth_header != expected:
+            expected = f"Bearer {self.token}" if self.token else ""
+            is_valid = bool(self.token and hmac.compare_digest(auth_header, expected))
+            if not is_valid:
                 body = json.dumps({"error": "Unauthorized: invalid or missing bearer token"}).encode("utf-8")
                 await send({
                     "type": "http.response.start",
@@ -679,7 +689,7 @@ class BearerAuthMiddleware:
 
 if __name__ == "__main__":
     transport = sys.argv[1] if len(sys.argv) > 1 else "stdio"
-    token = os.environ.get("INTEL_MCP_TOKEN") or os.environ.get("ACTIONS_MCP_TOKEN", "").strip()
+    token = os.environ.get("INTEL_MCP_TOKEN", "").strip()
 
     if transport in ("sse", "--sse"):
         port = int(sys.argv[2]) if len(sys.argv) > 2 else 8793

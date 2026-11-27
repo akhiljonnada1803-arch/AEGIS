@@ -190,6 +190,11 @@ def write_escalation_summary(state: IncidentState, reason: str) -> str:
     if state.remediation_history:
         for idx, r in enumerate(state.remediation_history, 1):
             lines.append(f"  Attempt #{idx}: {r.action} on {r.target} [{r.change_id or 'none'}]")
+    elif state.proposed_remediation:
+        p = state.proposed_remediation
+        lines.append(f"  Proposed & Rejected: {p.action} on {p.target} [Change ID: {p.change_id or 'none'}] (Risk: {p.risk})")
+        if state.approval_status.decision_reason:
+            lines.append(f"  Rejection Reason: {state.approval_status.decision_reason}")
     else:
         lines.append("  No remediation attempted (rejected or insufficient evidence).")
 

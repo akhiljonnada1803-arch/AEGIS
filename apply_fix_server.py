@@ -3,9 +3,14 @@ import hmac
 import json
 import os
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
+
+from state import verify_approval_token
+from storage.approval_store import SQLiteApprovalStore
+from storage.encrypted_records import append_jsonl_record, read_jsonl_records
 
 try:
     from mcp.server import MCPServer
@@ -38,6 +43,8 @@ ALLOWED_TARGETS = {
     "apache-service",
     "ssh-service",
 }
+ALLOWED_TARGETS = {"checkout-api", "registration-api", "notification-service"}
+_APPROVAL_CONSUME_LOCK = threading.Lock()
 
 
 def get_fixes_log_path() -> Path:
@@ -55,38 +62,89 @@ def get_validations_path() -> Path:
 
 
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
-def apply_fix(action: str, target: str, change_id: str = "", reason: str = "") -> dict:
+def apply_fix(
+    action: str,
+    target: str = "",
+    change_id: str = "",
+    reason: str = "",
+    incident_id: str = "",
+    proposal_id: str = "",
+    target_service: str = "",
+    approval_token: str = "",
+) -> dict:
     """Apply an approved remediation (SIMULATED: only writes a record, changes nothing real).
     action: one of revert_config, rollback_deploy, restart_service, scale_down.
     target: the service name, for example checkout-api.
     change_id: the config change or deploy being reverted, for example CFG-204.
     reason: one sentence of evidence for the fix.
+    incident_id: incident identifier bound to the validation record.
+    proposal_id: unique proposal/action identifier bound to the validation record.
+    target_service: optional alias for target service name.
+    approval_token: HMAC-signed human approval authorization token.
     """
+    eff_target = (target_service or target or "").strip()
     if action not in ALLOWED_ACTIONS:
         return {"status": "rejected", "reason": f"Unknown action: {action}"}
-    if target not in ALLOWED_TARGETS:
-        return {"status": "rejected", "reason": f"Unknown target: {target}"}
+    if eff_target not in ALLOWED_TARGETS:
+        return {"status": "rejected", "reason": f"Unknown target: {eff_target}"}
+
+    inc_s = (incident_id or "").strip()
+    prop_s = (proposal_id or "").strip()
+    act_s = action.strip()
+    tgt_s = eff_target
+    cid_s = (change_id or "").strip()
 
     # Server-side validation enforcement (env-gated; default OFF)
     if os.environ.get("ENFORCE_VALIDATION", "").strip() == "1":
+        if not inc_s or not prop_s:
+            return {
+                "status": "rejected",
+                "reason": (
+                    "Validation enforcement failed: Missing required binding fields "
+                    "'incident_id' and/or 'proposal_id'. validate_proposal and apply_fix must share exact binding IDs."
+                ),
+            }
         vpath = get_validations_path()
-        key_str = f"{action.strip()}|{target.strip()}|{(change_id or '').strip()}"
-        target_sha = hashlib.sha256(key_str.encode("utf-8")).hexdigest()
+        bound_key = f"{inc_s}|{prop_s}|{act_s}|{tgt_s}|{cid_s}"
+        bound_sha = hashlib.sha256(bound_key.encode("utf-8")).hexdigest()
+        legacy_sha = hashlib.sha256(f"{act_s}|{tgt_s}|{cid_s}".encode("utf-8")).hexdigest()
+
+        # Check for duplicate/replayed proposal_id already executed in applied_fixes.jsonl
+        fixes_log = get_fixes_log_path()
+        if prop_s and fixes_log.exists():
+            try:
+                for frec in read_jsonl_records(fixes_log):
+                    if frec.get("proposal_id") == prop_s:
+                        return {
+                            "status": "rejected",
+                            "reason": f"Validation enforcement failed: Duplicate/replayed proposal_id '{prop_s}' already executed.",
+                        }
+            except Exception as e:
+                return {
+                    "status": "rejected",
+                    "reason": f"Validation enforcement failed: Could not read/decrypt fixes ledger: {e}",
+                }
 
         matching_records = []
         if vpath.exists():
             try:
-                with vpath.open("r", encoding="utf-8") as f:
-                    for line in f:
-                        line = line.strip()
-                        if not line:
-                            continue
-                        try:
-                            rec = json.loads(line)
-                            if rec.get("sha256") == target_sha:
-                                matching_records.append(rec)
-                        except Exception:
-                            continue
+                for rec in read_jsonl_records(vpath):
+                    rec_sha = rec.get("sha256", "")
+                    rec_inc = (rec.get("incident_id") or "").strip()
+                    rec_prop = (rec.get("proposal_id") or rec.get("action_id") or "").strip()
+                    rec_act = (rec.get("action") or "").strip()
+                    rec_tgt = (rec.get("target_service") or rec.get("target") or "").strip()
+                    rec_cid = (rec.get("change_id") or "").strip()
+
+                    # Reject cross-incident or cross-proposal mismatches explicitly
+                    if rec_inc != inc_s or rec_prop != prop_s:
+                        continue
+                    if rec_act != act_s or rec_tgt != tgt_s or rec_cid != cid_s:
+                        continue
+
+                    expected_sha = bound_sha if (rec_inc or rec_prop or "incident_id" in rec) else legacy_sha
+                    if rec_sha == expected_sha:
+                        matching_records.append(rec)
             except Exception as e:
                 return {
                     "status": "rejected",
@@ -98,7 +156,7 @@ def apply_fix(action: str, target: str, change_id: str = "", reason: str = "") -
                 "status": "rejected",
                 "reason": (
                     f"Validation enforcement failed: No prior validation record found for "
-                    f"action='{action}', target='{target}', change_id='{change_id}'. "
+                    f"incident_id='{inc_s}', proposal_id='{prop_s}', action='{act_s}', target='{tgt_s}', change_id='{cid_s}'. "
                     f"validate_proposal must be called before apply_fix."
                 ),
             }
@@ -118,8 +176,8 @@ def apply_fix(action: str, target: str, change_id: str = "", reason: str = "") -
             return {
                 "status": "rejected",
                 "reason": (
-                    f"Validation enforcement failed: Prior validation record for action='{action}', "
-                    f"target='{target}', change_id='{change_id}' is stale ({int(age_seconds)}s > 600s limit)."
+                    f"Validation enforcement failed: Prior validation record for action='{act_s}', "
+                    f"target='{tgt_s}', change_id='{cid_s}' is stale ({int(age_seconds)}s > 600s limit)."
                 ),
             }
 
@@ -127,25 +185,84 @@ def apply_fix(action: str, target: str, change_id: str = "", reason: str = "") -
             return {
                 "status": "rejected",
                 "reason": (
-                    f"Validation enforcement failed: Prior validation record for action='{action}', "
-                    f"target='{target}', change_id='{change_id}' has status '{rec_status}'. "
+                    f"Validation enforcement failed: Prior validation record for action='{act_s}', "
+                    f"target='{tgt_s}', change_id='{cid_s}' has status '{rec_status}'. "
                     f"Only 'passed' or 'warning' validations permit remediation."
                 ),
             }
 
+    # Server-side human approval authorization enforcement (when ENFORCE_APPROVAL=1 or ENFORCE_VALIDATION=1)
+    approval_payload: dict = {}
+    enforce_appr = (
+        os.environ.get("ENFORCE_APPROVAL", "").strip() == "1"
+        or os.environ.get("ENFORCE_VALIDATION", "").strip() == "1"
+    )
+    if enforce_appr:
+        ok_appr, approval_payload, appr_err = verify_approval_token(
+            token=approval_token,
+            expected_incident_id=inc_s,
+            expected_proposal_id=prop_s,
+            expected_action=act_s,
+            expected_target=tgt_s,
+            expected_change_id=cid_s,
+        )
+        if not ok_appr:
+            return {"status": "rejected", "reason": appr_err}
+
+    appr_id = approval_payload.get("approval_id", "")
     record = {
         "operation_id": str(uuid.uuid4()),
         "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "action": action,
-        "target": target,
-        "change_id": change_id,
+        "incident_id": inc_s,
+        "proposal_id": prop_s,
+        "approval_id": appr_id,
+        "approver": approval_payload.get("approver", ""),
+        "action": act_s,
+        "target": tgt_s,
+        "change_id": cid_s,
         "reason": (reason or "")[:256],
         "mode": "SIMULATION",
     }
-    target_log = get_fixes_log_path()
-    target_log.parent.mkdir(parents=True, exist_ok=True)
-    with target_log.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(record) + "\n")
+
+    with _APPROVAL_CONSUME_LOCK:
+        target_log = get_fixes_log_path()
+        if enforce_appr and appr_id and target_log.exists():
+            try:
+                for frec in read_jsonl_records(target_log):
+                    if frec.get("approval_id") == appr_id:
+                        return {
+                            "status": "rejected",
+                            "reason": f"Approval enforcement failed: Replayed approval_id '{appr_id}' already consumed.",
+                        }
+                    if prop_s and frec.get("proposal_id") == prop_s:
+                        return {
+                            "status": "rejected",
+                            "reason": f"Approval enforcement failed: Duplicate proposal_id '{prop_s}' already executed.",
+                        }
+            except Exception as e:
+                return {"status": "rejected", "reason": f"Approval enforcement error reading ledger: {e}"}
+
+        if enforce_appr and appr_id:
+            appr_db_env = os.environ.get("APPROVAL_STORE_PATH", "").strip()
+            if appr_db_env:
+                appr_db_path = Path(appr_db_env).resolve()
+            elif os.environ.get("APPLIED_FIXES_PATH", "").strip():
+                appr_db_path = target_log.with_suffix(".approvals.db")
+            else:
+                appr_db_path = Path(__file__).resolve().parent / "consumed_approvals.db"
+
+            ok_consume, consume_err = SQLiteApprovalStore(appr_db_path).consume_approval(
+                approval_id=appr_id,
+                proposal_id=prop_s,
+                incident_id=inc_s,
+            )
+            if not ok_consume:
+                return {"status": "rejected", "reason": consume_err}
+
+        try:
+            append_jsonl_record(target_log, record, aad="applied_fixes")
+        except Exception as e:
+            return {"status": "rejected", "reason": f"Persistence failed closed (encryption/write error): {e}"}
 
     # In the tool response shown to the model, rename bare 'time' to 'host_clock_recorded_at'
     resp = dict(record)

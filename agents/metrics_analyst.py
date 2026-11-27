@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import csv
 import json
+import logging
 import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger("MetricsAnalyst")
 
 
 @dataclass
@@ -54,13 +57,15 @@ def analyze_metrics(
                     anomalies=res.get("anomalies", []),
                     success=True,
                 )
-            elif res.get("status") == "blocked":
+            elif res.get("status") in ("blocked", "timeout"):
                 return MetricsFindings(
                     success=False,
-                    failure_reason=res.get("error", "MCP tool blocked by security gate"),
+                    failure_reason=res.get("error", f"MCP tool {res.get('status')}"),
                 )
-        except Exception:
-            pass
+            elif res.get("success") is False:
+                logger.warning(f"query_metrics MCP returned error for '{target_id}': {res.get('error')}")
+        except Exception as e:
+            logger.warning(f"query_metrics MCP invocation failed for '{target_id}': {e}; falling back to local file")
 
     # 2. Local file analysis fallback
     path = Path(metrics_path)

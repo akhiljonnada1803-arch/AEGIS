@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 
-from state import AlertDetails, AnalystExecutionResult
+from state import AlertDetails, AnalystExecutionResult, DEFAULT_INVESTIGATION_WINDOW_MINUTES
 from agents.log_analyst import analyze_logs
 from agents.metrics_analyst import analyze_metrics
 from agents.deploy_analyst import analyze_deploys
@@ -51,7 +51,7 @@ def run_parallel_investigation(
             "deploys": (
                 "deploy_analyst",
                 analyze_deploys,
-                (str(deploys_file), alert.triggered_at, 30, mcp_client, alert.incident_id),
+                (str(deploys_file), alert.triggered_at, DEFAULT_INVESTIGATION_WINDOW_MINUTES, mcp_client, alert.incident_id, alert.service),
             ),
         }
 

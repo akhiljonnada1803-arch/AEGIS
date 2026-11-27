@@ -28,6 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from mcp_client.connection import ConnectionState, MCPConnection, MCPConnectionConfig
 from mcp_client.tool_registry import DynamicToolRegistry, MCPTool, ToolPermission
+from storage.encrypted_records import append_jsonl_record, read_jsonl_records
 
 logger = logging.getLogger("MCPClientManager")
 
@@ -67,9 +68,8 @@ def redact_sensitive_data(obj: Any, redact_keys: Optional[List[str]] = None) -> 
     elif isinstance(obj, list):
         return [redact_sensitive_data(item, keys_to_match) for item in obj]
     elif isinstance(obj, str):
-        if re.search(r"bearer\s+[a-zA-Z0-9_\-\.]+", obj, re.IGNORECASE):
-            return re.sub(r"(bearer\s+)[a-zA-Z0-9_\-\.]+", r"\1***REDACTED***", obj, flags=re.IGNORECASE)
-        return obj
+        from state import sanitize_evidence_text
+        return sanitize_evidence_text(obj)
     return obj
 
 
@@ -469,9 +469,7 @@ class MCPClientManager:
 
         with self._audit_lock:
             try:
-                self.audit_log_file.parent.mkdir(parents=True, exist_ok=True)
-                with open(self.audit_log_file, "a", encoding="utf-8") as f:
-                    f.write(json.dumps(record) + "\n")
+                append_jsonl_record(self.audit_log_file, record, aad="mcp_audit")
             except Exception as e:
                 logger.error(f"Failed to write to audit log {self.audit_log_file}: {e}")
 
@@ -479,17 +477,8 @@ class MCPClientManager:
         """Returns all records from the audit log."""
         if not self.audit_log_file.exists():
             return []
-        records = []
         with self._audit_lock:
-            with open(self.audit_log_file, "r", encoding="utf-8") as f:
-                for line in f:
-                    line_str = line.strip()
-                    if line_str:
-                        try:
-                            records.append(json.loads(line_str))
-                        except Exception:
-                            continue
-        return records
+            return read_jsonl_records(self.audit_log_file)
 
     def close(self) -> None:
         """Closes all active sessions and shuts down the background loop."""
