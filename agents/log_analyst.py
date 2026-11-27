@@ -71,6 +71,10 @@ def analyze_logs(
                     "OutOfMemoryError",
                     "timeout connecting",
                     "HikariPool",
+                    "Directory index forbidden by rule",
+                    "POSSIBLE BREAK-IN ATTEMPT",
+                    "Failed password for invalid user",
+                    "Invalid user",
                 ]:
                     if pattern.lower() in line.lower():
                         key = pattern

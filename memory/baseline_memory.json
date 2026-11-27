@@ -28,5 +28,25 @@
     "approver_edit": "Flushed cache and fetched latest public keys from IdP provider",
     "outcome": "recovered",
     "timestamp": "2025-10-05T09:45:00Z"
+  },
+  {
+    "signature": "apache apache-service http_403_rate_pct",
+    "incident_id": "HIST-004",
+    "service": "apache-service",
+    "top_cause": "Config change introduced directory index access restriction",
+    "fix_applied": "revert_config",
+    "approver_edit": "Reverted httpd.conf DirectoryIndex restriction",
+    "outcome": "recovered",
+    "timestamp": "2025-11-12T14:00:00Z"
+  },
+  {
+    "signature": "ssh ssh-service auth_failure_rate_per_sec",
+    "incident_id": "HIST-005",
+    "service": "ssh-service",
+    "top_cause": "Security config change disabled rate limiting / fail2ban jail",
+    "fix_applied": "revert_config",
+    "approver_edit": "Reverted security rule and restored fail2ban rate limiting",
+    "outcome": "recovered",
+    "timestamp": "2025-11-15T16:30:00Z"
   }
 ]

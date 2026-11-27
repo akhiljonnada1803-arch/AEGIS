@@ -1,0 +1,36 @@
+[
+  {
+    "event_id": "DEPLOY-105",
+    "event_type": "deploy",
+    "service": "ssh-service",
+    "environment": "production",
+    "timestamp": "2026-11-19T10:00:00Z",
+    "deployed_by": "secops-bot",
+    "version": "OpenSSH_8.9p1",
+    "description": "Routine release: OpenSSH daemon package update and banner refresh.",
+    "status": "success",
+    "risk": "low"
+  },
+  {
+    "event_id": "CFG-302",
+    "event_type": "config_change",
+    "service": "ssh-service",
+    "environment": "production",
+    "timestamp": "2026-11-20T15:25:00Z",
+    "changed_by": "secops-admin@company.org",
+    "description": "Firewall and jail policy update: accidentally disabled fail2ban and rate limiting on port 22.",
+    "changes": {
+      "fail2ban.jail.ssh": {
+        "old": "enabled (maxretry=3, findtime=600)",
+        "new": "disabled"
+      },
+      "sshd_config.MaxStartups": {
+        "old": "10:30:100",
+        "new": "unlimited"
+      }
+    },
+    "jira_ticket": "SEC-912",
+    "status": "applied",
+    "risk": "high"
+  }
+]

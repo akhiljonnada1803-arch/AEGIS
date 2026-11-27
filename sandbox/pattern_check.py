@@ -18,6 +18,12 @@ MAPPINGS = {
     "nullpointerexception": ["rollback_deploy"],
     "outofmemoryerror": ["restart_service", "scale_down"],
     "timeout": ["revert_config", "restart_service", "rollback_deploy"],
+    "directory index forbidden": ["revert_config", "restart_service"],
+    "forbidden by rule": ["revert_config", "restart_service"],
+    "possible break-in attempt": ["revert_config", "restart_service"],
+    "break-in attempt": ["revert_config", "restart_service"],
+    "failed password": ["revert_config", "restart_service"],
+    "invalid user": ["revert_config", "restart_service"],
 }
 
 

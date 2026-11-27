@@ -1,0 +1,27 @@
+{
+  "_comment": "SIMULATED outcome model for incident verification. Maps applied remediation actions to post-fix metric telemetry.",
+  "service": "apache-service",
+  "metric": "http_403_rate_pct",
+  "threshold": 2.0,
+  "outcomes": [
+    {
+      "action": "revert_config",
+      "change_id": "CFG-301",
+      "post_fix_value": 0.2,
+      "verdict": "recovered",
+      "reasoning": "Reverting CFG-301 restored DirectoryIndex and Options +Indexes configuration in httpd.conf; http_403_rate_pct dropped to 0.2% (below threshold of 2.0). Full recovery verified."
+    },
+    {
+      "action": "restart_service",
+      "change_id": "",
+      "post_fix_value": 34.2,
+      "verdict": "still_failing",
+      "reasoning": "Restarting Apache reloaded existing httpd.conf; directory index forbidden rules remain active."
+    }
+  ],
+  "default_outcome": {
+    "post_fix_value": 34.6,
+    "verdict": "still_failing",
+    "reasoning": "Applied remediation did not resolve directory access rules; 403 Forbidden errors persist."
+  }
+}

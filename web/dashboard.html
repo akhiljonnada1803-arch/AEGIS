@@ -1,0 +1,1298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AEGIS — Mission Control & Guided Walkthrough</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+<style>
+    body {
+      background-color: #f8f7f3;
+      color: #171717;
+      font-family: 'Onest', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+    @keyframes pulse-ring {
+      0% { transform: scale(0.96); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.5); }
+      70% { transform: scale(1); box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+      100% { transform: scale(0.96); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+    }
+    .pulse-urgent {
+      animation: pulse-ring 2s infinite;
+    }
+    @keyframes amber-glow {
+      0%, 100% { border-color: rgba(245, 158, 11, 0.8); box-shadow: 0 0 15px rgba(245, 158, 11, 0.2); }
+      50% { border-color: rgba(245, 158, 11, 0.4); box-shadow: 0 0 5px rgba(245, 158, 11, 0.08); }
+    }
+    .amber-gate-glow {
+      animation: amber-glow 2.5s infinite;
+    }
+    .custom-scroll::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+    .custom-scroll::-webkit-scrollbar-track {
+      background: #f1f0eb;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 3px;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+  </style>
+</head>
+<body class="bg-[#f8f7f3] text-stone-900 min-h-screen font-sans antialiased selection:bg-[#ff7a2f] selection:text-white p-3 md:p-6">
+
+  <div class="max-w-6xl mx-auto space-y-4">
+
+    <!-- TOP NAV & SYSTEM STATUS -->
+    <header class="bg-white/95 backdrop-blur-md border border-stone-200 rounded-2xl p-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <a href="/" title="Back to AEGIS Home" class="shrink-0 transition hover:opacity-85">
+          <svg width="36" height="36" class="w-9 h-9 shrink-0" viewBox="0 0 32 32" fill="none">
+            <defs>
+              <linearGradient id="aegis-dash-shield" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+                <stop offset="0" stop-color="#FF9A5C"/>
+                <stop offset="1" stop-color="#FF7A2F"/>
+              </linearGradient>
+            </defs>
+            <path d="M16 2.5 L28 7.5 C28 18.5 22.5 26.5 16 29.5 C9.5 26.5 4 18.5 4 7.5 Z" fill="url(#aegis-dash-shield)"/>
+            <path d="M16 6 L25 10 C25 18.8 20.8 24.8 16 27 C11.2 24.8 7 18.8 7 10 Z" fill="#171717" opacity="0.22"/>
+            <path d="M16 9 L21.5 15.5 L18 15.5 L18 22.5 L14 22.5 L14 15.5 L10.5 15.5 Z" fill="#ffffff" opacity="0.95"/>
+          </svg>
+        </a>
+        <div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <a href="/" class="text-base font-bold font-mono tracking-tight text-stone-900 hover:text-[#ff7a2f] transition">AEGIS</a>
+            <span class="text-stone-300">/</span>
+            <h1 class="text-sm font-semibold tracking-tight text-stone-800">Mission Control</h1>
+            <span class="bg-orange-50 text-orange-700 border border-orange-200 text-[10px] font-mono px-2 py-0.5 rounded-full font-semibold uppercase">Autonomous SRE</span>
+            <span id="connStatus" class="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-mono px-2 py-0.5 rounded-full font-semibold flex items-center gap-1.5">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+              Live: Port 8088
+            </span>
+          </div>
+          <p class="text-xs text-stone-500">Deterministic triage, D-1 hypothesis matrix, and human approval pause</p>
+        </div>
+      </div>
+
+      <!-- Navigation & Mode Controls -->
+      <div class="flex items-center gap-2 flex-wrap">
+        <a href="/" class="px-3 py-1.5 rounded-xl border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-700 text-xs font-medium transition flex items-center gap-1 shadow-xs">
+          <span>←</span> Back to Home
+        </a>
+        <div class="bg-stone-100 p-1 rounded-xl border border-stone-200 flex items-center text-xs">
+          <button onclick="setViewMode('story')" id="btnViewStory" class="px-3 py-1.5 rounded-lg font-medium transition bg-stone-900 text-white shadow-xs flex items-center gap-1.5">
+            <span>📖</span> Story Mode
+          </button>
+          <button onclick="setViewMode('grid')" id="btnViewGrid" class="px-3 py-1.5 rounded-lg font-medium transition text-stone-600 hover:text-stone-900 flex items-center gap-1.5">
+            <span>🎛️</span> Cockpit Grid
+          </button>
+        </div>
+        <button onclick="resetToStandby()" class="px-3 py-1.5 bg-white hover:bg-stone-50 text-stone-700 border border-stone-200 rounded-xl text-xs font-medium transition flex items-center gap-1.5 shadow-xs">
+          <span>↺</span> Clean Reset
+        </button>
+      </div>
+    </header>
+
+    <!-- STEPPER LIFECYCLE PROGRESS BAR (THE SPINE) -->
+    <div class="bg-white border border-stone-200 rounded-2xl p-4 shadow-sm">
+      <div class="flex items-center justify-between pb-3 border-b border-stone-100 mb-3 text-xs flex-wrap gap-2">
+        <div class="flex items-center gap-2">
+          <span class="font-mono text-stone-500 uppercase text-[11px] font-semibold">Workflow Lifecycle:</span>
+          <span id="lifecycleStateLabel" class="font-mono font-bold text-amber-700">STANDBY • Awaiting Incident Trigger</span>
+        </div>
+        <!-- Paced Auto-Play & Manual Nav -->
+        <div class="flex items-center gap-2">
+          <button onclick="prevStep()" id="prevStepBtn" disabled class="px-2.5 py-1 rounded-lg text-xs font-medium bg-stone-100 text-stone-400 border border-stone-200 disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center gap-1">
+            <span>⏮</span> Prev
+          </button>
+          <button onclick="nextStep()" id="nextStepBtn" disabled class="px-3.5 py-1 rounded-lg text-xs font-bold bg-stone-900 hover:bg-stone-800 text-white shadow-xs disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center gap-1.5">
+            <span>Next Step ➔</span>
+          </button>
+          <button onclick="toggleAutoPaced()" id="autoPlayBtn" disabled class="px-2.5 py-1 rounded-lg text-xs font-medium bg-orange-50 text-orange-700 border border-orange-200 hover:bg-orange-100 disabled:opacity-40 disabled:cursor-not-allowed transition flex items-center gap-1 font-mono">
+            <span>▶</span> Auto-Play
+          </button>
+        </div>
+      </div>
+
+      <!-- 6-Step Visual Progress Track -->
+      <div class="grid grid-cols-2 md:grid-cols-6 gap-2" id="stepperBar">
+        <div onclick="jumpTo(0)" id="pill-0" class="cursor-pointer p-2.5 rounded-xl border text-center transition bg-stone-50 border-stone-200 text-stone-500 hover:border-stone-300">
+          <div class="text-[9px] font-mono text-stone-400 font-semibold">STAGE 1</div>
+          <div class="font-bold text-xs text-stone-800">Alert Ingestion</div>
+          <div class="text-[10px] mt-0.5 text-stone-500">P1 Alert Spike</div>
+        </div>
+        <div onclick="jumpTo(1)" id="pill-1" class="cursor-pointer p-2.5 rounded-xl border text-center transition bg-stone-50 border-stone-200 text-stone-500 hover:border-stone-300">
+          <div class="text-[9px] font-mono text-stone-400 font-semibold">STAGE 2</div>
+          <div class="font-bold text-xs text-stone-800">Parallel Triage</div>
+          <div class="text-[10px] mt-0.5 text-stone-500">3 MCP Sub-Agents</div>
+        </div>
+        <div onclick="jumpTo(2)" id="pill-2" class="cursor-pointer p-2.5 rounded-xl border text-center transition bg-stone-50 border-stone-200 text-stone-500 hover:border-stone-300">
+          <div class="text-[9px] font-mono text-stone-400 font-semibold">STAGE 3</div>
+          <div class="font-bold text-xs text-stone-800">Evidence Fusion</div>
+          <div class="text-[10px] mt-0.5 text-stone-500">D-1 Hypotheses</div>
+        </div>
+        <div onclick="jumpTo(3)" id="pill-3" class="cursor-pointer p-2.5 rounded-xl border text-center transition bg-stone-50 border-stone-200 text-stone-500 hover:border-stone-300">
+          <div class="text-[9px] font-mono text-stone-400 font-semibold">STAGE 4 ⏸</div>
+          <div class="font-bold text-xs text-stone-800">Approval Gate</div>
+          <div class="text-[10px] mt-0.5 text-stone-500">TrueForge Pause</div>
+        </div>
+        <div onclick="jumpTo(4)" id="pill-4" class="cursor-pointer p-2.5 rounded-xl border text-center transition bg-stone-50 border-stone-200 text-stone-500 hover:border-stone-300">
+          <div class="text-[9px] font-mono text-stone-400 font-semibold">STAGE 5</div>
+          <div class="font-bold text-xs text-stone-800">Remediation</div>
+          <div class="text-[10px] mt-0.5 text-stone-500">apply_fix</div>
+        </div>
+        <div onclick="jumpTo(5)" id="pill-5" class="cursor-pointer p-2.5 rounded-xl border text-center transition bg-stone-50 border-stone-200 text-stone-500 hover:border-stone-300">
+          <div class="text-[9px] font-mono text-stone-400 font-semibold">STAGE 6</div>
+          <div class="font-bold text-xs text-stone-800">Verification</div>
+          <div class="text-[10px] mt-0.5 text-stone-500">Recovery & Report</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- VIEW 1: STORY WALKTHROUGH MODE (FOCUSED HERO CARDS) -->
+    <main id="storyModeContainer" class="space-y-4">
+      <!-- Injected dynamically via renderStoryHero() -->
+    </main>
+
+    <!-- VIEW 2: COCKPIT GRID MODE (ALL-IN-ONE OPERATIONS VIEW) -->
+    <main id="gridModeContainer" class="space-y-4" style="display: none;">
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <!-- Telemetry + Hypotheses + Logs (2 cols) -->
+        <div class="lg:col-span-2 space-y-4">
+          <!-- Canvas Card -->
+          <div class="bg-white border border-stone-200 rounded-2xl p-4 shadow-sm">
+            <div class="flex items-center justify-between pb-2 border-b border-stone-100 mb-2">
+              <span class="text-sm font-bold text-stone-900" id="gridChartTitle">Telemetry Curve</span>
+              <span id="gridMetricReadout" class="font-mono text-xs font-bold text-stone-500">Standby</span>
+            </div>
+            <div class="relative w-full h-48 bg-stone-50/60 rounded-xl border border-stone-100 p-1">
+              <canvas id="gridCanvas" class="w-full h-full block rounded"></canvas>
+            </div>
+          </div>
+          <!-- Hypotheses Grid -->
+          <div class="bg-white border border-stone-200 rounded-2xl p-4 shadow-sm">
+            <h3 class="text-xs font-bold text-stone-700 uppercase tracking-wider mb-2">D-1 Hypothesis Matrix</h3>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-2" id="gridHypotheses"></div>
+          </div>
+          <!-- Logs Stream -->
+          <div class="bg-white border border-stone-200 rounded-2xl p-4 shadow-sm">
+            <h3 class="text-xs font-bold text-stone-700 uppercase tracking-wider mb-2">Log Stream (Port 8791)</h3>
+            <div class="bg-stone-900 border border-stone-800 rounded-xl p-3 font-mono text-xs text-emerald-400 h-32 overflow-y-auto custom-scroll space-y-1 shadow-inner" id="gridLogs"></div>
+          </div>
+        </div>
+        <!-- Right Column: Approval + Ledger + Memory -->
+        <div class="space-y-4">
+          <!-- Approval Card -->
+          <div class="bg-amber-50/70 border-2 border-amber-300 rounded-2xl p-4 shadow-sm space-y-3" id="gridApprovalCard">
+            <div class="flex items-center justify-between pb-2 border-b border-amber-200/60">
+              <span class="font-bold text-xs text-amber-800 flex items-center gap-1"><span>⏸</span> Approval Checkpoint</span>
+              <span class="text-[10px] font-mono text-amber-700 font-semibold" id="gridConfBadge">--</span>
+            </div>
+            <div class="text-xs space-y-1.5" id="gridApprovalBody">
+              <div class="text-stone-500 italic">Standby. Trigger an incident to activate checkpoint.</div>
+            </div>
+          </div>
+          <!-- Ledger Card -->
+          <div class="bg-white border border-stone-200 rounded-2xl p-4 shadow-sm">
+            <div class="flex items-center justify-between pb-2 border-b border-stone-100 mb-2">
+              <span class="text-xs font-bold text-stone-700 uppercase">Applied Fixes Ledger</span>
+              <span id="gridLedgerBadge" class="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 border border-stone-200">0 writes</span>
+            </div>
+            <div class="bg-stone-50 border border-stone-200 rounded-xl p-2.5 font-mono text-[11px] h-32 overflow-y-auto custom-scroll space-y-1" id="gridLedgerList">
+              <div class="text-stone-400 italic p-1">No fixes applied yet. Ledger is clean (0 lines).</div>
+            </div>
+          </div>
+          <!-- Memory Card -->
+          <div class="bg-white border border-stone-200 rounded-2xl p-4 shadow-sm">
+            <div class="flex items-center justify-between pb-2 border-b border-stone-100 mb-2">
+              <span class="text-xs font-bold text-stone-700 uppercase">Incident Memory (memory.json)</span>
+              <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-stone-100 text-stone-700 border border-stone-200" id="gridMemoryBadge">3 episodes</span>
+            </div>
+            <div class="bg-stone-50 border border-stone-200 rounded-xl p-2.5 font-mono text-[11px] h-28 overflow-y-auto custom-scroll space-y-1" id="gridMemoryList"></div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+  </div>
+
+  <script>
+    // Scenarios Database
+    const SCENARIOS = {
+      db_conn_leak: {
+        id: "IR-001",
+        title: "DB Connection Pool Exhaustion",
+        service: "registration-api",
+        severity: "P1",
+        metric: "error_rate_pct",
+        triggerVal: 21.3,
+        recoveredVal: 0.35,
+        threshold: 1.0,
+        alertName: "registration-api-error-rate-high",
+        alertDesc: "University registration portal error rate 21.3% (normal <1%). Peak course registration rush. Students reporting HTTP 500 on enrollment confirmation.",
+        action: "revert_config (CFG-204)",
+        rawAction: "revert_config",
+        target: "CFG-204",
+        risk: "low",
+        blast: "~2-5s transient reconnect during HikariPool pool refresh",
+        rollback: "Re-apply CFG-204 if downstream DB exhibits unmanaged connection spikes",
+        guardrail: "Onset delta: 120s <= 300s causal window (PASSED)",
+        guardrailOk: true,
+        memoryHint: "HIST-101: Approver previously approved revert_config; requested rolling drain window.",
+        curve: [0.3, 0.4, 0.3, 0.5, 2.1, 14.5, 21.3, 22.0, 21.5, 20.8, 20.0, 5.2, 0.9, 0.35, 0.3],
+        hypotheses: [
+          { id: "H1", label: "Config change reduced connection pool size", status: "SELECTED", conf: "98%", reason: "Onset delta 120s <= 300s; HikariPool connection timeout exceptions dominant." },
+          { id: "H2", label: "Bad code deploy introduced connection leak", status: "ELIMINATED", conf: "5%", reason: "No code deployment in last 24 hours." },
+          { id: "H3", label: "Traffic spike exceeding database capacity", status: "ELIMINATED", conf: "5%", reason: "Request volume constant at 410 rpm (well within capacity)." },
+          { id: "H4", label: "Downstream payment gateway outage", status: "ELIMINATED", conf: "5%", reason: "Timeouts occurred after HikariPool exhaustion (cascading effect)." }
+        ],
+        logs: [
+          "[09:00:15] INFO  c.u.r.RegistrationController - Incoming request POST /api/v1/courses/register",
+          "[09:00:40] WARN  c.z.h.HikariPool - HikariPool-1 - Connection acquisition time: 820ms (>500ms)",
+          "[09:01:05] ERROR c.z.h.HikariPool - HikariPool-1 - Connection is not available, request timed out after 30002ms.",
+          "[09:01:30] ERROR c.u.r.service.CourseService - Failed to obtain JDBC connection for student enrollments",
+          "[09:01:45] ERROR c.u.r.RegistrationController - 500 Internal Server Error: CourseRegistrationException",
+          "[09:02:00] ALERT P1 - registration-api-error-rate-high triggered: value=21.3% threshold=1.0%"
+        ],
+        report: {
+          mttr: "3m 42s",
+          rootCause: "Config change CFG-204 reduced DB connection pool capacity to 10 connections right before peak registration.",
+          verifiedMetric: "0.35% error rate (normal < 1.0%)",
+          blastRadiusActual: "3.2s brief connection reset, 0 dropped transactions"
+        }
+      },
+      bad_deploy: {
+        id: "IR-003",
+        title: "Bad Code Deploy (NullPointerException)",
+        service: "checkout-api",
+        severity: "P1",
+        metric: "5xx_rate_pct",
+        triggerVal: 15.2,
+        recoveredVal: 0.20,
+        threshold: 1.0,
+        alertName: "checkout-api-5xx-error-rate-high",
+        alertDesc: "Checkout API 5xx error rate spiked to 15.2% immediately following deployment DEPLOY-087. Latency p99 also jumped to 2400ms.",
+        action: "rollback_deploy (DEPLOY-087)",
+        rawAction: "rollback_deploy",
+        target: "DEPLOY-087",
+        risk: "medium",
+        blast: "~30-60s rolling restart of checkout pods",
+        rollback: "Fast-forward to hotfix branch DEPLOY-088 if rollback corrupts active sessions",
+        guardrail: "Onset delta: 180s <= 300s causal window (PASSED)",
+        guardrailOk: true,
+        memoryHint: "HIST-087: Prior deploy rollback recovered checkout-api in 45 seconds.",
+        curve: [0.2, 0.2, 0.3, 0.2, 4.5, 12.0, 15.2, 16.0, 15.8, 15.1, 14.8, 4.1, 0.8, 0.2, 0.2],
+        hypotheses: [
+          { id: "H1", label: "Bad code deploy causing NPE in CartService", status: "SELECTED", conf: "98%", reason: "DEPLOY-087 deployed 3 min before error spike; CartService NPE in 94% of error traces." },
+          { id: "H2", label: "Underlying database failure causing 5xx errors", status: "ELIMINATED", conf: "10%", reason: "Database health check OK; zero query timeouts reported." },
+          { id: "H3", label: "Config change broke checkout flow", status: "ELIMINATED", conf: "5%", reason: "No config changes applied in the past 48 hours." },
+          { id: "H4", label: "Traffic spike saturation", status: "ELIMINATED", conf: "5%", reason: "Request volume constant at 320 rpm." }
+        ],
+        logs: [
+          "[11:27:00] INFO  deploy-pipeline - DEPLOY-087 rollout completed on checkout-api pods 1..4",
+          "[11:28:12] ERROR c.e.c.CartService - java.lang.NullPointerException: Cannot invoke DiscountRule.getPercentage()",
+          "[11:28:30] ERROR c.e.c.CheckoutController - Unhandled exception in /api/v2/checkout/finalize",
+          "[11:29:10] WARN  ingress-nginx - Upstream checkout-api returned HTTP 500 for 142 requests/sec",
+          "[11:30:00] ALERT P1 - checkout-api-5xx-error-rate-high triggered: value=15.2% threshold=1.0%"
+        ],
+        report: {
+          mttr: "2m 18s",
+          rootCause: "DEPLOY-087 contained unhandled NullPointerException in CartService discount calculations.",
+          verifiedMetric: "0.20% 5xx rate (threshold 1.0%)",
+          blastRadiusActual: "45s rolling restart of checkout pods, 100% traffic preserved"
+        }
+      },
+      memory_leak: {
+        id: "IR-004",
+        title: "Memory Leak & GC Overhead",
+        service: "notification-service",
+        severity: "P2",
+        metric: "mem_used_pct",
+        triggerVal: 94.1,
+        recoveredVal: 42.0,
+        threshold: 90.0,
+        alertName: "notification-service-memory-critical",
+        alertDesc: "notification-service heap memory at 94.1%, GC overhead limit exceeded. Gradual memory growth observed since 14:30. OOM errors beginning.",
+        action: "restart_service (notification-service)",
+        rawAction: "restart_service",
+        target: "notification-service",
+        risk: "low",
+        blast: "~30s transient delay for outgoing push notifications",
+        rollback: "Restore backup replica pod if restart fails to initialize queue workers",
+        guardrail: "Steady 90-min linear ascent without recent deploy (PASSED)",
+        guardrailOk: true,
+        memoryHint: "HIST-042: Service restart flushes JVM heap; heap dump scheduled on pod exit.",
+        curve: [60, 64, 68, 73, 79, 84, 89, 93, 94.1, 95.0, 95.2, 50.0, 43.0, 42.0, 42.0],
+        hypotheses: [
+          { id: "H1", label: "Application memory leak (unbounded heap / GC)", status: "SELECTED", conf: "88%", reason: "OutOfMemoryError stack traces; steady 90-min linear heap ascent; GC pause > 4000ms." },
+          { id: "H2", label: "Recent deploy introduced memory regression", status: "ELIMINATED", conf: "10%", reason: "Last deploy was 22 hours prior; no recent deploy." },
+          { id: "H3", label: "Traffic spike causing sudden OOM", status: "ELIMINATED", conf: "5%", reason: "Queue consumption rate flat; gradual growth observed." },
+          { id: "H4", label: "Host VM noisy neighbor", status: "ELIMINATED", conf: "5%", reason: "Host memory capacity healthy; container cgroup limited." }
+        ],
+        logs: [
+          "[15:45:00] WARN  jvm - [GC (Allocation Failure) [PSYoungGen: 2048M->2048M(2048M)] 4096M->4095M(4096M)]",
+          "[15:52:10] WARN  jvm - Full GC took 4120ms; pause overhead exceeding 98% threshold",
+          "[15:58:30] ERROR n.s.WorkerPool - java.lang.OutOfMemoryError: Java heap space",
+          "[16:00:00] ALERT P2 - notification-service-memory-critical triggered: value=94.1% threshold=90.0%"
+        ],
+        report: {
+          mttr: "1m 45s",
+          rootCause: "Unbounded worker thread queue retaining unreferenced message payloads in memory.",
+          verifiedMetric: "42.0% heap utilization (healthy)",
+          blastRadiusActual: "28s queue worker restart; zero messages lost"
+        }
+      },
+      decoy_deploy: {
+        id: "IR-005",
+        title: "Decoy Deploy (Advisory Guardrail Triggered)",
+        service: "checkout-api",
+        severity: "P1",
+        metric: "5xx_rate_pct",
+        triggerVal: 24.6,
+        recoveredVal: 24.6,
+        threshold: 2.0,
+        alertName: "checkout-api-high-error-rate",
+        alertDesc: "checkout-api 5xx error rate spiked to 24.6%. Customer orders failing during final payment validation step.",
+        action: "rollback_deploy (SUSPECT)",
+        rawAction: "rollback_deploy",
+        target: "DEPLOY-088",
+        risk: "high",
+        blast: "High risk of unnecessary downtime: deploy is unrelated to outage",
+        rollback: "Escalate to senior on-call engineer immediately",
+        guardrail: "TRIPPED ADVISORY: Change preceded error by 4955s (~83 min > 300s window)",
+        guardrailOk: false,
+        memoryHint: "GUARDRAIL ADVISORY: Temporal onset check failed. Do not blindly roll back DEPLOY-088.",
+        curve: [0.2, 0.2, 0.3, 0.2, 0.2, 0.3, 24.6, 25.0, 24.8, 24.5, 24.6, 24.6, 24.6, 24.6, 24.6],
+        hypotheses: [
+          { id: "H1", label: "Recent deploy DEPLOY-088 caused 5xx errors", status: "REJECTED_BY_GUARDRAIL", conf: "35%", reason: "Failed causal onset check: change preceded error by 4955s (83m > 300s window)." },
+          { id: "H2", label: "Upstream payment gateway timeout", status: "SELECTED", conf: "92%", reason: "Correlated error timestamps align with external provider outage." },
+          { id: "H3", label: "Database connection saturation", status: "ELIMINATED", conf: "5%", reason: "DB connections healthy at 12% capacity." },
+          { id: "H4", label: "Pod OOM crash loop", status: "ELIMINATED", conf: "5%", reason: "Container memory stable at 45%." }
+        ],
+        logs: [
+          "[15:52:25] INFO  deploy-pipeline - DEPLOY-088 deployed (83 min prior to incident onset)",
+          "[17:14:10] ERROR c.e.p.PaymentClient - ConnectException: Failed to connect to gateway.stripe.internal:443",
+          "[17:14:35] ERROR c.e.c.CheckoutController - Payment validation timed out after 5000ms",
+          "[17:15:00] ALERT P1 - checkout-api-high-error-rate triggered: value=24.6% threshold=2.0%"
+        ],
+        report: {
+          mttr: "N/A (Escalated)",
+          rootCause: "External payment provider outage; DEPLOY-088 was an innocent decoy.",
+          verifiedMetric: "Escalation brief dispatched; 0 unnecessary rollbacks performed",
+          blastRadiusActual: "0 downtime avoided"
+        }
+      },
+      retry_path: {
+        id: "IR-006",
+        title: "Recurrent DB Pool Saturation (Elective Rush)",
+        service: "registration-api",
+        severity: "P1",
+        metric: "error_rate_pct",
+        triggerVal: 22.4,
+        recoveredVal: 0.35,
+        threshold: 1.0,
+        alertName: "registration-api-db-pool-exhausted",
+        alertDesc: "Registration portal error rate spiked to 22.4% with database connection timeouts during elective enrolment rush.",
+        action: "revert_config (CFG-208)",
+        rawAction: "revert_config",
+        target: "CFG-208",
+        risk: "low",
+        blast: "~2-5s transient reconnect during pool refresh",
+        rollback: "Re-apply CFG-208 if downstream DB exhibits unmanaged connection spikes",
+        guardrail: "Onset delta: 140s <= 300s window (PASSED)",
+        guardrailOk: true,
+        memoryHint: "HIST-101: Approver previously approved revert_config; requested rolling drain window.",
+        curve: [0.3, 0.4, 0.3, 0.5, 2.3, 15.1, 22.4, 23.0, 22.5, 21.8, 21.0, 5.0, 0.8, 0.35, 0.3],
+        hypotheses: [
+          { id: "H1", label: "Config change reduced connection pool size", status: "SELECTED", conf: "98%", reason: "Onset delta 140s <= 300s; HikariPool connection timeout exceptions dominant." },
+          { id: "H2", label: "Bad code deploy leak", status: "ELIMINATED", conf: "5%", reason: "No code deploy in last 24h." },
+          { id: "H3", label: "Traffic spike saturation", status: "ELIMINATED", conf: "5%", reason: "Volume within provisioned limits." },
+          { id: "H4", label: "Downstream payment gateway outage", status: "ELIMINATED", conf: "5%", reason: "Timeouts occurred after pool exhaustion." }
+        ],
+        logs: [
+          "[14:12:10] WARN  c.z.h.HikariPool - HikariPool-1 - Connection acquisition time: 890ms (>500ms)",
+          "[14:13:20] ERROR c.z.h.HikariPool - HikariPool-1 - Connection is not available, request timed out after 30002ms.",
+          "[14:15:00] ALERT P1 - registration-api-db-pool-exhausted triggered: value=22.4% threshold=1.0%"
+        ],
+        report: {
+          mttr: "2m 45s",
+          rootCause: "Config change CFG-208 reduced DB connection pool capacity during rush.",
+          verifiedMetric: "0.35% error rate (threshold 1.0%)",
+          blastRadiusActual: "3.2s brief connection reset; zero dropped transactions"
+        }
+      }
+    };
+
+    let activeKey = 'db_conn_leak';
+    let currentStep = -1; // -1: Standby, 0..5: Stages
+    let isApproved = false;
+    let isRejected = false;
+    let autoPlayTimer = null;
+    let viewMode = 'story'; // 'story' | 'grid'
+    let localLedger = [];
+
+    function setViewMode(mode) {
+      viewMode = mode;
+      document.getElementById('storyModeContainer').style.display = mode === 'story' ? 'block' : 'none';
+      document.getElementById('gridModeContainer').style.display = mode === 'grid' ? 'block' : 'none';
+
+      document.getElementById('btnViewStory').className = mode === 'story'
+        ? "px-3 py-1.5 rounded-lg font-medium transition bg-blue-600 text-white shadow-sm flex items-center gap-1.5"
+        : "px-3 py-1.5 rounded-lg font-medium transition text-stone-500 hover:text-stone-800 flex items-center gap-1.5";
+
+      document.getElementById('btnViewGrid').className = mode === 'grid'
+        ? "px-3 py-1.5 rounded-lg font-medium transition bg-blue-600 text-white shadow-sm flex items-center gap-1.5"
+        : "px-3 py-1.5 rounded-lg font-medium transition text-stone-500 hover:text-stone-800 flex items-center gap-1.5";
+
+      render();
+    }
+
+    function selectScenarioAndTrigger(key) {
+      activeKey = key;
+      triggerIncident();
+    }
+
+    function triggerIncident() {
+      currentStep = 0;
+      isApproved = false;
+      isRejected = false;
+      document.getElementById('prevStepBtn').disabled = true;
+      document.getElementById('nextStepBtn').disabled = false;
+      document.getElementById('autoPlayBtn').disabled = false;
+      render();
+
+      fetch('/api/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'trigger_incident', scenario: activeKey })
+      }).catch(() => {});
+    }
+
+    function resetToStandby() {
+      if (autoPlayTimer) { clearInterval(autoPlayTimer); autoPlayTimer = null; }
+      currentStep = -1;
+      isApproved = false;
+      isRejected = false;
+      localLedger = [];
+      document.getElementById('prevStepBtn').disabled = true;
+      document.getElementById('nextStepBtn').disabled = true;
+      document.getElementById('autoPlayBtn').disabled = true;
+      document.getElementById('autoPlayBtn').innerHTML = `<span>▶</span> Auto-Play`;
+      render();
+      renderLedger([]);
+
+      fetch('/api/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'reset' })
+      }).catch(() => {});
+    }
+
+    function nextStep() {
+      if (currentStep < 0) { triggerIncident(); return; }
+      if (currentStep === 3 && !isApproved && !isRejected) {
+        alert("Paused at Human Approval Checkpoint! Please click [✓ Approve] or [✗ Reject] below.");
+        return;
+      }
+      if (currentStep < 5) {
+        currentStep++;
+        render();
+        fetch('/api/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ type: 'next_step' })
+        }).catch(() => {});
+      }
+    }
+
+    function prevStep() {
+      if (currentStep > 0) {
+        currentStep--;
+        render();
+        fetch('/api/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ type: 'prev_step' })
+        }).catch(() => {});
+      }
+    }
+
+    function jumpTo(idx) {
+      if (currentStep < 0) return;
+      currentStep = idx;
+      render();
+    }
+
+    function toggleAutoPaced() {
+      const btn = document.getElementById('autoPlayBtn');
+      if (autoPlayTimer) {
+        clearInterval(autoPlayTimer);
+        autoPlayTimer = null;
+        btn.innerHTML = `<span>▶</span> Auto-Play`;
+        btn.className = "px-2.5 py-1 rounded-lg text-xs font-medium bg-indigo-600/30 text-indigo-300 border border-indigo-500/40 hover:bg-indigo-600/50 transition flex items-center gap-1 font-mono";
+      } else {
+        btn.innerHTML = `<span>⏹</span> Pause`;
+        btn.className = "px-2.5 py-1 rounded-lg text-xs font-medium bg-amber-600/30 text-amber-300 border border-amber-500/40 hover:bg-amber-600/50 transition flex items-center gap-1 font-mono";
+        autoPlayTimer = setInterval(() => {
+          if (currentStep === 3 && !isApproved && !isRejected) {
+            clearInterval(autoPlayTimer);
+            autoPlayTimer = null;
+            btn.innerHTML = `<span>▶</span> Auto-Play`;
+            return;
+          }
+          if (currentStep < 5) {
+            nextStep();
+          } else {
+            clearInterval(autoPlayTimer);
+            autoPlayTimer = null;
+            btn.innerHTML = `<span>▶</span> Auto-Play`;
+          }
+        }, 2400);
+      }
+    }
+
+    function render() {
+      const sc = SCENARIOS[activeKey];
+      const stateLabel = document.getElementById('lifecycleStateLabel');
+
+      // Update Stepper pills
+      for (let i = 0; i < 6; i++) {
+        const p = document.getElementById('pill-' + i);
+        if (currentStep < 0) {
+          p.className = "cursor-pointer p-2 rounded-xl border text-center transition bg-stone-50 border-stone-200 text-stone-400";
+        } else if (i < currentStep) {
+          p.className = "cursor-pointer p-2 rounded-xl border text-center transition bg-emerald-500/15 border-emerald-500/30 text-emerald-300 font-semibold";
+        } else if (i === currentStep) {
+          p.className = "cursor-pointer p-2 rounded-xl border text-center transition bg-amber-500/20 border-amber-500/60 text-amber-300 font-bold ring-2 ring-amber-500/40 scale-102";
+        } else {
+          p.className = "cursor-pointer p-2 rounded-xl border text-center transition bg-stone-100 border-stone-300 text-stone-500";
+        }
+      }
+
+      // Update Nav Buttons
+      document.getElementById('prevStepBtn').disabled = (currentStep <= 0);
+      const nextBtn = document.getElementById('nextStepBtn');
+      if (currentStep === 0) nextBtn.innerHTML = `Next: Parallel Triage ➔`;
+      else if (currentStep === 1) nextBtn.innerHTML = `Next: Evidence Fusion ➔`;
+      else if (currentStep === 2) nextBtn.innerHTML = `Next: Approval Gate ➔`;
+      else if (currentStep === 3) nextBtn.innerHTML = isApproved ? `Next: Remediation ➔` : (isRejected ? `Escalated (Halted)` : `Awaiting Approval ⏸`);
+      else if (currentStep === 4) nextBtn.innerHTML = `Next: Verification ➔`;
+      else if (currentStep === 5) { nextBtn.innerHTML = `✓ Resolved`; nextBtn.disabled = true; }
+
+      // Update Top Status Label
+      const stepTitles = [
+        "STAGE 1: ALERT INGESTION",
+        "STAGE 2: PARALLEL TRIAGE (SCANNING MCP)",
+        "STAGE 3: EVIDENCE FUSION & D-1 MATRIX",
+        "STAGE 4: HUMAN APPROVAL GATE (PAUSED ⏸)",
+        "STAGE 5: FASTMCP REMEDIATION EXECUTION",
+        "STAGE 6: RECOVERY VERIFIED & REPORTED ✓"
+      ];
+      stateLabel.textContent = currentStep < 0 ? "STANDBY • Awaiting Incident Trigger" : stepTitles[currentStep];
+
+      // Render Story Mode Hero
+      renderStoryHero();
+
+      // Render Grid Mode Components
+      renderGridMode();
+    }
+
+    function renderStoryHero() {
+      const container = document.getElementById('storyModeContainer');
+      const sc = SCENARIOS[activeKey];
+
+      // STAGE -1: STANDBY LAUNCHPAD
+      if (currentStep === -1) {
+        container.innerHTML = `
+          <div class="bg-white border border-stone-200 rounded-3xl p-6 shadow-sm space-y-5">
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-stone-200">
+              <div>
+                <span class="text-xs font-mono font-bold text-blue-400 uppercase tracking-wider">Mission Launchpad</span>
+                <h2 class="text-xl font-bold text-stone-900 mt-0.5">Select an Incident Scenario to Trigger</h2>
+                <p class="text-xs text-stone-600 mt-1">Walk step-by-step through triage, parallel evidence gathering, hypothesis elimination, and human approval pause.</p>
+              </div>
+              <button onclick="triggerIncident()" class="px-6 py-3 bg-red-600 hover:bg-red-500 text-white rounded-xl text-sm font-bold transition shadow-xl flex items-center gap-2 pulse-urgent self-start md:self-auto">
+                <span class="text-lg">🚨</span> TRIGGER INCIDENT
+              </button>
+            </div>
+
+            <!-- Scenario Cards Selector -->
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div onclick="selectScenarioAndTrigger('db_conn_leak')" class="cursor-pointer p-4 rounded-2xl border transition bg-stone-50 hover:bg-stone-100/90 ${activeKey === 'db_conn_leak' ? 'border-[#ff7a2f] ring-2 ring-[#ff7a2f]/20 bg-orange-50/20' : 'border-stone-200'} space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-mono font-bold text-blue-400">IR-001</span>
+                  <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-red-500/20 text-red-400 border border-red-500/30">P1 CRITICAL</span>
+                </div>
+                <div class="font-bold text-sm text-stone-900">DB Pool Exhaustion</div>
+                <div class="text-xs text-stone-500 font-mono">registration-api &bull; error_rate_pct 21.3%</div>
+                <p class="text-[11px] text-stone-500">Config change CFG-204 reduced DB connection pool during course registration.</p>
+              </div>
+
+              <div onclick="selectScenarioAndTrigger('bad_deploy')" class="cursor-pointer p-4 rounded-2xl border transition bg-stone-50 hover:bg-stone-100/90 ${activeKey === 'bad_deploy' ? 'border-[#ff7a2f] ring-2 ring-[#ff7a2f]/20 bg-orange-50/20' : 'border-stone-200'} space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-mono font-bold text-blue-400">IR-003</span>
+                  <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-red-500/20 text-red-400 border border-red-500/30">P1 CRITICAL</span>
+                </div>
+                <div class="font-bold text-sm text-stone-900">Bad Code Deploy NPE</div>
+                <div class="text-xs text-stone-500 font-mono">checkout-api &bull; 5xx_rate_pct 15.2%</div>
+                <p class="text-[11px] text-stone-500">DEPLOY-087 introduced NullPointerException in CartService discount loop.</p>
+              </div>
+
+              <div onclick="selectScenarioAndTrigger('decoy_deploy')" class="cursor-pointer p-4 rounded-2xl border transition bg-white/80 hover:bg-stone-100/90 ${activeKey === 'decoy_deploy' ? 'border-purple-500 ring-2 ring-purple-500/30' : 'border-stone-200'} space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-mono font-bold text-purple-400">IR-005</span>
+                  <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-500/30">GUARDRAIL DRILL</span>
+                </div>
+                <div class="font-bold text-sm text-stone-900">Decoy Deploy Drill</div>
+                <div class="text-xs text-stone-500 font-mono">checkout-api &bull; 5xx_rate_pct 24.6%</div>
+                <p class="text-[11px] text-stone-500">Temporal guardrail trips: change preceded error by 4955s (~83m > 300s window).</p>
+              </div>
+            </div>
+
+            <!-- FastMCP Readiness Status -->
+            <div class="bg-stone-50 p-3 rounded-xl border border-stone-200 flex flex-wrap items-center justify-between text-xs text-stone-500">
+              <span class="font-mono text-stone-400 uppercase text-[11px]">System Infrastructure Readiness:</span>
+              <div class="flex items-center gap-3 font-mono text-[11px]">
+                <span class="text-emerald-400 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-400"></span> Evidence MCP (8791)</span>
+                <span class="text-emerald-400 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-400"></span> Actions MCP (8792)</span>
+                <span class="text-emerald-400 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-400"></span> Intel MCP (8793)</span>
+                <span class="text-blue-400 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-blue-400"></span> TrueForge (8790)</span>
+              </div>
+            </div>
+          </div>
+        `;
+        return;
+      }
+
+      // STAGE 0: ALERT INGESTION HERO
+      if (currentStep === 0) {
+        container.innerHTML = `
+          <div class="bg-white border-2 border-red-200 rounded-3xl p-6 shadow-sm space-y-5">
+            <!-- Alert Banner -->
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-stone-200">
+              <div class="flex items-center gap-3">
+                <span class="text-3xl">🚨</span>
+                <div>
+                  <div class="flex items-center gap-2">
+                    <span class="px-2 py-0.5 rounded bg-red-600 text-white font-mono text-xs font-bold uppercase">${sc.severity} INCIDENT ALERT</span>
+                    <h2 class="text-lg font-bold text-stone-900">${sc.alertName}</h2>
+                  </div>
+                  <p class="text-xs text-stone-700 mt-1">${sc.alertDesc}</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-4 bg-stone-50 p-3 rounded-xl border border-stone-200 font-mono text-xs text-right">
+                <div>
+                  <span class="text-stone-400 text-[10px] block">TARGET SERVICE</span>
+                  <span class="font-bold text-stone-900 text-sm">${sc.service}</span>
+                </div>
+                <div>
+                  <span class="text-stone-400 text-[10px] block">ANOMALY SPIKE</span>
+                  <span class="font-bold text-red-600 text-sm">${sc.triggerVal}${sc.metric.includes('pct') ? '%' : 'ms'}</span>
+                </div>
+                <div>
+                  <span class="text-stone-400 text-[10px] block">SLA THRESHOLD</span>
+                  <span class="font-bold text-stone-700 text-sm">${sc.threshold}${sc.metric.includes('pct') ? '%' : 'ms'}</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Canvas Telemetry Spike Graph -->
+            <div class="bg-stone-50 border border-stone-200 rounded-2xl p-4 space-y-2">
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-bold text-stone-800">Real-Time Telemetry Curve (${sc.metric})</span>
+                <span class="font-mono text-red-400 font-bold bg-red-500/10 px-2 py-0.5 rounded border border-red-500/20">Spike Exceeds SLA by ${(sc.triggerVal / sc.threshold).toFixed(1)}x</span>
+              </div>
+              <div class="relative w-full h-44">
+                <canvas id="storyCanvas" class="w-full h-full block rounded"></canvas>
+              </div>
+            </div>
+
+            <!-- Next Step Prompt -->
+            <div class="flex items-center justify-between pt-2">
+              <span class="text-xs text-stone-500">Autonomous orchestrator has ingested the alert and initialized the incident state.</span>
+              <button onclick="nextStep()" class="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition shadow-lg flex items-center gap-2">
+                <span>Dispatch Parallel Triage Sub-Agents</span> ➔
+              </button>
+            </div>
+          </div>
+        `;
+        setTimeout(drawStoryCanvas, 50);
+      }
+
+      // STAGE 1: PARALLEL TRIAGE HERO
+      else if (currentStep === 1) {
+        container.innerHTML = `
+          <div class="bg-white border border-stone-200 rounded-3xl p-6 shadow-sm space-y-5">
+            <div class="flex items-center justify-between pb-4 border-b border-stone-200">
+              <div>
+                <span class="text-xs font-mono font-bold text-blue-400 uppercase tracking-wider">Multi-Agent Investigation</span>
+                <h2 class="text-lg font-bold text-stone-900 mt-0.5">3 Sub-Agents Dispatched in Parallel (Evidence MCP Port 8791)</h2>
+                <p class="text-xs text-stone-500">Each sub-agent queries a dedicated FastMCP tool over SSE to extract logs, metrics, and deployment history.</p>
+              </div>
+              <span class="px-3 py-1 rounded-full text-xs font-mono bg-blue-500/20 text-blue-700 border border-blue-200 font-bold">ALL AGENTS ACTIVE</span>
+            </div>
+
+            <!-- 3 Agent Cards Grid -->
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div class="bg-stone-50 p-4 rounded-2xl border border-blue-500/30 space-y-2">
+                <div class="flex items-center justify-between text-xs font-bold text-blue-400">
+                  <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-blue-400"></span> Log Analyst</span>
+                  <span class="font-mono text-[10px] text-emerald-700">search_logs()</span>
+                </div>
+                <div class="text-xs text-stone-800 font-medium">Scanned 129 error events in incident window</div>
+                <div class="bg-white p-2.5 rounded-xl border border-stone-200 font-mono text-[10px] text-red-700 bg-red-50/50">
+                  HikariPool-1 - Connection is not available, request timed out after 30002ms.
+                </div>
+              </div>
+
+              <div class="bg-stone-50 p-4 rounded-2xl border border-indigo-500/30 space-y-2">
+                <div class="flex items-center justify-between text-xs font-bold text-indigo-400">
+                  <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-indigo-400"></span> Metrics Analyst</span>
+                  <span class="font-mono text-[10px] text-emerald-700">query_metrics()</span>
+                </div>
+                <div class="text-xs text-stone-800 font-medium">Anomaly spike confirmed: ${sc.triggerVal} vs baseline normal</div>
+                <div class="bg-white p-2.5 rounded-xl border border-stone-200 font-mono text-[10px] text-indigo-300">
+                  HikariPool active connections saturated at 10.0 / 10.0 max pool ceiling.
+                </div>
+              </div>
+
+              <div class="bg-stone-50 p-4 rounded-2xl border border-purple-500/30 space-y-2">
+                <div class="flex items-center justify-between text-xs font-bold text-purple-400">
+                  <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-purple-400"></span> Deploy Analyst</span>
+                  <span class="font-mono text-[10px] text-emerald-700">get_deploy_history()</span>
+                </div>
+                <div class="text-xs text-stone-800 font-medium">Correlated changes within 24h window</div>
+                <div class="bg-white p-2.5 rounded-xl border border-stone-200 font-mono text-[10px] text-amber-300">
+                  Config change CFG-204 committed 120s prior to error surge.
+                </div>
+              </div>
+            </div>
+
+            <!-- Raw Evidence Stream -->
+            <div class="bg-stone-50 border border-stone-200 rounded-2xl p-4 space-y-2">
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-bold text-stone-700">Raw Stack Traces (Evidence Port 8791)</span>
+                <span class="font-mono text-[11px] text-stone-400">6 samples</span>
+              </div>
+              <div class="font-mono text-xs text-stone-700 h-28 overflow-y-auto custom-scroll space-y-1">
+                ${sc.logs.map(l => `<div class="${l.includes('ERROR') || l.includes('ALERT') ? 'text-red-400 font-bold' : (l.includes('WARN') ? 'text-amber-400' : 'text-stone-500')}">${escapeHtml(l)}</div>`).join('')}
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between pt-2">
+              <span class="text-xs text-stone-500">Triage complete. All 3 data sources fused into hypothesis candidates.</span>
+              <button onclick="nextStep()" class="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition shadow-lg flex items-center gap-2">
+                <span>Evaluate Hypothesis Matrix</span> ➔
+              </button>
+            </div>
+          </div>
+        `;
+      }
+
+      // STAGE 2: EVIDENCE FUSION & HYPOTHESIS MATRIX HERO
+      else if (currentStep === 2) {
+        container.innerHTML = `
+          <div class="bg-white border border-stone-200 rounded-3xl p-6 shadow-sm space-y-5">
+            <div class="flex items-center justify-between pb-4 border-b border-stone-200">
+              <div>
+                <span class="text-xs font-mono font-bold text-indigo-400 uppercase tracking-wider">Differentiator D-1</span>
+                <h2 class="text-lg font-bold text-stone-900 mt-0.5">Hypothesis Elimination Matrix & Causal Guardrail</h2>
+                <p class="text-xs text-stone-500">4 candidate hypotheses evaluated in parallel sandbox. Causal temporal check verifies onset delta (&Delta;t &le; 300s).</p>
+              </div>
+              <span class="px-3 py-1 rounded-full text-xs font-mono ${sc.guardrailOk ? 'bg-emerald-50 text-emerald-800 border border-emerald-500/30' : 'bg-purple-50 text-purple-800 border border-purple-500/30'} font-bold">
+                ${sc.guardrail}
+              </span>
+            </div>
+
+            <!-- Hypotheses Board -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              ${sc.hypotheses.map(h => {
+                let isSel = h.status === 'SELECTED';
+                let isRej = h.status === 'REJECTED_BY_GUARDRAIL';
+                let bg = isSel ? 'bg-emerald-50/90 border-emerald-300 ring-1 ring-emerald-200' : (isRej ? 'bg-purple-50/90 border-purple-200' : 'bg-stone-50 border-stone-200');
+                let tag = isSel ? 'bg-emerald-100 text-emerald-800 font-bold' : (isRej ? 'bg-purple-100 text-purple-800 font-bold' : 'bg-stone-200/80 text-stone-700 font-semibold');
+                let titleCol = isSel ? 'text-emerald-900 font-bold' : (isRej ? 'text-purple-900 font-bold' : 'text-stone-800 font-bold');
+                return `
+                  <div class="p-4 rounded-2xl border ${bg} space-y-1.5 flex flex-col justify-between">
+                    <div class="flex items-center justify-between">
+                      <span class="${titleCol} text-xs font-mono font-bold">${h.id}: ${h.label}</span>
+                      <span class="text-[10px] font-mono px-2 py-0.5 rounded ${tag}">${h.status} (${h.conf})</span>
+                    </div>
+                    <p class="text-xs text-stone-500">${h.reason}</p>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+
+            <!-- Winner Callout -->
+            <div class="bg-stone-50 p-4 rounded-2xl border border-stone-200 flex items-center justify-between text-xs">
+              <div>
+                <span class="text-stone-400 text-[10px] block uppercase font-mono">Winning Hypothesis Selected</span>
+                <span class="font-bold text-stone-900 text-sm">${sc.hypotheses[0].label}</span>
+              </div>
+              <span class="text-emerald-800 font-mono font-bold text-sm bg-emerald-50 px-3 py-1 rounded-xl border border-emerald-500/20">${sc.hypotheses[0].conf} Confidence</span>
+            </div>
+
+            <div class="flex items-center justify-between pt-2">
+              <span class="text-xs text-stone-500">Root cause determined. Entering TrueForge Human Approval Gate.</span>
+              <button onclick="nextStep()" class="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition shadow-lg flex items-center gap-2">
+                <span>Enter Human Approval Gate</span> ➔
+              </button>
+            </div>
+          </div>
+        `;
+      }
+
+      // STAGE 3: HUMAN APPROVAL GATE HERO (PAUSED ⏸)
+      else if (currentStep === 3) {
+        container.innerHTML = `
+          <div class="bg-white border-2 ${isApproved ? 'border-emerald-400' : (isRejected ? 'border-red-400' : 'amber-gate-glow')} rounded-3xl p-6 shadow-md space-y-5">
+            <div class="flex items-center justify-between pb-4 border-b border-stone-200">
+              <div class="flex items-center gap-3">
+                <span class="text-3xl text-amber-400">⏸</span>
+                <div>
+                  <span class="text-xs font-mono font-bold text-amber-400 uppercase tracking-wider">TrueForge Tool Approval Gate Active</span>
+                  <h2 class="text-lg font-bold text-stone-900 mt-0.5">Execution Paused: Human Decision Required</h2>
+                </div>
+              </div>
+              <span class="px-3 py-1 rounded-full text-xs font-mono ${isApproved ? 'bg-emerald-50 text-emerald-800 font-bold' : (isRejected ? 'bg-red-500/20 text-red-300 font-bold' : 'bg-amber-50 text-amber-800 border border-amber-200 font-bold animate-pulse')}">
+                ${isApproved ? 'DECISION: APPROVED ✓' : (isRejected ? 'DECISION: REJECTED ✗' : 'PAUSED • AWAITING DECISION')}
+              </span>
+            </div>
+
+            <!-- Approval Box Panel (ASCII style fidelity) -->
+            <div class="bg-stone-50 border border-amber-500/30 rounded-2xl p-5 space-y-4">
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                <div>
+                  <span class="text-stone-400 text-[10px] uppercase font-mono block">Target Service & Alert</span>
+                  <span class="font-bold text-stone-900 text-sm">${sc.service}</span>
+                  <span class="text-stone-500 block text-[11px] font-mono">${sc.alertName}</span>
+                </div>
+                <div>
+                  <span class="text-stone-400 text-[10px] uppercase font-mono block">Proposed Action</span>
+                  <span class="font-bold text-blue-400 font-mono text-sm">${sc.action}</span>
+                  <span class="text-emerald-400 block text-[11px]">Risk Level: ${sc.risk.toUpperCase()}</span>
+                </div>
+              </div>
+
+              <div class="border-t border-stone-200 pt-3 space-y-2 text-xs">
+                <div>
+                  <span class="text-stone-500 font-semibold">Blast Radius:</span>
+                  <span class="text-stone-800 ml-1">${sc.blast}</span>
+                </div>
+                <div>
+                  <span class="text-stone-500 font-semibold">Rollback Plan:</span>
+                  <span class="text-stone-500 ml-1">${sc.rollback}</span>
+                </div>
+                <div class="bg-blue-500/10 border border-blue-500/30 p-2.5 rounded-xl text-blue-300 font-mono text-[11px]">
+                  💡 <strong>Recalled Approver Memory:</strong> ${sc.memoryHint}
+                </div>
+              </div>
+            </div>
+
+            <!-- Tactile Decision Buttons -->
+            <div class="space-y-3 pt-2">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button onclick="submitDecision('approve')" class="px-6 py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-sm font-bold transition shadow-xl flex items-center justify-center gap-2">
+                  <span>✓</span> Approve Remediation (Apply Fix)
+                </button>
+                <button onclick="submitDecision('reject')" class="px-6 py-3 bg-red-600/80 hover:bg-red-600 text-white rounded-xl text-sm font-bold transition shadow-xl flex items-center justify-center gap-2">
+                  <span>✗</span> Reject Action (Safe Escalation)
+                </button>
+              </div>
+              <div id="gateDecisionFeedback" class="text-center font-mono text-xs ${isApproved ? 'text-emerald-400' : (isRejected ? 'text-red-400' : 'text-stone-500')}">
+                ${isApproved ? '✓ APPROVED: Dispatched fix to Actions MCP. Advancing to verification...' : (isRejected ? '✗ REJECTED: Dispatched 0 fixes. Ledger untouched (0 lines). Escalated to on-call.' : 'TrueForge blocks tool execution until you submit your approval or rejection.')}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      // STAGE 4: REMEDIATION EXECUTION HERO
+      else if (currentStep === 4) {
+        container.innerHTML = `
+          <div class="bg-white border border-stone-200 rounded-3xl p-6 shadow-sm space-y-5">
+            <div class="flex items-center justify-between pb-4 border-b border-stone-200">
+              <div>
+                <span class="text-xs font-mono font-bold text-blue-400 uppercase tracking-wider">FastMCP Execution</span>
+                <h2 class="text-lg font-bold text-stone-900 mt-0.5">Remediation Dispatched: ${sc.rawAction} on ${sc.target}</h2>
+                <p class="text-xs text-stone-500">Authenticated via Bearer token on loopback Port 8792. Target validated against strict allowlist.</p>
+              </div>
+              <span class="px-3 py-1 rounded-full text-xs font-mono bg-emerald-50 text-emerald-800 font-bold border border-emerald-500/30">HTTP 200 OK</span>
+            </div>
+
+            <!-- Execution Handshake Visualization -->
+            <div class="bg-stone-50 border border-stone-200 rounded-2xl p-5 space-y-3 font-mono text-xs">
+              <div class="flex items-center justify-between text-stone-500 pb-2 border-b border-stone-200">
+                <span>SECURITY HANDSHAKE</span>
+                <span class="text-emerald-400">VERIFIED</span>
+              </div>
+              <div class="space-y-1.5 text-stone-700">
+                <div class="flex items-center gap-2"><span class="text-emerald-400">✔</span> Bearer Authorization Token validated</div>
+                <div class="flex items-center gap-2"><span class="text-emerald-400">✔</span> Target service allowlist checked: ['${sc.service}'] &isin; ALLOWLIST</div>
+                <div class="flex items-center gap-2"><span class="text-emerald-400">✔</span> POST /apply_fix executed successfully</div>
+                <div class="flex items-center gap-2"><span class="text-emerald-400">✔</span> Audit record appended to applied_fixes.jsonl</div>
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between pt-2">
+              <span class="text-xs text-stone-500">Action applied. Querying post-fix metrics to verify full recovery.</span>
+              <button onclick="nextStep()" class="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition shadow-lg flex items-center gap-2">
+                <span>Verify Telemetry Recovery</span> ➔
+              </button>
+            </div>
+          </div>
+        `;
+      }
+
+      // STAGE 5: RECOVERY VERIFIED & FINAL REPORT HERO
+      else if (currentStep === 5) {
+        container.innerHTML = `
+          <div class="bg-white border-2 border-emerald-300 rounded-3xl p-6 shadow-md space-y-5">
+            <div class="flex items-center justify-between pb-4 border-b border-stone-200">
+              <div class="flex items-center gap-3">
+                <span class="text-3xl text-emerald-400">✓</span>
+                <div>
+                  <span class="text-xs font-mono font-bold text-emerald-400 uppercase tracking-wider">Incident Resolved & Closed</span>
+                  <h2 class="text-lg font-bold text-stone-900 mt-0.5">Service Fully Recovered & Verified (${sc.service})</h2>
+                </div>
+              </div>
+              <span class="px-3 py-1 rounded-full text-xs font-mono bg-emerald-50 text-emerald-800 border border-emerald-500/30 font-bold">
+                MTTR: ${sc.report.mttr}
+              </span>
+            </div>
+
+            <!-- Before vs After Metrics Grid -->
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div class="bg-stone-50 p-4 rounded-2xl border border-stone-200 space-y-1">
+                <span class="text-stone-400 text-[10px] font-mono uppercase block">POST-FIX TELEMETRY</span>
+                <span class="text-emerald-700 font-bold text-lg font-mono">${sc.report.verifiedMetric}</span>
+                <span class="text-[11px] text-stone-500 block">Below recovery threshold (${sc.threshold}%)</span>
+              </div>
+              <div class="bg-stone-50 p-4 rounded-2xl border border-stone-200 space-y-1">
+                <span class="text-stone-400 text-[10px] font-mono uppercase block">BLAST RADIUS ACTUALS</span>
+                <span class="text-stone-800 font-bold text-sm">${sc.report.blastRadiusActual}</span>
+                <span class="text-[11px] text-stone-500 block">Matched pre-execution proposal</span>
+              </div>
+              <div class="bg-stone-50 p-4 rounded-2xl border border-stone-200 space-y-1">
+                <span class="text-stone-400 text-[10px] font-mono uppercase block">INCIDENT MEMORY</span>
+                <span class="text-blue-700 font-bold text-sm font-mono">+1 Episode Stored</span>
+                <span class="text-[11px] text-stone-500 block">Committed to memory.json</span>
+              </div>
+            </div>
+
+            <!-- Recovery Canvas -->
+            <div class="bg-stone-50 border border-stone-200 rounded-2xl p-4 space-y-2">
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-bold text-stone-800">Telemetry Recovery Curve: Baseline &rarr; Spike &rarr; Normalized</span>
+                <span class="font-mono text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">Recovery Verified</span>
+              </div>
+              <div class="relative w-full h-44">
+                <canvas id="storyCanvas" class="w-full h-full block rounded"></canvas>
+              </div>
+            </div>
+
+            <!-- Post-Incident Resolution Report Card -->
+            <div class="bg-stone-50 border border-stone-200 rounded-2xl p-5 space-y-2 text-xs">
+              <div class="flex items-center justify-between border-b border-stone-200 pb-2">
+                <span class="font-bold text-white uppercase font-mono text-[11px]">Automated Post-Incident Report</span>
+                <span class="text-stone-500 font-mono text-[10px]">Status: FINAL_REPORT</span>
+              </div>
+              <div class="space-y-1 text-stone-700 font-mono text-[11px] pt-1">
+                <div><strong>Primary Cause:</strong> ${sc.report.rootCause}</div>
+                <div><strong>Remediation Applied:</strong> ${sc.action} via FastMCP (Port 8792)</div>
+                <div><strong>Human Approver:</strong> Governed via TrueForge Gate (Port 8790)</div>
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between pt-2">
+              <span class="text-xs text-stone-500">End-to-end incident cycle completed.</span>
+              <button onclick="resetToStandby()" class="px-5 py-2.5 bg-stone-100 hover:bg-stone-200 text-stone-800 border border-stone-300 rounded-xl text-xs font-bold transition shadow-lg flex items-center gap-2">
+                <span>Trigger Another Incident (Reset)</span> ↺
+              </button>
+            </div>
+          </div>
+        `;
+        setTimeout(drawStoryCanvas, 50);
+      }
+    }
+
+    function renderGridMode() {
+      const sc = SCENARIOS[activeKey];
+      document.getElementById('gridChartTitle').textContent = `Telemetry: ${sc.service} (${sc.metric})`;
+      document.getElementById('gridMetricReadout').textContent = currentStep >= 5 ? `${sc.recoveredVal}% (Recovered)` : (currentStep >= 0 ? `${sc.triggerVal}% (Spike)` : 'Standby');
+
+      // Grid Hypotheses
+      const hContainer = document.getElementById('gridHypotheses');
+      if (currentStep >= 2) {
+        hContainer.innerHTML = sc.hypotheses.map(h => `
+          <div class="p-2.5 rounded-xl border ${h.status === 'SELECTED' ? 'bg-emerald-500/10 border-emerald-500/40' : 'bg-stone-50 border-stone-200'} text-xs">
+            <div class="flex items-center justify-between font-bold ${h.status === 'SELECTED' ? 'text-emerald-300' : 'text-stone-700'}">
+              <span>${h.id}: ${h.label}</span>
+              <span class="text-[10px] font-mono px-1.5 py-0.5 rounded ${h.status === 'SELECTED' ? 'bg-emerald-50 text-emerald-800' : 'bg-stone-100 text-stone-500'}">${h.status}</span>
+            </div>
+            <div class="text-[11px] text-stone-500 mt-1">${h.reason}</div>
+          </div>
+        `).join('');
+      } else {
+        hContainer.innerHTML = `<div class="text-stone-400 italic text-xs col-span-2">Hypotheses will populate in Step 3.</div>`;
+      }
+
+      // Grid Logs
+      const lContainer = document.getElementById('gridLogs');
+      if (currentStep >= 1) {
+        lContainer.innerHTML = sc.logs.map(l => `<div class="${l.includes('ERROR') ? 'text-red-400 font-bold' : (l.includes('WARN') ? 'text-amber-400' : 'text-stone-500')}">${escapeHtml(l)}</div>`).join('');
+      } else {
+        lContainer.innerHTML = `<div class="text-stone-400 italic">Logs will stream in Step 2.</div>`;
+      }
+
+      // Grid Approval
+      const appBody = document.getElementById('gridApprovalBody');
+      const confBadge = document.getElementById('gridConfBadge');
+      if (currentStep >= 3) {
+        confBadge.textContent = sc.hypotheses[0].conf;
+        appBody.innerHTML = `
+          <div><span class="text-stone-500">Action:</span> <span class="font-mono text-blue-400 font-bold">${sc.action}</span></div>
+          <div><span class="text-stone-500">Blast Radius:</span> <span class="text-stone-700">${sc.blast}</span></div>
+          <div class="text-[11px] p-2 rounded-lg bg-blue-500/10 text-blue-300 border border-blue-500/20">💡 ${sc.memoryHint}</div>
+          <div class="grid grid-cols-2 gap-2 pt-2">
+            <button onclick="submitDecision('approve')" class="px-2 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold">Approve</button>
+            <button onclick="submitDecision('reject')" class="px-2 py-1.5 bg-red-600/80 hover:bg-red-600 text-white rounded-lg text-xs font-bold">Reject</button>
+          </div>
+        `;
+      } else {
+        confBadge.textContent = "--";
+        appBody.innerHTML = `<div class="text-stone-400 italic">Standby. Checkpoint activates at Step 4.</div>`;
+      }
+
+      setTimeout(drawGridCanvas, 50);
+    }
+
+    function submitDecision(decision) {
+      const sc = SCENARIOS[activeKey];
+      if (decision === 'approve') {
+        isApproved = true;
+        isRejected = false;
+        localLedger.unshift({
+          timestamp: new Date().toISOString(),
+          scenario: activeKey,
+          incident_id: sc.id,
+          action: sc.rawAction,
+          target: sc.target,
+          status: "success",
+          notes: "Approved via TrueForge Tool Gate."
+        });
+        renderLedger(localLedger);
+        setTimeout(() => {
+          currentStep = 5;
+          render();
+        }, 1200);
+
+        fetch('/api/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ type: 'approve' })
+        }).catch(() => {});
+
+      } else {
+        isApproved = false;
+        isRejected = true;
+        fetch('/api/action', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ type: 'reject' })
+        }).catch(() => {});
+      }
+      render();
+    }
+
+    function drawStoryCanvas() {
+      const canvas = document.getElementById('storyCanvas');
+      if (!canvas) return;
+      drawCurveOnCanvas(canvas);
+    }
+
+    function drawGridCanvas() {
+      const canvas = document.getElementById('gridCanvas');
+      if (!canvas) return;
+      drawCurveOnCanvas(canvas);
+    }
+
+    function drawCurveOnCanvas(canvas) {
+      const ctx = canvas.getContext('2d');
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = rect.width * window.devicePixelRatio;
+      canvas.height = rect.height * window.devicePixelRatio;
+      ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+
+      const width = rect.width;
+      const height = rect.height;
+      const scenario = SCENARIOS[activeKey];
+      let data;
+
+      if (currentStep < 0) {
+        data = [0.3, 0.35, 0.3, 0.32, 0.3, 0.34, 0.3, 0.31];
+      } else if (currentStep < 5 || !isApproved) {
+        data = scenario.curve.slice(0, 10);
+      } else {
+        data = scenario.curve;
+      }
+
+      const maxVal = Math.max(...data, scenario.triggerVal) * 1.25;
+
+      ctx.clearRect(0, 0, width, height);
+
+      // Grid Lines
+      ctx.strokeStyle = "rgba(226, 232, 240, 0.9)";
+      ctx.lineWidth = 1;
+      for (let i = 1; i <= 3; i++) {
+        const y = height * (i / 4);
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+        ctx.stroke();
+      }
+
+      // Threshold Baseline Line (dashed green)
+      const thresholdY = height - (scenario.threshold / maxVal) * (height - 24) - 12;
+      ctx.strokeStyle = "#10b981";
+      ctx.setLineDash([5, 5]);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, thresholdY);
+      ctx.lineTo(width, thresholdY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Draw Main Curve with Bézier smoothing
+      const step = width / (Math.max(data.length - 1, 1));
+      ctx.strokeStyle = (currentStep >= 5 && isApproved) ? "#10b981" : (currentStep < 0 ? "#64748b" : "#ef4444");
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+
+      data.forEach((val, idx) => {
+        const x = idx * step;
+        const y = height - (val / maxVal) * (height - 24) - 12;
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+
+      // Shaded Gradient under curve
+      const grad = ctx.createLinearGradient(0, 0, 0, height);
+      grad.addColorStop(0, (currentStep >= 5 && isApproved) ? "rgba(16, 185, 129, 0.25)" : (currentStep < 0 ? "rgba(100, 116, 139, 0.1)" : "rgba(239, 68, 68, 0.25)"));
+      grad.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.lineTo((data.length - 1) * step, height);
+      ctx.lineTo(0, height);
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // Points
+      data.forEach((val, idx) => {
+        const x = idx * step;
+        const y = height - (val / maxVal) * (height - 24) - 12;
+        ctx.fillStyle = (idx === data.length - 1 && isApproved) ? "#10b981" : (currentStep < 0 ? "#64748b" : "#ef4444");
+        ctx.beginPath();
+        ctx.arc(x, y, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+
+    function renderLedger(records) {
+      const container = document.getElementById('gridLedgerList');
+      const badge = document.getElementById('gridLedgerBadge');
+      if (badge) badge.textContent = `${records.length} writes`;
+
+      if (!records || records.length === 0) {
+        if (container) container.innerHTML = `<div class="text-stone-400 italic p-1">No fixes applied yet. Ledger is clean (0 lines).</div>`;
+        return;
+      }
+
+      if (container) {
+        container.innerHTML = records.map(r => `
+          <div class="p-2 rounded-xl bg-white border border-stone-200 text-[10px] space-y-0.5">
+            <div class="flex items-center justify-between text-stone-700">
+              <span class="font-bold text-emerald-400 font-mono">${escapeHtml(r.action)} &rarr; ${escapeHtml(r.target)}</span>
+              <span class="text-stone-400 text-[9px]">${r.timestamp ? r.timestamp.substring(11, 19) : ''}</span>
+            </div>
+            <div class="text-stone-500 text-[9px] flex items-center justify-between">
+              <span>${escapeHtml(r.incident_id || r.scenario || '')}</span>
+              <span class="text-emerald-400 font-mono font-bold">${escapeHtml(r.status || 'success')}</span>
+            </div>
+          </div>
+        `).join('');
+      }
+    }
+
+    function renderMemory(episodes) {
+      const container = document.getElementById('gridMemoryList');
+      const badge = document.getElementById('gridMemoryBadge');
+      if (badge) badge.textContent = `${episodes.length} episodes`;
+
+      if (!episodes || episodes.length === 0) {
+        if (container) container.innerHTML = `<div class="text-stone-400 italic p-1">Memory store is empty.</div>`;
+        return;
+      }
+
+      if (container) {
+        container.innerHTML = episodes.map(m => `
+          <div class="p-2 rounded-xl bg-white border border-stone-200 text-[10px] space-y-0.5">
+            <div class="flex items-center justify-between">
+              <span class="font-bold text-blue-300 font-mono">${escapeHtml(m.incident_id)}: ${escapeHtml(m.service)}</span>
+              <span class="text-emerald-400 font-mono text-[9px]">${escapeHtml(m.outcome || 'recovered')}</span>
+            </div>
+            <div class="text-stone-500 truncate text-[9px]">${escapeHtml(m.top_cause || '')}</div>
+          </div>
+        `).join('');
+      }
+    }
+
+    function escapeHtml(str) {
+      if (!str) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    function fetchLedger() {
+      fetch('/api/ledger')
+        .then(res => res.json())
+        .then(data => {
+          if (data && data.records) renderLedger(data.records);
+        }).catch(() => {});
+    }
+
+    function fetchMemory() {
+      fetch('/api/memory')
+        .then(res => res.json())
+        .then(data => {
+          if (data && data.episodes) renderMemory(data.episodes);
+        }).catch(() => {});
+    }
+
+    // Keyboard shortcuts
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight') nextStep();
+      else if (e.key === 'ArrowLeft') prevStep();
+      else if (e.key === ' ') { e.preventDefault(); toggleAutoPaced(); }
+    });
+
+    window.addEventListener('resize', () => {
+      drawStoryCanvas();
+      drawGridCanvas();
+    });
+
+    render();
+    fetchLedger();
+    fetchMemory();
+    setInterval(fetchLedger, 3000);
+  </script>
+
+</body>
+</html>

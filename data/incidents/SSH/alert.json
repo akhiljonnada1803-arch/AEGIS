@@ -1,0 +1,11 @@
+{
+  "incident_id": "IR-008",
+  "alert_name": "sshd-auth-failures-bruteforce-alert",
+  "service": "ssh-service",
+  "severity": "P1",
+  "triggered_at": "2026-11-20T15:30:00Z",
+  "metric": "auth_failure_rate_per_sec",
+  "value": 88.5,
+  "threshold": 5.0,
+  "description": "High volume of SSH authentication failures and break-in attempts detected on port 22 following config change CFG-302. SSH connection slots saturated; reverse DNS mapping failures."
+}

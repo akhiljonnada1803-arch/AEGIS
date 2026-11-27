@@ -39,6 +39,8 @@ INCIDENT_DIR_MAP = {
     "memory_leak": "data/incidents/memory_leak",
     "decoy_deploy": "data/incidents/decoy_deploy",
     "retry_path": "data/incidents/retry_path",
+    "apache": "data/incidents/Apache",
+    "ssh": "data/incidents/SSH",
 }
 
 

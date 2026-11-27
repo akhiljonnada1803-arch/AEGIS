@@ -1,0 +1,36 @@
+[
+  {
+    "event_id": "DEPLOY-102",
+    "event_type": "deploy",
+    "service": "apache-service",
+    "environment": "production",
+    "timestamp": "2026-11-19T08:00:00Z",
+    "deployed_by": "ci-bot",
+    "version": "v2.4.52",
+    "description": "Routine release: Apache web server security patch update.",
+    "status": "success",
+    "risk": "low"
+  },
+  {
+    "event_id": "CFG-301",
+    "event_type": "config_change",
+    "service": "apache-service",
+    "environment": "production",
+    "timestamp": "2026-11-20T14:12:00Z",
+    "changed_by": "ops-security@company.org",
+    "description": "Hardened DirectoryIndex and mod_authz access control directives in httpd.conf.",
+    "changes": {
+      "Options": {
+        "old": "+Indexes +FollowSymLinks",
+        "new": "-Indexes"
+      },
+      "DirectoryIndex": {
+        "old": "index.html index.php",
+        "new": "disabled"
+      }
+    },
+    "jira_ticket": "SEC-889",
+    "status": "applied",
+    "risk": "medium"
+  }
+]

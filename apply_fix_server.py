@@ -9,12 +9,21 @@ from pathlib import Path
 
 try:
     from mcp.server import MCPServer
-except ImportError:
-    from mcp.server.fastmcp import FastMCP as MCPServer
+except Exception:
+    try:
+        from mcp.server.fastmcp import FastMCP as MCPServer
+    except Exception:
+        class MCPServer:
+            def __init__(self, name):
+                self.name = name
+            def tool(self, *args, **kwargs):
+                def decorator(f):
+                    return f
+                return decorator
 
 try:
     from mcp.types import ToolAnnotations
-except ImportError:
+except Exception:
     class ToolAnnotations:  # type: ignore
         def __init__(self, **kwargs):
             self.kwargs = kwargs
@@ -22,7 +31,13 @@ except ImportError:
 mcp = MCPServer("incident-actions")
 
 ALLOWED_ACTIONS = {"revert_config", "rollback_deploy", "restart_service", "scale_down"}
-ALLOWED_TARGETS = {"checkout-api", "registration-api", "notification-service"}
+ALLOWED_TARGETS = {
+    "checkout-api",
+    "registration-api",
+    "notification-service",
+    "apache-service",
+    "ssh-service",
+}
 
 
 def get_fixes_log_path() -> Path:
