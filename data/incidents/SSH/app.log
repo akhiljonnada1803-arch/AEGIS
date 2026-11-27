@@ -1,0 +1,150 @@
+2026-11-20T15:26:00Z [ERROR] sshd: reverse mapping checking getaddrinfo for ns.marryaldkfaczcz.com [173.234.31.186] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:26:02Z [WARN] sshd: Failed password for invalid user webmaster from 173.234.31.186 port 38926 ssh2
+2026-11-20T15:26:04Z [WARN] sshd: Failed password for invalid user test9 from 52.80.34.196 port 36060 ssh2
+2026-11-20T15:26:06Z [ERROR] sshd: reverse mapping checking getaddrinfo for ns.marryaldkfaczcz.com [173.234.31.186] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:26:08Z [WARN] sshd: Failed password for invalid user webmaster from 173.234.31.186 port 39257 ssh2
+2026-11-20T15:26:10Z [WARN] sshd: Failed password for invalid user chen from 202.100.179.208 port 32484 ssh2
+2026-11-20T15:26:12Z [WARN] sshd: Failed password for invalid user pgadmin from 112.95.230.3 port 54087 ssh2
+2026-11-20T15:26:14Z [WARN] sshd: Failed password for invalid user utsims from 112.95.230.3 port 41506 ssh2
+2026-11-20T15:26:16Z [WARN] sshd: Failed password for invalid user inspur from 183.136.162.51 port 55204 ssh2
+2026-11-20T15:26:18Z [ERROR] sshd: reverse mapping checking getaddrinfo for 191-210-223-172.user.vivozap.com.br [191.210.223.172] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:26:20Z [ERROR] sshd: reverse mapping checking getaddrinfo for 195-154-37-122.rev.poneytelecom.eu [195.154.37.122] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:26:22Z [WARN] sshd: Failed password for invalid user support from 195.154.37.122 port 56539 ssh2
+2026-11-20T15:26:24Z [ERROR] sshd: reverse mapping checking getaddrinfo for 195-154-37-122.rev.poneytelecom.eu [195.154.37.122] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:26:26Z [WARN] sshd: Failed password for invalid user test from 52.80.34.196 port 36060 ssh2
+2026-11-20T15:26:28Z [WARN] sshd: Failed password for invalid user support from 103.207.39.165 port 58158 ssh2
+2026-11-20T15:26:30Z [WARN] sshd: Failed password for invalid user inspur from 175.102.13.6 port 47130 ssh2
+2026-11-20T15:26:32Z [WARN] sshd: Failed password for invalid user  0101 from 5.188.10.180 port 36279 ssh2
+2026-11-20T15:26:34Z [WARN] sshd: Failed password for invalid user 0 from 5.188.10.180 port 49811 ssh2
+2026-11-20T15:26:36Z [WARN] sshd: Failed password for invalid user 1234 from 5.188.10.180 port 45541 ssh2
+2026-11-20T15:26:38Z [WARN] sshd: Failed password for invalid user admin from 5.188.10.180 port 60682 ssh2
+2026-11-20T15:26:40Z [WARN] sshd: Failed password for invalid user admin from 5.188.10.180 port 60682 ssh2
+2026-11-20T15:26:42Z [WARN] sshd: Failed password for invalid user admin from 5.188.10.180 port 60682 ssh2
+2026-11-20T15:26:44Z [WARN] sshd: Failed password for invalid user admin from 5.188.10.180 port 60682 ssh2
+2026-11-20T15:26:46Z [WARN] sshd: Failed password for invalid user admin from 5.188.10.180 port 60682 ssh2
+2026-11-20T15:26:48Z [WARN] sshd: Failed password for invalid user admin from 5.188.10.180 port 59647 ssh2
+2026-11-20T15:26:50Z [WARN] sshd: Failed password for invalid user admin from 5.188.10.180 port 59647 ssh2
+2026-11-20T15:26:52Z [WARN] sshd: Failed password for invalid user admin from 5.188.10.180 port 59647 ssh2
+2026-11-20T15:26:54Z [WARN] sshd: Failed password for invalid user admin from 5.188.10.180 port 59647 ssh2
+2026-11-20T15:26:56Z [WARN] sshd: Failed password for invalid user admin from 5.188.10.180 port 59647 ssh2
+2026-11-20T15:26:58Z [WARN] sshd: Failed password for invalid user admin from 5.188.10.180 port 56345 ssh2
+2026-11-20T15:27:00Z [WARN] sshd: Failed password for invalid user default from 5.188.10.180 port 41538 ssh2
+2026-11-20T15:27:02Z [WARN] sshd: Failed password for invalid user default from 5.188.10.180 port 41538 ssh2
+2026-11-20T15:27:04Z [WARN] sshd: Failed password for invalid user guest from 5.188.10.180 port 47337 ssh2
+2026-11-20T15:27:06Z [WARN] sshd: Failed password for invalid user support from 103.207.39.212 port 52644 ssh2
+2026-11-20T15:27:08Z [WARN] sshd: Failed password for invalid user admin from 103.207.39.212 port 58447 ssh2
+2026-11-20T15:27:10Z [WARN] sshd: Failed password for invalid user matlab from 52.80.34.196 port 46199 ssh2
+2026-11-20T15:27:12Z [WARN] sshd: Failed password for invalid user 123 from 185.190.58.151 port 48700 ssh2
+2026-11-20T15:27:14Z [WARN] sshd: Failed password for invalid user admin from 185.190.58.151 port 49673 ssh2
+2026-11-20T15:27:16Z [WARN] sshd: Failed password for invalid user admin from 185.190.58.151 port 49673 ssh2
+2026-11-20T15:27:18Z [WARN] sshd: Failed password for invalid user admin from 185.190.58.151 port 49673 ssh2
+2026-11-20T15:27:20Z [WARN] sshd: Failed password for invalid user admin from 185.190.58.151 port 41650 ssh2
+2026-11-20T15:27:22Z [WARN] sshd: Failed password for invalid user admin from 185.190.58.151 port 41650 ssh2
+2026-11-20T15:27:24Z [WARN] sshd: Failed password for invalid user admin from 185.190.58.151 port 41650 ssh2
+2026-11-20T15:27:26Z [WARN] sshd: Failed password for invalid user admin from 185.190.58.151 port 41650 ssh2
+2026-11-20T15:27:28Z [WARN] sshd: Failed password for invalid user admin from 185.190.58.151 port 41650 ssh2
+2026-11-20T15:27:30Z [WARN] sshd: Failed password for invalid user admin from 185.190.58.151 port 44155 ssh2
+2026-11-20T15:27:32Z [WARN] sshd: Failed password for invalid user admin from 185.190.58.151 port 44155 ssh2
+2026-11-20T15:27:34Z [WARN] sshd: Failed password for invalid user admin from 185.190.58.151 port 44155 ssh2
+2026-11-20T15:27:36Z [WARN] sshd: Failed password for invalid user admin from 103.99.0.122 port 55177 ssh2
+2026-11-20T15:27:38Z [WARN] sshd: Failed password for invalid user support from 103.99.0.122 port 57317 ssh2
+2026-11-20T15:27:40Z [WARN] sshd: Failed password for invalid user admin from 185.190.58.151 port 44155 ssh2
+2026-11-20T15:27:42Z [WARN] sshd: Failed password for invalid user user from 103.99.0.122 port 62581 ssh2
+2026-11-20T15:27:44Z [WARN] sshd: Failed password for invalid user 1234 from 103.99.0.122 port 53950 ssh2
+2026-11-20T15:27:46Z [WARN] sshd: Failed password for invalid user admin from 185.190.58.151 port 44155 ssh2
+2026-11-20T15:27:48Z [WARN] sshd: Failed password for invalid user anonymous from 103.99.0.122 port 54051 ssh2
+2026-11-20T15:27:50Z [WARN] sshd: Failed password for invalid user admin from 103.99.0.122 port 57750 ssh2
+2026-11-20T15:27:52Z [WARN] sshd: Failed password for invalid user ubnt from 103.99.0.122 port 60608 ssh2
+2026-11-20T15:27:54Z [WARN] sshd: Failed password for invalid user admin from 103.99.0.122 port 54739 ssh2
+2026-11-20T15:27:56Z [WARN] sshd: Failed password for invalid user cisco from 103.99.0.122 port 58309 ssh2
+2026-11-20T15:27:58Z [WARN] sshd: Failed password for invalid user test from 103.99.0.122 port 60250 ssh2
+2026-11-20T15:28:00Z [WARN] sshd: Failed password for invalid user guest from 103.99.0.122 port 63270 ssh2
+2026-11-20T15:28:02Z [WARN] sshd: Failed password for invalid user user from 103.99.0.122 port 49813 ssh2
+2026-11-20T15:28:04Z [WARN] sshd: Failed password for invalid user operator from 103.99.0.122 port 53492 ssh2
+2026-11-20T15:28:06Z [WARN] sshd: Failed password for invalid user admin from 185.190.58.151 port 49948 ssh2
+2026-11-20T15:28:08Z [WARN] sshd: Failed password for invalid user admin from 103.99.0.122 port 56901 ssh2
+2026-11-20T15:28:10Z [WARN] sshd: Failed password for invalid user admin from 103.99.0.122 port 63168 ssh2
+2026-11-20T15:28:12Z [WARN] sshd: Failed password for invalid user admin from 185.190.58.151 port 49948 ssh2
+2026-11-20T15:28:14Z [WARN] sshd: Failed password for invalid user admin from 103.99.0.122 port 50011 ssh2
+2026-11-20T15:28:16Z [WARN] sshd: Failed password for invalid user admin from 103.99.0.122 port 53531 ssh2
+2026-11-20T15:28:18Z [WARN] sshd: Failed password for invalid user monitor from 103.99.0.122 port 59812 ssh2
+2026-11-20T15:28:20Z [WARN] sshd: Failed password for invalid user ftpuser from 103.99.0.122 port 62891 ssh2
+2026-11-20T15:28:22Z [WARN] sshd: Failed password for invalid user pi from 103.99.0.122 port 49289 ssh2
+2026-11-20T15:28:24Z [WARN] sshd: Failed password for invalid user PlcmSpIp from 103.99.0.122 port 51966 ssh2
+2026-11-20T15:28:26Z [WARN] sshd: Failed password for invalid user Management from 103.99.0.122 port 55028 ssh2
+2026-11-20T15:28:28Z [WARN] sshd: Failed password for invalid user ftpuser from 103.99.0.122 port 60836 ssh2
+2026-11-20T15:28:30Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:28:32Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:28:34Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:28:36Z [WARN] sshd: Failed password for invalid user api from 185.190.58.151 port 36894 ssh2
+2026-11-20T15:28:38Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:28:40Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:28:42Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:28:44Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:28:46Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:28:48Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:28:50Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:28:52Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:28:54Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:28:56Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:28:58Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:00Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:02Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:04Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:06Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:08Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:10Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:12Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:14Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:16Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:18Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:20Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:22Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:24Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:26Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:28Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:30Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:32Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:34Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:36Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:38Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:40Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:42Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:44Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:46Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:48Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:50Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:52Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:54Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:56Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:29:58Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:30:00Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:30:02Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:30:04Z [WARN] sshd: Failed password for invalid user eoor from 187.141.143.180 port 45825 ssh2
+2026-11-20T15:30:06Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:30:08Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:30:10Z [WARN] sshd: Failed password for invalid user butter from 187.141.143.180 port 48369 ssh2
+2026-11-20T15:30:12Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:30:14Z [WARN] sshd: Failed password for invalid user redhat from 187.141.143.180 port 49479 ssh2
+2026-11-20T15:30:16Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:30:18Z [WARN] sshd: Failed password for invalid user oracle from 187.141.143.180 port 51169 ssh2
+2026-11-20T15:30:20Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:30:22Z [WARN] sshd: Failed password for invalid user oracle from 187.141.143.180 port 52276 ssh2
+2026-11-20T15:30:24Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:30:26Z [WARN] sshd: Failed password for invalid user oracle from 187.141.143.180 port 53550 ssh2
+2026-11-20T15:30:28Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:30:30Z [WARN] sshd: Failed password for invalid user postgres from 187.141.143.180 port 54596 ssh2
+2026-11-20T15:30:32Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:30:34Z [WARN] sshd: Failed password for invalid user nagios from 187.141.143.180 port 55761 ssh2
+2026-11-20T15:30:36Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:30:38Z [WARN] sshd: Failed password for invalid user www from 187.141.143.180 port 56816 ssh2
+2026-11-20T15:30:40Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:30:42Z [WARN] sshd: Failed password for invalid user abc from 187.141.143.180 port 58106 ssh2
+2026-11-20T15:30:44Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:30:46Z [WARN] sshd: Failed password for invalid user ted from 187.141.143.180 port 59333 ssh2
+2026-11-20T15:30:48Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:30:50Z [WARN] sshd: Failed password for invalid user vnc from 187.141.143.180 port 60547 ssh2
+2026-11-20T15:30:52Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:30:54Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!
+2026-11-20T15:30:56Z [WARN] sshd: Failed password for invalid user ghost from 187.141.143.180 port 34759 ssh2
+2026-11-20T15:30:58Z [ERROR] sshd: reverse mapping checking getaddrinfo for customer-187-141-143-180-sta.uninet-ide.com.mx [187.141.143.180] failed - POSSIBLE BREAK-IN ATTEMPT!

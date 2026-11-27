@@ -1,0 +1,27 @@
+{
+  "_comment": "SIMULATED outcome model for incident verification. Maps applied remediation actions to post-fix metric telemetry.",
+  "service": "ssh-service",
+  "metric": "auth_failure_rate_per_sec",
+  "threshold": 5.0,
+  "outcomes": [
+    {
+      "action": "revert_config",
+      "change_id": "CFG-302",
+      "post_fix_value": 0.8,
+      "verdict": "recovered",
+      "reasoning": "Reverting CFG-302 re-enabled fail2ban jail policy and sshd rate limiting; unauthorized IPs blocked, auth failure rate dropped to 0.8/sec. Full recovery verified."
+    },
+    {
+      "action": "restart_service",
+      "change_id": "",
+      "post_fix_value": 32.5,
+      "verdict": "partially_recovered",
+      "reasoning": "Restarting sshd dropped transient connections, but fail2ban remains disabled; brute-force attempts continue to flood port 22."
+    }
+  ],
+  "default_outcome": {
+    "post_fix_value": 88.5,
+    "verdict": "still_failing",
+    "reasoning": "Applied remediation did not reinstate security firewall/jail policy; brute force authentication failure flood persists."
+  }
+}

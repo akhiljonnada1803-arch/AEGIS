@@ -121,7 +121,13 @@ def execute_approved_remediation(
         return False, record
 
     # 2. Precondition Verification
-    recognized_services = {"checkout-api", "registration-api", "notification-service"}
+    recognized_services = {
+        "checkout-api",
+        "registration-api",
+        "notification-service",
+        "apache-service",
+        "ssh-service",
+    }
     if proposal.target not in recognized_services:
         record = RemediationExecutionRecord(
             operation_id=op_id,

@@ -24,12 +24,21 @@ from storage.encrypted_records import append_jsonl_record, read_jsonl_records
 
 try:
     from mcp.server import MCPServer
-except ImportError:
-    from mcp.server.fastmcp import FastMCP as MCPServer
+except Exception:
+    try:
+        from mcp.server.fastmcp import FastMCP as MCPServer
+    except Exception:
+        class MCPServer:
+            def __init__(self, name):
+                self.name = name
+            def tool(self, *args, **kwargs):
+                def decorator(f):
+                    return f
+                return decorator
 
 try:
     from mcp.types import ToolAnnotations
-except ImportError:
+except Exception:
     class ToolAnnotations:  # type: ignore
         def __init__(self, **kwargs):
             self.kwargs = kwargs
@@ -53,6 +62,8 @@ RUNBOOK_ALLOWLIST = {
     "SKILL_bad_deploy.md",
     "SKILL_db_conn_leak.md",
     "SKILL_memory_leak.md",
+    "SKILL_apache_http_403.md",
+    "SKILL_ssh_bruteforce.md",
 }
 
 RUNBOOK_PATTERNS = {
@@ -72,6 +83,15 @@ RUNBOOK_PATTERNS = {
     "outofmemoryerror": "SKILL_memory_leak.md",
     "gc_overhead": "SKILL_memory_leak.md",
     "heap": "SKILL_memory_leak.md",
+    "apache": "SKILL_apache_http_403.md",
+    "directory index forbidden": "SKILL_apache_http_403.md",
+    "forbidden": "SKILL_apache_http_403.md",
+    "403": "SKILL_apache_http_403.md",
+    "ssh": "SKILL_ssh_bruteforce.md",
+    "sshd": "SKILL_ssh_bruteforce.md",
+    "break-in": "SKILL_ssh_bruteforce.md",
+    "possible break-in attempt": "SKILL_ssh_bruteforce.md",
+    "failed password": "SKILL_ssh_bruteforce.md",
 }
 
 
@@ -205,6 +225,10 @@ def validate_proposal(
                 "HikariPool",
                 "Database connection timeout",
                 "Transaction rolled back",
+                "Directory index forbidden by rule",
+                "POSSIBLE BREAK-IN ATTEMPT",
+                "Failed password for invalid user",
+                "Invalid user",
             ]
             error_counts: Dict[str, int] = {}
             first_seen: Dict[str, str] = {}

@@ -550,6 +550,38 @@ class TestIncidentResponseAgent(unittest.TestCase):
         # Degraded metrics penalty applied: confidence reduced from 0.98 to ~0.83 (0.98 * 0.85)
         self.assertLess(state.confidence, 0.90)
 
+    # 26. Apache and SSH scenario integration tests
+    def test_e2e_apache_scenario(self):
+        def auto_approve(proposal, state):
+            return ApprovalDecision.APPROVED, "Test-Runner", "Approved Apache config revert", None
+
+        orch = IncidentOrchestrator(
+            incident_dir="data/incidents/Apache",
+            incident_type="apache",
+            approval_callback=auto_approve
+        )
+        state = orch.run()
+        self.assertEqual(state.status, IncidentStatus.CLOSED)
+        self.assertIsNotNone(state.selected_root_cause)
+        self.assertIn("directory index", state.selected_root_cause.label.lower())
+        self.assertEqual(state.execution_result.action, "revert_config")
+        self.assertEqual(state.execution_result.target, "apache-service")
+
+    def test_e2e_ssh_scenario(self):
+        def auto_approve(proposal, state):
+            return ApprovalDecision.APPROVED, "Test-Runner", "Approved SSH config revert", None
+
+        orch = IncidentOrchestrator(
+            incident_dir="data/incidents/SSH",
+            incident_type="ssh",
+            approval_callback=auto_approve
+        )
+        state = orch.run()
+        self.assertEqual(state.status, IncidentStatus.CLOSED)
+        self.assertIsNotNone(state.selected_root_cause)
+        self.assertIn("fail2ban", state.selected_root_cause.label.lower())
+        self.assertEqual(state.execution_result.action, "revert_config")
+        self.assertEqual(state.execution_result.target, "ssh-service")
     # 17. Incident session and rejection report isolation
     def test_incident_and_rejection_session_isolation(self):
         """Verifies that separate incidents maintain complete session and rejection report isolation.

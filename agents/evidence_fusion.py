@@ -106,6 +106,58 @@ KNOWN_HYPOTHESIS_TEMPLATES: Dict[str, List[Dict[str, Any]]] = {
             "base_confidence": 0.30,
         },
     ],
+    "apache": [
+        {
+            "id": "H1",
+            "label": "Config change introduced directory index access restriction",
+            "requires_change_type": "config_change",
+            "required_error_substring": "directory index forbidden",
+            "recommended_action": "revert_config",
+            "base_confidence": 0.85,
+        },
+        {
+            "id": "H2",
+            "label": "Web server daemon crashed or hung",
+            "requires_change_type": None,
+            "required_error_substring": "",
+            "recommended_action": "restart_service",
+            "base_confidence": 0.35,
+        },
+        {
+            "id": "H3",
+            "label": "Bad code deploy corrupted static assets",
+            "requires_change_type": "deploy",
+            "required_error_substring": "",
+            "recommended_action": "rollback_deploy",
+            "base_confidence": 0.40,
+        },
+    ],
+    "ssh": [
+        {
+            "id": "H1",
+            "label": "Security config change disabled rate limiting / fail2ban jail",
+            "requires_change_type": "config_change",
+            "required_error_substring": "possible break-in attempt",
+            "recommended_action": "revert_config",
+            "base_confidence": 0.85,
+        },
+        {
+            "id": "H2",
+            "label": "SSH daemon connection slot exhaustion / service hang",
+            "requires_change_type": None,
+            "required_error_substring": "",
+            "recommended_action": "restart_service",
+            "base_confidence": 0.40,
+        },
+        {
+            "id": "H3",
+            "label": "Defective package update broke ssh authentication",
+            "requires_change_type": "deploy",
+            "required_error_substring": "",
+            "recommended_action": "rollback_deploy",
+            "base_confidence": 0.35,
+        },
+    ],
 }
 
 
@@ -275,6 +327,10 @@ def fuse_and_rank_evidence(
             pattern_aliases = [req_pattern]
             if "pool" in req_pattern:
                 pattern_aliases.extend(["pool exhausted", "hikaripool", "connection pool"])
+            if "forbidden" in req_pattern:
+                pattern_aliases.extend(["directory index forbidden", "forbidden by rule"])
+            if "break-in" in req_pattern:
+                pattern_aliases.extend(["possible break-in attempt", "failed password", "invalid user"])
             matched = any(
                 alias in top_error.lower() or any(alias in p.get("error", "").lower() for p in error_patterns)
                 for alias in pattern_aliases

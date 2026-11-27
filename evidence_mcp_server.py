@@ -27,12 +27,21 @@ from state import DEFAULT_INVESTIGATION_WINDOW_MINUTES, sanitize_evidence_text
 
 try:
     from mcp.server import MCPServer
-except ImportError:
-    from mcp.server.fastmcp import FastMCP as MCPServer
+except Exception:
+    try:
+        from mcp.server.fastmcp import FastMCP as MCPServer
+    except Exception:
+        class MCPServer:
+            def __init__(self, name):
+                self.name = name
+            def tool(self, *args, **kwargs):
+                def decorator(f):
+                    return f
+                return decorator
 
 try:
     from mcp.types import ToolAnnotations
-except ImportError:
+except Exception:
     class ToolAnnotations:  # type: ignore
         def __init__(self, **kwargs):
             self.kwargs = kwargs
@@ -138,6 +147,10 @@ def search_logs(incident_id: str, query: str = "", limit: int = 50) -> Dict[str,
         "HikariPool",
         "Database connection timeout",
         "Transaction rolled back",
+        "Directory index forbidden by rule",
+        "POSSIBLE BREAK-IN ATTEMPT",
+        "Failed password for invalid user",
+        "Invalid user",
     ]
 
     query_lower = query.strip().lower() if query else ""

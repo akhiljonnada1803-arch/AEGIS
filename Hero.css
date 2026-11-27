@@ -1,0 +1,244 @@
+/* Hero.css — Modern High-Performance Dark Theme Hero for AEGIS Incident Response Agent */
+
+:root {
+  --color-n3-page: #090a0f;
+  --color-n3-surface: #11131a;
+  --color-n3-surface-hover: #171a24;
+  --color-n3-ink: #f8fafc;
+  --color-n3-grey: #94a3b8;
+  --color-n3-line: #1e293b;
+  --color-n3-accent: #ff7a2f;
+  --color-n3-accent-glow: rgba(255, 122, 47, 0.28);
+  --color-n3-success: #10b981;
+  --color-n3-danger: #ef4444;
+  --font-n3-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-n3-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* Base resets & layout */
+.n3-root {
+  font-family: var(--font-n3-sans);
+  background-color: var(--color-n3-page);
+  color: var(--color-n3-ink);
+  min-height: 100vh;
+  position: relative;
+  overflow-x: clip;
+  --n3-gutter: 20px;
+}
+
+@media (min-width: 640px) {
+  .n3-root {
+    --n3-gutter: 32px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .n3-root {
+    --n3-gutter: 56px;
+  }
+}
+
+.n3-frame {
+  padding-left: var(--n3-gutter);
+  padding-right: var(--n3-gutter);
+  max-width: 1360px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.n3-hero {
+  position: relative;
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  padding-top: 4rem;
+  padding-bottom: 4rem;
+}
+
+/* Background grid & spotlight */
+.n3-bg {
+  background:
+    radial-gradient(ellipse 65% 65% at 75% 45%, rgba(255, 122, 47, 0.08) 0%, rgba(255, 122, 47, 0) 70%),
+    radial-gradient(ellipse 55% 50% at 20% 20%, rgba(16, 185, 129, 0.04) 0%, rgba(16, 185, 129, 0) 70%),
+    radial-gradient(ellipse 70% 60% at 50% 90%, rgba(30, 41, 59, 0.5) 0%, rgba(15, 23, 42, 0) 70%),
+    var(--color-n3-page);
+}
+
+.n3-floor-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.22;
+  -webkit-mask-image: radial-gradient(ellipse 80% 70% at 70% 50%, #000 20%, transparent 90%);
+  mask-image: radial-gradient(ellipse 80% 70% at 70% 50%, #000 20%, transparent 90%);
+}
+
+.n3-floor-spot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 380px;
+  height: 380px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 300ms ease;
+  will-change: transform, opacity;
+  -webkit-mask-image: radial-gradient(closest-side, #000 0%, transparent 100%);
+  mask-image: radial-gradient(closest-side, #000 0%, transparent 100%);
+}
+
+.n3-floor-spot[data-active="true"] {
+  opacity: 0.45;
+}
+
+/* Typography */
+.n3-h1 {
+  font-size: clamp(2.35rem, 1.2rem + 3.8vw, 4.4rem);
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+  font-weight: 600;
+}
+
+.n3-accent {
+  color: var(--color-n3-accent);
+  background: linear-gradient(135deg, #ff9554 0%, #ff7a2f 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+/* Interactive Buttons */
+.n3-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  min-height: 52px;
+  padding: 0 1.75rem;
+  border-radius: 9999px;
+  background-color: var(--color-n3-accent);
+  color: #ffffff;
+  font-weight: 500;
+  font-size: 0.98rem;
+  text-decoration: none;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow: 0 4px 20px rgba(255, 122, 47, 0.35);
+  transition: background-color 200ms ease, box-shadow 200ms ease, transform 150ms ease;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.n3-btn-primary:hover {
+  background-color: #ff8b47;
+  box-shadow: 0 6px 24px rgba(255, 122, 47, 0.5);
+  transform: translateY(-1px);
+}
+
+.n3-btn-primary:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 3px;
+}
+
+.n3-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  min-height: 52px;
+  padding: 0 1.6rem;
+  border-radius: 9999px;
+  background-color: rgba(255, 255, 255, 0.04);
+  color: var(--color-n3-ink);
+  font-weight: 500;
+  font-size: 0.98rem;
+  text-decoration: none;
+  border: 1px solid var(--color-n3-line);
+  backdrop-filter: blur(8px);
+  transition: background-color 200ms ease, border-color 200ms ease, transform 150ms ease;
+  cursor: pointer;
+}
+
+.n3-btn-secondary:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+  border-color: #475569;
+  transform: translateY(-1px);
+}
+
+.n3-btn-secondary:focus-visible {
+  outline: 2px solid var(--color-n3-accent);
+  outline-offset: 3px;
+}
+
+/* Stage Cards / Interactive Visual */
+.n3-stage-card {
+  background: rgba(17, 19, 26, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 1rem;
+  padding: 0.85rem 1.15rem;
+  backdrop-filter: blur(12px);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+  transition: border-color 200ms ease, transform 200ms ease, box-shadow 200ms ease;
+  position: relative;
+  user-select: text;
+}
+
+.n3-stage-card:hover,
+.n3-stage-card[data-active="true"] {
+  border-color: var(--color-n3-accent);
+  box-shadow: 0 8px 32px rgba(255, 122, 47, 0.2);
+  transform: translateY(-2px);
+}
+
+.n3-badge-critical {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 9999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: rgba(239, 68, 68, 0.15);
+  color: #f87171;
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+.n3-badge-success {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 9999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: rgba(16, 185, 129, 0.15);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.n3-badge-intel {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 9999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: rgba(255, 122, 47, 0.15);
+  color: #fb923c;
+  border: 1px solid rgba(255, 122, 47, 0.3);
+}
+
+/* Subtle continuous idle float */
+@keyframes n3-float {
+  0% { transform: translateY(0); }
+  100% { transform: translateY(-7px); }
+}
+
+.n3-floating {
+  animation: n3-float 6.5s ease-in-out infinite alternate;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .n3-floating {
+    animation: none !important;
+  }
+}
