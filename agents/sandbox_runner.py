@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from state import ONSET_WINDOW_SECONDS, SandboxValidationResult
+from storage.encrypted_records import append_jsonl_record
 
 SANDBOX_DIR = Path(__file__).resolve().parent.parent / "sandbox"
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -62,8 +63,7 @@ def record_validation_result(
         "utc_time": utc_str,
         "timestamp": now_ts,
     }
-    with vpath.open("a", encoding="utf-8") as vf:
-        vf.write(json.dumps(val_entry) + "\n")
+    append_jsonl_record(vpath, val_entry, aad="validations")
 
 
 def run_onset_check(

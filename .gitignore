@@ -6,6 +6,9 @@
 applied_fixes.jsonl
 validations.jsonl
 mcp_audit.jsonl
+consumed_approvals.db*
+*.approvals.db*
+*.budget.db*
 .last_live_turn
 memory/memory.json
 

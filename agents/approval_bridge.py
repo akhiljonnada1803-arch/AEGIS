@@ -114,7 +114,10 @@ def fetch_and_bridge_trueforge_approval(
     ttl_seconds: int = 300,
 ) -> Tuple[bool, Optional[str], str]:
     """Fetches turn events from a live TrueForge instance and bridges verified approval to an HMAC token."""
+    from security.transport_policy import validate_transport_config
+
     url = f"{base_url.rstrip('/')}/api/v1/sessions/{session_id}/turns/{turn_id}/events"
+    validate_transport_config(url)
     req = urllib.request.Request(url, headers={"Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=10) as resp:
         body = json.loads(resp.read().decode("utf-8"))

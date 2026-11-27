@@ -189,6 +189,26 @@ export interface MemoryEpisode {
   timestamp?: string;
 }
 
+export interface CostSummaryResponse {
+  total_cost_usd: number;
+  total_input_tokens: number;
+  total_output_tokens: number;
+  total_llm_calls: number;
+  total_tool_calls: number;
+  by_model: Record<string, number>;
+}
+
+export interface SecurityStatusResponse {
+  encryption_algorithm: string;
+  encryption_key_configured: boolean;
+  approval_signing_configured: boolean;
+  key_separation_valid: boolean;
+  privacy_gateway: string;
+  transport_mode: string;
+  enforce_validation: boolean;
+  timestamp: string;
+}
+
 export type NavSection =
   | "overview"
   | "incidents"

@@ -1,4 +1,4 @@
-"""Key management with envelope encryption (KEK/DEK) and strict key separation."""
+"""Key management with envelope encryption (KEK/DEK), key rotation, KMS interface, and key separation."""
 
 from __future__ import annotations
 
@@ -6,7 +6,8 @@ import base64
 import hashlib
 import hmac
 import os
-from typing import Optional
+from datetime import datetime, timezone
+from typing import Dict, List, Optional, Protocol
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -15,18 +16,40 @@ class KeyManagementError(RuntimeError):
     """Raised when encryption keys are missing, invalid, or violate key separation."""
 
 
+class KMSUnavailableError(KeyManagementError):
+    """Raised when a configured external KMS provider is unreachable or unavailable."""
+
+
+class KMSProviderProtocol(Protocol):
+    """Abstract KMS adapter interface for production key wrapping/unwrapping."""
+
+    def wrap_dek(self, dek: bytes, key_id: str) -> str:
+        ...
+
+    def unwrap_dek(self, wrapped_b64: str, key_id: str) -> bytes:
+        ...
+
+
 class KeyManager:
-    """Manages AEGIS_DATA_ENCRYPTION_KEY (KEK) and envelope DEK wrapping/unwrapping."""
+    """Manages versioned AEGIS_DATA_ENCRYPTION_KEY (KEK), rotation keyring, and envelope DEKs."""
 
     def __init__(
         self,
         master_key: Optional[bytes] = None,
         key_id: str = "aegis-kek-v1",
         allow_ephemeral_dev_key: Optional[bool] = None,
+        kms_provider: Optional[KMSProviderProtocol] = None,
     ) -> None:
         self.key_id = key_id
+        self.kms_provider = kms_provider
+        self._keyring: Dict[str, bytes] = {}
+        self.key_access_log: List[Dict[str, str]] = []
+
+        if kms_provider is not None:
+            return
+
         if master_key is not None:
-            self._kek = self._normalize_key(master_key)
+            self._keyring[key_id] = self._normalize_key(master_key)
         else:
             raw_env = os.environ.get("AEGIS_DATA_ENCRYPTION_KEY", "").strip()
             approval_secret = os.environ.get("APPROVAL_SIGNING_SECRET", "").strip()
@@ -35,7 +58,7 @@ class KeyManager:
                     raise KeyManagementError(
                         "Key separation violation: AEGIS_DATA_ENCRYPTION_KEY must not reuse APPROVAL_SIGNING_SECRET."
                     )
-                self._kek = self._decode_env_key(raw_env)
+                self._keyring[key_id] = self._decode_env_key(raw_env)
             else:
                 dev_ok = (
                     allow_ephemeral_dev_key
@@ -46,7 +69,14 @@ class KeyManager:
                     raise KeyManagementError(
                         "AEGIS_DATA_ENCRYPTION_KEY is not configured; refusing plaintext fallback (fail-closed)."
                     )
-                self._kek = AESGCM.generate_key(bit_length=256)
+                self._keyring[key_id] = AESGCM.generate_key(bit_length=256)
+
+    def _audit(self, operation: str, key_id: str) -> None:
+        self.key_access_log.append({
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "operation": operation,
+            "key_id": key_id,
+        })
 
     @staticmethod
     def _normalize_key(key: bytes) -> bytes:
@@ -64,19 +94,41 @@ class KeyManager:
             pass
         return hashlib.sha256(raw.encode("utf-8")).digest()
 
+    def rotate_key(self, new_master_key: bytes, new_key_id: str) -> str:
+        """Rotates active KEK to new_key_id while retaining previous keys for decryption."""
+        if not new_key_id or new_key_id in self._keyring:
+            raise KeyManagementError(f"Invalid or duplicate rotation key_id '{new_key_id}'.")
+        self._keyring[new_key_id] = self._normalize_key(new_master_key)
+        self.key_id = new_key_id
+        self._audit("rotate_key", new_key_id)
+        return new_key_id
+
     def generate_dek(self) -> bytes:
+        self._audit("generate_dek", self.key_id)
         return AESGCM.generate_key(bit_length=256)
 
     def wrap_dek(self, dek: bytes) -> str:
+        self._audit("wrap_dek", self.key_id)
+        if self.kms_provider is not None:
+            return self.kms_provider.wrap_dek(dek, self.key_id)
+        kek = self._keyring.get(self.key_id)
+        if kek is None:
+            raise KeyManagementError(f"Active KEK '{self.key_id}' unavailable.")
         nonce = os.urandom(12)
-        ct = AESGCM(self._kek).encrypt(nonce, dek, self.key_id.encode("utf-8"))
+        ct = AESGCM(kek).encrypt(nonce, dek, self.key_id.encode("utf-8"))
         return base64.b64encode(nonce + ct).decode("ascii")
 
-    def unwrap_dek(self, wrapped_b64: str) -> bytes:
+    def unwrap_dek(self, wrapped_b64: str, key_id: Optional[str] = None) -> bytes:
+        target_id = key_id or self.key_id
+        self._audit("unwrap_dek", target_id)
+        if self.kms_provider is not None:
+            return self.kms_provider.unwrap_dek(wrapped_b64, target_id)
+        kek = self._keyring.get(target_id)
+        if kek is None:
+            raise KeyManagementError(f"Unknown or unauthorized key_id '{target_id}'.")
         try:
             blob = base64.b64decode(wrapped_b64)
             nonce, ct = blob[:12], blob[12:]
-            return AESGCM(self._kek).decrypt(nonce, ct, self.key_id.encode("utf-8"))
+            return AESGCM(kek).decrypt(nonce, ct, target_id.encode("utf-8"))
         except Exception as exc:
-            raise KeyManagementError(f"Failed to unwrap DEK: {exc}") from exc
-
+            raise KeyManagementError(f"Failed to unwrap DEK for '{target_id}': {exc}") from exc

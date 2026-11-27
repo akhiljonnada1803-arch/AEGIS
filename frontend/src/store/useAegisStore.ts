@@ -2,11 +2,13 @@ import { create } from "zustand";
 import type {
   ApprovalRecord,
   ConnectionState,
+  CostSummaryResponse,
   HealthResponse,
   IncidentDetail,
   IncidentSummary,
   MemoryEpisode,
   NavSection,
+  SecurityStatusResponse,
   StreamEventEntry,
   TopologyResponse,
 } from "../types/aegis";
@@ -26,6 +28,8 @@ interface AegisStore {
   events: StreamEventEntry[];
   memoryEpisodes: MemoryEpisode[];
   ledgerRecords: Record<string, unknown>[];
+  costSummary: CostSummaryResponse | null;
+  securityStatus: SecurityStatusResponse | null;
   selectedNodeId: string | null;
   activeNav: NavSection;
   topologyView: "2d" | "3d";
@@ -79,6 +83,8 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
   events: [],
   memoryEpisodes: [],
   ledgerRecords: [],
+  costSummary: null,
+  securityStatus: null,
   selectedNodeId: null,
   activeNav: "overview",
   topologyView: "2d",
@@ -98,26 +104,30 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
 
   fetchSnapshot: async () => {
     try {
-      const [hRes, tRes, iRes, aRes, mRes, lRes] = await Promise.all([
+      const [hRes, tRes, iRes, aRes, mRes, lRes, cRes, sRes] = await Promise.all([
         fetch("/api/health"),
         fetch("/api/topology"),
         fetch("/api/incidents"),
         fetch("/api/approvals"),
         fetch("/api/memory"),
         fetch("/api/ledger"),
+        fetch("/api/cost/summary"),
+        fetch("/api/security/status"),
       ]);
 
       if (!hRes.ok || !tRes.ok || !iRes.ok || !aRes.ok) {
         throw new Error("Gateway returned non-OK status");
       }
 
-      const [health, topology, incData, aprData, memData, ledData] = await Promise.all([
+      const [health, topology, incData, aprData, memData, ledData, costSummary, securityStatus] = await Promise.all([
         hRes.json() as Promise<HealthResponse>,
         tRes.json() as Promise<TopologyResponse>,
         iRes.json() as Promise<{ items: IncidentSummary[] }>,
         aRes.json() as Promise<{ items: ApprovalRecord[] }>,
         mRes.ok ? mRes.json() : Promise.resolve({ episodes: [] }),
         lRes.ok ? lRes.json() : Promise.resolve({ records: [] }),
+        cRes.ok ? (cRes.json() as Promise<CostSummaryResponse>) : Promise.resolve(null),
+        sRes.ok ? (sRes.json() as Promise<SecurityStatusResponse>) : Promise.resolve(null),
       ]);
 
       const nowIso = new Date().toISOString();
@@ -149,6 +159,8 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
         approvals: aprData.items || [],
         memoryEpisodes: memData.episodes || [],
         ledgerRecords: ledData.records || [],
+        costSummary,
+        securityStatus,
         connection: {
           ...s.connection,
           lastSnapshotAt: nowIso,

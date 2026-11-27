@@ -86,6 +86,10 @@ class MCPConnection:
             while attempts < max_attempts:
                 attempts += 1
                 try:
+                    if self.config.transport != "stdio" and getattr(self.config, "url", None):
+                        from security.transport_policy import validate_transport_config
+
+                        validate_transport_config(str(self.config.url))
                     if self.config.transport == "stdio":
                         # Prepare process environment
                         proc_env = dict(os.environ)

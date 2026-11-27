@@ -11,6 +11,7 @@ from security.privacy_gateway import (
     PrivacyGateway,
     PrivacyPolicyViolation,
 )
+from security.transport_policy import TransportSecurityError, validate_transport_config
 
 __all__ = [
     "AuditChain",
@@ -27,5 +28,7 @@ __all__ = [
     "PrivacyGateway",
     "PrivacyPolicyViolation",
     "SecretDetector",
+    "TransportSecurityError",
+    "validate_transport_config",
 ]
 

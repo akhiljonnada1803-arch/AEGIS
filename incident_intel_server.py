@@ -20,6 +20,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from storage.encrypted_records import append_jsonl_record, read_jsonl_records
+
 try:
     from mcp.server import MCPServer
 except ImportError:
@@ -396,8 +398,7 @@ def validate_proposal(
                 "utc_time": utc_str,
                 "timestamp": now_ts,
             }
-            with vpath.open("a", encoding="utf-8") as vf:
-                vf.write(json.dumps(val_entry) + "\n")
+            append_jsonl_record(vpath, val_entry, aad="validations")
         except Exception as log_err:
             warnings.append(f"Could not record validation entry: {log_err}")
 
@@ -585,18 +586,10 @@ def verify_fix(
 
     applied_record = None
     try:
-        with open(fixes_file, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    rec = json.loads(line)
-                    if rec.get("operation_id") == operation_id.strip():
-                        applied_record = rec
-                        break
-                except Exception:
-                    continue
+        for rec in read_jsonl_records(fixes_file):
+            if rec.get("operation_id") == operation_id.strip():
+                applied_record = rec
+                break
     except Exception as e:
         return {"success": False, "error": f"Error reading applied fixes log: {e}"}
 

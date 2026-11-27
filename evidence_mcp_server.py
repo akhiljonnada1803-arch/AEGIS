@@ -19,6 +19,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from security.privacy_gateway import PrivacyGateway
+
+_EVIDENCE_PRIVACY_GATEWAY = PrivacyGateway()
+
 from state import DEFAULT_INVESTIGATION_WINDOW_MINUTES, sanitize_evidence_text
 
 try:
@@ -176,7 +180,7 @@ def search_logs(incident_id: str, query: str = "", limit: int = 50) -> Dict[str,
     top_error = patterns[0]["error"] if patterns else ""
     total = sum(p["count"] for p in patterns)
 
-    return {
+    payload = {
         "success": True,
         "incident_id": incident_id,
         "patterns": patterns,
@@ -184,6 +188,7 @@ def search_logs(incident_id: str, query: str = "", limit: int = 50) -> Dict[str,
         "total_errors": total,
         "sample_matches": sample_matches,
     }
+    return _EVIDENCE_PRIVACY_GATEWAY.prepare_for_llm(payload).sanitized_payload
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
@@ -247,11 +252,12 @@ def query_metrics(
                 "threshold": thresh,
             })
 
-    return {
+    payload = {
         "success": True,
         "incident_id": incident_id,
         "anomalies": anomalies,
     }
+    return _EVIDENCE_PRIVACY_GATEWAY.prepare_for_llm(payload).sanitized_payload
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
@@ -311,12 +317,13 @@ def get_deploy_history(
             if etype in ("config_change", "deploy"):
                 suspect_changes.append(d)
 
-    return {
+    payload = {
         "success": True,
         "incident_id": incident_id,
         "suspect_changes": suspect_changes,
         "all_recent": all_recent,
     }
+    return _EVIDENCE_PRIVACY_GATEWAY.prepare_for_llm(payload).sanitized_payload
 
 
 class BearerAuthMiddleware:

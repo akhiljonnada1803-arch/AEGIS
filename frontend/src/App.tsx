@@ -19,6 +19,8 @@ export default function App() {
     topologyView,
     memoryEpisodes,
     ledgerRecords,
+    costSummary,
+    securityStatus,
     operatorId,
     selectedNodeId,
     setTopologyView,
@@ -261,56 +263,137 @@ export default function App() {
 
       case 'health':
         return (
-          <div className="panel">
-            <div className="panel-header">
-              <span className="panel-title">System & Dependency Health</span>
-              <span className="mono" style={{ fontSize: 11, color: '#94a3b8' }}>
-                gateway: {health?.gateway ?? 'unreachable'} | mode: {health?.execution_mode ?? 'unknown'}
-              </span>
-            </div>
-            <div className="grid-health" style={{ padding: 16 }}>
-              {health ? (
-                Object.entries(health.dependencies).map(([name, depStatus]) => {
-                  const ok = depStatus === 'healthy' || depStatus === 'available' || depStatus === 'connected';
-                  const warn = depStatus === 'degraded' || depStatus === 'simulated';
-                  return (
-                    <div
-                      key={name}
-                      style={{
-                        border: '1px solid #263040',
-                        backgroundColor: '#0e131b',
-                        borderRadius: 4,
-                        padding: 12,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                      }}
-                    >
-                      <span className="mono" style={{ fontSize: 12, fontWeight: 700, color: '#e2e8f0' }}>
-                        {name}
-                      </span>
-                      <span
-                        className="mono"
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className="panel">
+              <div className="panel-header">
+                <span className="panel-title">System &amp; Dependency Health</span>
+                <span className="mono" style={{ fontSize: 11, color: '#94a3b8' }}>
+                  gateway: {health?.gateway ?? 'unreachable'} | mode: {health?.execution_mode ?? 'unknown'}
+                </span>
+              </div>
+              <div className="grid-health" style={{ padding: 16 }}>
+                {health ? (
+                  Object.entries(health.dependencies).map(([name, depStatus]) => {
+                    const ok = depStatus === 'healthy' || depStatus === 'available' || depStatus === 'connected' || depStatus === 'live';
+                    const warn = depStatus === 'degraded' || depStatus === 'simulated';
+                    return (
+                      <div
+                        key={name}
                         style={{
-                          fontSize: 10,
-                          textTransform: 'uppercase',
-                          padding: '2px 6px',
-                          borderRadius: 3,
-                          border: `1px solid ${ok ? '#10b981' : warn ? '#f59e0b' : '#ef4444'}`,
-                          color: ok ? '#34d399' : warn ? '#fbbf24' : '#f87171',
-                          backgroundColor: ok ? '#064e3b' : warn ? '#451a03' : '#450a0a',
+                          border: '1px solid #263040',
+                          backgroundColor: '#0e131b',
+                          borderRadius: 4,
+                          padding: 12,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
                         }}
                       >
-                        {depStatus}
-                      </span>
-                    </div>
-                  );
-                })
-              ) : (
-                <div style={{ fontSize: 12, color: '#f87171' }}>
-                  BACKEND UNREACHABLE — NO DATA AVAILABLE
+                        <span className="mono" style={{ fontSize: 12, fontWeight: 700, color: '#e2e8f0' }}>
+                          {name}
+                        </span>
+                        <span
+                          className="mono"
+                          style={{
+                            fontSize: 10,
+                            textTransform: 'uppercase',
+                            padding: '2px 6px',
+                            borderRadius: 3,
+                            border: `1px solid ${ok ? '#10b981' : warn ? '#f59e0b' : '#ef4444'}`,
+                            color: ok ? '#34d399' : warn ? '#fbbf24' : '#f87171',
+                            backgroundColor: ok ? '#064e3b' : warn ? '#451a03' : '#450a0a',
+                          }}
+                        >
+                          {depStatus}
+                        </span>
+                      </div>
+                    );
+                  })
+                ) : (
+                  <div style={{ fontSize: 12, color: '#f87171' }}>
+                    BACKEND UNREACHABLE — NO DATA AVAILABLE
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="grid-2col-equal">
+              <div className="panel">
+                <div className="panel-header">
+                  <span className="panel-title">Security &amp; Encryption Status</span>
+                  <span className="mono" style={{ fontSize: 11, color: '#94a3b8' }}>
+                    {securityStatus?.encryption_algorithm ?? 'unavailable'}
+                  </span>
                 </div>
-              )}
+                <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12 }} className="mono">
+                  {securityStatus ? (
+                    <>
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span style={{ color: '#94a3b8' }}>Privacy Gateway</span>
+                        <span style={{ color: '#34d399', fontWeight: 700 }}>{securityStatus.privacy_gateway.toUpperCase()}</span>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span style={{ color: '#94a3b8' }}>Data Encryption Key</span>
+                        <span style={{ color: securityStatus.encryption_key_configured ? '#34d399' : '#fbbf24' }}>
+                          {securityStatus.encryption_key_configured ? 'CONFIGURED' : 'UNCONFIGURED'}
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span style={{ color: '#94a3b8' }}>Key Separation (Enc != Approval)</span>
+                        <span style={{ color: securityStatus.key_separation_valid ? '#34d399' : '#ef4444' }}>
+                          {securityStatus.key_separation_valid ? 'VERIFIED' : 'VIOLATION'}
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span style={{ color: '#94a3b8' }}>Validation Enforcement</span>
+                        <span style={{ color: securityStatus.enforce_validation ? '#34d399' : '#fbbf24' }}>
+                          {securityStatus.enforce_validation ? 'ENFORCED (1)' : 'DISABLED (0)'}
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span style={{ color: '#94a3b8' }}>Transport Mode</span>
+                        <span style={{ color: '#cbd5e1' }}>{securityStatus.transport_mode.toUpperCase()}</span>
+                      </div>
+                    </>
+                  ) : (
+                    <div style={{ color: '#64748b' }}>Security status unavailable.</div>
+                  )}
+                </div>
+              </div>
+
+              <div className="panel">
+                <div className="panel-header">
+                  <span className="panel-title">Cost Intelligence (Estimated)</span>
+                  <span className="mono" style={{ fontSize: 11, color: '#94a3b8' }}>
+                    ${costSummary ? costSummary.total_cost_usd.toFixed(4) : '0.0000'} USD
+                  </span>
+                </div>
+                <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12 }} className="mono">
+                  {costSummary ? (
+                    <>
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span style={{ color: '#94a3b8' }}>Total LLM Calls</span>
+                        <span style={{ color: '#e2e8f0', fontWeight: 700 }}>{costSummary.total_llm_calls}</span>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span style={{ color: '#94a3b8' }}>Total Tool Calls</span>
+                        <span style={{ color: '#e2e8f0', fontWeight: 700 }}>{costSummary.total_tool_calls}</span>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span style={{ color: '#94a3b8' }}>Input / Output Tokens</span>
+                        <span style={{ color: '#cbd5e1' }}>
+                          {costSummary.total_input_tokens} / {costSummary.total_output_tokens}
+                        </span>
+                      </div>
+                      <div style={{ borderTop: '1px solid #1e293b', paddingTop: 8, color: '#64748b', fontSize: 11 }}>
+                        By model: {Object.keys(costSummary.by_model).length > 0 ? Object.entries(costSummary.by_model).map(([m, c]) => `${m} ($${c.toFixed(4)})`).join(', ') : 'None recorded yet'}
+                      </div>
+                    </>
+                  ) : (
+                    <div style={{ color: '#64748b' }}>Cost telemetry unavailable.</div>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
         );

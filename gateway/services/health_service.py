@@ -52,12 +52,15 @@ class DependencyHealthService:
             and os.environ.get("AEGIS_DATA_ENCRYPTION_KEY", "").strip()
             == os.environ.get("APPROVAL_SIGNING_SECRET", "").strip()
         )
+        mode = os.environ.get("AEGIS_ENV", "development").strip().lower()
         return {
             "encryption_algorithm": "AES-256-GCM",
             "encryption_key_configured": enc_key_set,
             "approval_signing_configured": app_secret_set,
             "key_separation_valid": key_separated,
             "privacy_gateway": "active",
+            "transport_mode": mode,
+            "tls_enforced": mode == "production",
             "enforce_validation": os.environ.get("ENFORCE_VALIDATION", "0") == "1",
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }

@@ -9,6 +9,8 @@ import uuid
 from pathlib import Path
 
 from state import verify_approval_token
+from storage.approval_store import SQLiteApprovalStore
+from storage.encrypted_records import append_jsonl_record, read_jsonl_records
 
 try:
     from mcp.server import MCPServer
@@ -95,53 +97,38 @@ def apply_fix(
         fixes_log = get_fixes_log_path()
         if prop_s and fixes_log.exists():
             try:
-                with fixes_log.open("r", encoding="utf-8") as ff:
-                    for fline in ff:
-                        fline = fline.strip()
-                        if not fline:
-                            continue
-                        try:
-                            frec = json.loads(fline)
-                            if frec.get("proposal_id") == prop_s:
-                                return {
-                                    "status": "rejected",
-                                    "reason": f"Validation enforcement failed: Duplicate/replayed proposal_id '{prop_s}' already executed.",
-                                }
-                        except Exception:
-                            continue
-            except Exception:
-                pass
+                for frec in read_jsonl_records(fixes_log):
+                    if frec.get("proposal_id") == prop_s:
+                        return {
+                            "status": "rejected",
+                            "reason": f"Validation enforcement failed: Duplicate/replayed proposal_id '{prop_s}' already executed.",
+                        }
+            except Exception as e:
+                return {
+                    "status": "rejected",
+                    "reason": f"Validation enforcement failed: Could not read/decrypt fixes ledger: {e}",
+                }
 
         matching_records = []
         if vpath.exists():
             try:
-                with vpath.open("r", encoding="utf-8") as f:
-                    for line in f:
-                        line = line.strip()
-                        if not line:
-                            continue
-                        try:
-                            rec = json.loads(line)
-                            if not isinstance(rec, dict):
-                                continue
-                            rec_sha = rec.get("sha256", "")
-                            rec_inc = (rec.get("incident_id") or "").strip()
-                            rec_prop = (rec.get("proposal_id") or rec.get("action_id") or "").strip()
-                            rec_act = (rec.get("action") or "").strip()
-                            rec_tgt = (rec.get("target_service") or rec.get("target") or "").strip()
-                            rec_cid = (rec.get("change_id") or "").strip()
+                for rec in read_jsonl_records(vpath):
+                    rec_sha = rec.get("sha256", "")
+                    rec_inc = (rec.get("incident_id") or "").strip()
+                    rec_prop = (rec.get("proposal_id") or rec.get("action_id") or "").strip()
+                    rec_act = (rec.get("action") or "").strip()
+                    rec_tgt = (rec.get("target_service") or rec.get("target") or "").strip()
+                    rec_cid = (rec.get("change_id") or "").strip()
 
-                            # Reject cross-incident or cross-proposal mismatches explicitly
-                            if rec_inc != inc_s or rec_prop != prop_s:
-                                continue
-                            if rec_act != act_s or rec_tgt != tgt_s or rec_cid != cid_s:
-                                continue
+                    # Reject cross-incident or cross-proposal mismatches explicitly
+                    if rec_inc != inc_s or rec_prop != prop_s:
+                        continue
+                    if rec_act != act_s or rec_tgt != tgt_s or rec_cid != cid_s:
+                        continue
 
-                            expected_sha = bound_sha if (rec_inc or rec_prop or "incident_id" in rec) else legacy_sha
-                            if rec_sha == expected_sha:
-                                matching_records.append(rec)
-                        except Exception:
-                            continue
+                    expected_sha = bound_sha if (rec_inc or rec_prop or "incident_id" in rec) else legacy_sha
+                    if rec_sha == expected_sha:
+                        matching_records.append(rec)
             except Exception as e:
                 return {
                     "status": "rejected",
@@ -225,31 +212,41 @@ def apply_fix(
         target_log = get_fixes_log_path()
         if enforce_appr and appr_id and target_log.exists():
             try:
-                with target_log.open("r", encoding="utf-8") as ff:
-                    for fline in ff:
-                        fline = fline.strip()
-                        if not fline:
-                            continue
-                        try:
-                            frec = json.loads(fline)
-                            if frec.get("approval_id") == appr_id:
-                                return {
-                                    "status": "rejected",
-                                    "reason": f"Approval enforcement failed: Replayed approval_id '{appr_id}' already consumed.",
-                                }
-                            if prop_s and frec.get("proposal_id") == prop_s:
-                                return {
-                                    "status": "rejected",
-                                    "reason": f"Approval enforcement failed: Duplicate proposal_id '{prop_s}' already executed.",
-                                }
-                        except Exception:
-                            continue
+                for frec in read_jsonl_records(target_log):
+                    if frec.get("approval_id") == appr_id:
+                        return {
+                            "status": "rejected",
+                            "reason": f"Approval enforcement failed: Replayed approval_id '{appr_id}' already consumed.",
+                        }
+                    if prop_s and frec.get("proposal_id") == prop_s:
+                        return {
+                            "status": "rejected",
+                            "reason": f"Approval enforcement failed: Duplicate proposal_id '{prop_s}' already executed.",
+                        }
             except Exception as e:
                 return {"status": "rejected", "reason": f"Approval enforcement error reading ledger: {e}"}
 
-        target_log.parent.mkdir(parents=True, exist_ok=True)
-        with target_log.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(record) + "\n")
+        if enforce_appr and appr_id:
+            appr_db_env = os.environ.get("APPROVAL_STORE_PATH", "").strip()
+            if appr_db_env:
+                appr_db_path = Path(appr_db_env).resolve()
+            elif os.environ.get("APPLIED_FIXES_PATH", "").strip():
+                appr_db_path = target_log.with_suffix(".approvals.db")
+            else:
+                appr_db_path = Path(__file__).resolve().parent / "consumed_approvals.db"
+
+            ok_consume, consume_err = SQLiteApprovalStore(appr_db_path).consume_approval(
+                approval_id=appr_id,
+                proposal_id=prop_s,
+                incident_id=inc_s,
+            )
+            if not ok_consume:
+                return {"status": "rejected", "reason": consume_err}
+
+        try:
+            append_jsonl_record(target_log, record, aad="applied_fixes")
+        except Exception as e:
+            return {"status": "rejected", "reason": f"Persistence failed closed (encryption/write error): {e}"}
 
     # In the tool response shown to the model, rename bare 'time' to 'host_clock_recorded_at'
     resp = dict(record)

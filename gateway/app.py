@@ -32,6 +32,7 @@ from sse_starlette.sse import EventSourceResponse
 
 from cost_intelligence import CostTracker
 from gateway.services import DependencyHealthService, TopologyProvider
+from security.transport_policy import validate_transport_config
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
@@ -629,6 +630,13 @@ class GatewayController:
 
 
 def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
+    if os.environ.get("AEGIS_ENV", "development").strip().lower() == "production":
+        validate_transport_config(
+            url=os.environ.get("AEGIS_PUBLIC_URL", "http://127.0.0.1:8088"),
+            env_mode="production",
+            tls_cert_path=os.environ.get("AEGIS_TLS_CERT_PATH"),
+            tls_key_path=os.environ.get("AEGIS_TLS_KEY_PATH"),
+        )
     ctrl = controller or GatewayController()
     app = FastAPI(title="AEGIS Operations Command Center Gateway", version="2.0.0")
     app.state.controller = ctrl

@@ -47,7 +47,8 @@ class EncryptionManager:
         try:
             if envelope.get("alg") != "AES-256-GCM":
                 raise EncryptionError("Unsupported encryption algorithm.")
-            dek = self.key_manager.unwrap_dek(str(envelope["wrapped_dek"]))
+            rec_key_id = str(envelope.get("key_id") or self.key_manager.key_id)
+            dek = self.key_manager.unwrap_dek(str(envelope["wrapped_dek"]), key_id=rec_key_id)
             nonce = base64.b64decode(str(envelope["nonce"]))
             ct = base64.b64decode(str(envelope["ciphertext"]))
             aad = str(envelope.get("aad", "aegis-record")).encode("utf-8")
