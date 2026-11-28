@@ -10,6 +10,9 @@ describe('AEGIS Dashboard v2', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     useAegisStore.setState({
+      authStatus: "authenticated",
+      operator: { username: "operator-ui", role: "admin" },
+      checkAuth: async () => {},
       connection: {
         status: 'disconnected',
         lastEventId: null,
@@ -52,7 +55,6 @@ describe('AEGIS Dashboard v2', () => {
       selectedNodeId: null,
       activeNav: 'overview',
       topologyView: '2d',
-      operatorId: 'operator-ui',
     });
   });
 
