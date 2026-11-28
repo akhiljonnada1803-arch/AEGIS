@@ -64,12 +64,10 @@ class OperatorAuth:
             if os.name == "posix" and not parent_preexisted:
                 os.chmod(self.db_path.parent, 0o700)
             self._initialize()
-            # Do not retain or pass the bootstrap plaintext password to child processes.
-            self.password = ""
             if os.name == "posix" and self.db_path.exists():
                 os.chmod(self.db_path, 0o600)
-        # Never let the gateway pass a configured password to child MCP processes,
-        # including when the rest of the bootstrap configuration is incomplete.
+        # Do not retain the bootstrap password or pass it to child MCP processes.
+        self.password = ""
         if password_from_environment:
             os.environ.pop("AEGIS_OPERATOR_PASSWORD", None)
 
