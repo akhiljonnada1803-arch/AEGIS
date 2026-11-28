@@ -55,3 +55,15 @@
 4. **Slice 4 (Phase 4 & 6–10 — HIGH):** Production TLS/loopback enforcement guard, `BudgetController` reservation/reconciliation concurrency tests, and `EvidenceOptimizer` caching/dedup.
 5. **Slice 5 (Part 6 — Dashboard):** Surface `/api/cost/summary`, `/api/cost/incidents/{id}`, and `/api/security/status` in the React Command Center UI.
 
+
+
+## 6. Operator Authentication (Implemented on `feat/operator-authentication`)
+
+- `security/operator_auth.py`: PBKDF2-HMAC-SHA256 password verification (600,000 iterations), random per-account salt, opaque random session IDs stored as SHA-256 digests in SQLite, eight-hour expiry, server-side revocation, CSRF double-submit validation, origin checks, and login throttling.
+- `gateway/app.py`: operational REST routes and SSE require an authenticated operator; mutating routes additionally require CSRF validation. Approval decisions use the authenticated session username and require an explicit approval ID. Caller-provided operator labels are no longer trusted.
+- `frontend/src/components/LoginPage.tsx`, `frontend/src/store/useAegisStore.ts`: sign-in, sign-out, session bootstrap, CSRF header handling, and SSE session-expiry handling. The editable operator identity field has been removed.
+- `tests/test_gateway_api.py`: covers unauthenticated access denial, login/logout, login throttling, CSRF enforcement, and approval identity binding.
+
+**Deployment requirement:** set `AEGIS_OPERATOR_USERNAME`, `AEGIS_OPERATOR_PASSWORD` (minimum 14 characters), and a persistent `AEGIS_AUTH_DB_PATH` before operators can sign in. Production must use HTTPS so session cookies receive the `Secure` attribute. See `docs/OPERATOR_AUTHENTICATION.md`.
+
+**Verification status:** code and test changes are committed on the feature branch; the test suite has not yet been executed in this environment. Do not treat this implementation as runtime-verified until CI and local integration tests pass.
