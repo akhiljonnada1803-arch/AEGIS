@@ -56,8 +56,9 @@ class OperatorAuth:
                 raise RuntimeError("AEGIS_OPERATOR_PASSWORD must contain at least 14 characters.")
             if len(self.username) > 80 or len(self.password) > 256:
                 raise RuntimeError("AEGIS operator credentials exceed supported length limits.")
+            parent_preexisted = self.db_path.parent.exists()
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
-            if os.name == "posix":
+            if os.name == "posix" and not parent_preexisted:
                 os.chmod(self.db_path.parent, 0o700)
             self._initialize()
             # Do not retain the bootstrap plaintext password after its one-time use.
@@ -170,7 +171,7 @@ class OperatorAuth:
         salt = row["salt"] if row else b"\0" * 16
         expected = row["password_hash"] if row else b"\0" * 32
         candidate = self._password_hash(password or "", salt)
-        valid = hmac.compare_digest(candidate, expected) and hmac.compare_digest(normalized, self.username)
+        valid = hmac.compare_digest(candidate, expected) and hmac.compare_digest(normalized.encode('utf-8'), self.username.encode('utf-8'))
         if not valid:
             self._record_failure(key)
             raise HTTPException(status_code=401, detail="Invalid username or password.")
