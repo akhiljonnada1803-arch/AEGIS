@@ -207,10 +207,29 @@ class OperatorAuth:
     @staticmethod
     def validate_origin(request: Request) -> None:
         origin = request.headers.get("origin")
-        if origin:
-            parsed = urlparse(origin)
-            if parsed.netloc.lower() != request.url.netloc.lower() or parsed.scheme != request.url.scheme:
-                raise HTTPException(status_code=403, detail="Cross-origin request rejected.")
+        if not origin:
+            return
+        normalized = origin.rstrip("/")
+        configured = {
+            value.strip().rstrip("/")
+            for value in os.getenv("AEGIS_CORS_ORIGINS", "").split(",")
+            if value.strip()
+        }
+        if not configured and os.getenv("AEGIS_ENV", "development").lower() != "production":
+            configured = {
+                "http://127.0.0.1:5173",
+                "http://localhost:5173",
+                "http://127.0.0.1:8088",
+                "http://localhost:8088",
+            }
+        public_url = os.getenv("AEGIS_PUBLIC_URL", "").strip()
+        if public_url:
+            parsed_public = urlparse(public_url)
+            if parsed_public.scheme and parsed_public.netloc:
+                configured.add(f"{parsed_public.scheme}://{parsed_public.netloc}".rstrip("/"))
+        request_origin = f"{request.url.scheme}://{request.url.netloc}".rstrip("/")
+        if normalized != request_origin and normalized not in configured:
+            raise HTTPException(status_code=403, detail="Cross-origin request rejected.")
 
     def require_csrf(self, request: Request) -> None:
         self.validate_origin(request)
