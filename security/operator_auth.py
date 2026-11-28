@@ -45,7 +45,7 @@ class OperatorAuth:
     ) -> None:
         self.username = (username if username is not None else os.getenv("AEGIS_OPERATOR_USERNAME", "")).strip()
         self.password = password if password is not None else os.getenv("AEGIS_OPERATOR_PASSWORD", "")
-        self.db_path = Path(db_path or os.getenv("AEGIS_AUTH_DB_PATH", "data/operator_auth.sqlite3"))
+        self.db_path = Path(db_path or os.getenv("AEGIS_AUTH_DB_PATH", "data/auth/operator_auth.sqlite3"))
         self.secure_cookie = (
             secure_cookie if secure_cookie is not None
             else os.getenv("AEGIS_ENV", "development").lower() == "production"
