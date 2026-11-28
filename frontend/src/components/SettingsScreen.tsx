@@ -4,8 +4,7 @@ import { fireToast } from "./Toast";
 
 export const SettingsScreen: React.FC = () => {
   const connection = useAegisStore((s) => s.connection);
-  const operatorId = useAegisStore((s) => s.operatorId);
-  const setOperatorId = useAegisStore((s) => s.setOperatorId);
+  const operator = useAegisStore((s) => s.operator);
   const setStaleThresholdMs = useAegisStore((s) => s.setStaleThresholdMs);
 
   const [staleSecondsInput, setStaleSecondsInput] = useState(
@@ -31,7 +30,6 @@ export const SettingsScreen: React.FC = () => {
       <div style={{ padding: 18, display: "flex", flexDirection: "column", gap: 18, fontSize: 12.5 }}>
         <div>
           <label
-            htmlFor="operator-id-input"
             className="mono"
             style={{
               display: "block",
@@ -43,23 +41,26 @@ export const SettingsScreen: React.FC = () => {
               marginBottom: 6,
             }}
           >
-            Operator Identity (X-Operator-Id)
+            Authenticated Operator
           </label>
-          <input
-            id="operator-id-input"
-            type="text"
-            value={operatorId}
-            onChange={(e) => setOperatorId(e.target.value)}
+          <div
             className="mono"
+            aria-label="Authenticated operator identity"
             style={{
               width: "100%",
-              backgroundColor: "#FFFFFF",
+              boxSizing: "border-box",
+              backgroundColor: "var(--aegis-bg-subtle)",
               border: "1px solid var(--aegis-border-strong)",
               borderRadius: 8,
-              padding: "8px 12px",
+              padding: "10px 12px",
               color: "var(--aegis-ink-primary)",
             }}
-          />
+          >
+            {operator?.username ?? "Not signed in"} {operator?.role ? `• ${operator.role}` : ""}
+          </div>
+          <p style={{ margin: "6px 0 0", color: "var(--aegis-ink-muted)", fontSize: 11 }}>
+            Identity is verified by the server session and cannot be edited from the browser.
+          </p>
         </div>
 
         <div>
