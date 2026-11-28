@@ -63,6 +63,8 @@ class TestGatewayAPI(unittest.TestCase):
     def test_health_is_public_but_operational_api_requires_session(self):
         self.assertEqual(self.client.get("/api/health").status_code, 200)
         unauthenticated = TestClient(self.app)
+        self.assertEqual(unauthenticated.get("/api/health/live").status_code, 200)
+        self.assertEqual(unauthenticated.get("/api/health").status_code, 401)
         for path in ("/api/topology", "/api/incidents", "/api/approvals", "/api/memory", "/api/ledger", "/api/events"):
             self.assertEqual(unauthenticated.get(path).status_code, 401, path)
         self.assertEqual(self.client.get("/api/topology").status_code, 200)
