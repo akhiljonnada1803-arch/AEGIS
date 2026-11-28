@@ -17,6 +17,12 @@ const MAX_EVENTS = 500;
 const DEFAULT_STALE_MS = 15000;
 
 interface AegisStore {
+  authStatus: "loading" | "authenticated" | "unauthenticated";
+  operator: { username: string; role: string } | null;
+  authError: string | null;
+  checkAuth: () => Promise<void>;
+  login: (username: string, password: string) => Promise<void>;
+  logout: () => Promise<void>;
   connection: ConnectionState;
   backendReachable: boolean;
   health: HealthResponse | null;
@@ -35,7 +41,6 @@ interface AegisStore {
   selectedNodeId: string | null;
   activeNav: NavSection;
   topologyView: "2d" | "3d";
-  operatorId: string;
   submittingApprovalId: string | null;
   actionError: string | null;
   triggeringScenario: string | null;
@@ -44,7 +49,6 @@ interface AegisStore {
   setActiveNav: (nav: NavSection) => void;
   setTopologyView: (mode: "2d" | "3d") => void;
   setSelectedNodeId: (nodeId: string | null) => void;
-  setOperatorId: (id: string) => void;
   setStaleThresholdMs: (ms: number) => void;
   clearActionError: () => void;
 
@@ -67,7 +71,71 @@ let rafHandle: number | null = null;
 let pendingEventBatch: StreamEventEntry[] = [];
 const seenEventIds = new Set<number>();
 
+function csrfHeaders(headers: Record<string, string> = {}): Record<string, string> {
+  const match = document.cookie.match(/(?:^|; )aegis_csrf=([^;]+)/);
+  const token = match ? decodeURIComponent(match[1]) : "";
+  return token ? { ...headers, "X-CSRF-Token": token } : headers;
+}
+
 export const useAegisStore = create<AegisStore>((set, get) => ({
+  authStatus: "loading",
+  operator: null,
+  authError: null,
+  checkAuth: async () => {
+    try {
+      const res = await fetch("/api/auth/me", { credentials: "same-origin" });
+      if (!res.ok) {
+        set({ authStatus: "unauthenticated", operator: null });
+        return;
+      }
+      const body = await res.json();
+      set({ authStatus: "authenticated", operator: body.operator, authError: null });
+    } catch {
+      set({ authStatus: "unauthenticated", operator: null, authError: "Unable to reach the authentication service." });
+    }
+  },
+  login: async (username, password) => {
+    set({ authError: null });
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.detail || "Sign-in failed.");
+      set({ authStatus: "authenticated", operator: body.operator, authError: null });
+      await get().fetchSnapshot();
+    } catch (error) {
+      set({ authStatus: "unauthenticated", operator: null, authError: error instanceof Error ? error.message : "Sign-in failed." });
+    }
+  },
+  logout: async () => {
+    try {
+      await fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: csrfHeaders(),
+      });
+    } finally {
+      get().disconnectSSE();
+      set({
+        authStatus: "unauthenticated",
+        operator: null,
+        backendReachable: false,
+        health: null,
+        topology: null,
+        incidents: [],
+        approvals: [],
+        events: [],
+        memoryEpisodes: [],
+        ledgerRecords: [],
+        costSummary: null,
+        securityStatus: null,
+      });
+    }
+  },
   connection: {
     status: "connecting",
     lastEventAt: null,
@@ -92,7 +160,6 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
   selectedNodeId: null,
   activeNav: "overview",
   topologyView: "2d",
-  operatorId: "oncall-sre",
   submittingApprovalId: null,
   actionError: null,
   triggeringScenario: null,
@@ -101,7 +168,6 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
   setActiveNav: (nav) => set({ activeNav: nav }),
   setTopologyView: (mode) => set({ topologyView: mode }),
   setSelectedNodeId: (nodeId) => set({ selectedNodeId: nodeId }),
-  setOperatorId: (id) => set({ operatorId: id }),
   setStaleThresholdMs: (ms) =>
     set((s) => ({ connection: { ...s.connection, staleThresholdMs: Math.max(3000, ms) } })),
   clearActionError: () => set({ actionError: null }),
@@ -176,6 +242,12 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
       }));
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Gateway unreachable";
+      if (msg.includes("401") || msg.includes("non-OK status")) {
+        const authRes = await fetch("/api/auth/me").catch(() => null);
+        if (authRes && authRes.status === 401) {
+          set({ authStatus: "unauthenticated", operator: null });
+        }
+      }
       set((s) => ({
         backendReachable: false,
         health: null,
@@ -207,7 +279,8 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
     try {
       const res = await fetch("/api/incidents/trigger", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        headers: csrfHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ scenario }),
       });
       if (!res.ok) {
@@ -226,20 +299,13 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
   },
 
   submitApprovalDecision: async (approvalId, decision, reason) => {
-    const opId = get().operatorId.trim();
-    if (!opId) {
-      set({ actionError: "Operator ID is required before submitting a decision." });
-      return;
-    }
     set({ submittingApprovalId: approvalId, actionError: null });
     try {
       const res = await fetch(`/api/approvals/${encodeURIComponent(approvalId)}/decision`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Operator-Id": opId,
-        },
-        body: JSON.stringify({ decision, reason, approver: opId }),
+        credentials: "same-origin",
+        headers: csrfHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ decision, reason }),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
