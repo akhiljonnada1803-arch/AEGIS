@@ -52,6 +52,8 @@ class OperatorAuth:
         )
         self.configured = bool(self.username and self.password)
         if self.configured:
+            if self.password == "replace_with_a_unique_14_plus_character_password":
+                raise RuntimeError("Replace the example AEGIS_OPERATOR_PASSWORD before starting the gateway.")
             if len(self.password) < 14:
                 raise RuntimeError("AEGIS_OPERATOR_PASSWORD must contain at least 14 characters.")
             if len(self.username) > 80 or len(self.password) > 256:
