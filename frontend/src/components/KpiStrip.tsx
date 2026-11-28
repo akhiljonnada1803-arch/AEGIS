@@ -1,136 +1,159 @@
 import React from "react";
 import { useAegisStore } from "../store/useAegisStore";
-
-function formatAge(iso: string | null): string {
-  if (!iso) return "never";
-  const sec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
-  if (sec < 60) return `${sec}s ago`;
-  return `${Math.floor(sec / 60)}m ago`;
-}
+import { fmtAge } from "../utils/fmt";
 
 export const KpiStrip: React.FC = () => {
   const backendReachable = useAegisStore((s) => s.backendReachable);
+  const isLoadingSnapshot = useAegisStore((s) => s.isLoadingSnapshot);
   const incidents = useAegisStore((s) => s.incidents);
-  const topology = useAegisStore((s) => s.topology);
   const approvals = useAegisStore((s) => s.approvals);
   const detail = useAegisStore((s) => s.selectedIncidentDetail);
   const lastSnapshotAt = useAegisStore((s) => s.connection.lastSnapshotAt);
+
+  if (isLoadingSnapshot && incidents.length === 0 && backendReachable) {
+    return (
+      <div className="grid-kpi" aria-label="Loading metrics">
+        {[1, 2, 3, 4, 5].map((i) => (
+          <div key={i} className="panel" style={{ padding: "16px 18px", display: "flex", flexDirection: "column", gap: 10 }}>
+            <div className="skeleton" style={{ height: 12, width: "65%" }} />
+            <div className="skeleton" style={{ height: 30, width: "40%" }} />
+            <div className="skeleton" style={{ height: 10, width: "80%" }} />
+          </div>
+        ))}
+      </div>
+    );
+  }
 
   if (!backendReachable) {
     return (
       <div
         className="panel"
         style={{
-          padding: 12,
-          borderColor: "#ef4444",
-          backgroundColor: "#1f0e10",
+          padding: "14px 18px",
+          borderColor: "var(--aegis-sem-critical-border)",
+          backgroundColor: "var(--aegis-sem-critical-bg)",
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
+          gap: 12,
         }}
       >
         <div>
-          <div className="mono" style={{ fontSize: 13, fontWeight: 800, color: "#f87171" }}>
+          <div className="mono" style={{ fontSize: 13, fontWeight: 700, color: "var(--aegis-sem-critical)" }}>
             BACKEND UNREACHABLE — NO DATA AVAILABLE
           </div>
-          <div style={{ fontSize: 12, color: "#fca5a5" }}>
+          <div style={{ fontSize: 12.5, color: "var(--aegis-ink-primary)", marginTop: 2 }}>
             FastAPI gateway connection lost. Metrics and service statuses are unavailable (not zero).
           </div>
         </div>
-        <span className="status-badge mono" style={{ color: "#f87171", borderColor: "#ef4444" }}>
+        <span
+          className="status-badge mono"
+          style={{
+            color: "var(--aegis-sem-critical)",
+            borderColor: "var(--aegis-sem-critical-border)",
+            backgroundColor: "#FFFFFF",
+          }}
+        >
           DISCONNECTED
         </span>
       </div>
     );
   }
 
+  const totalIncidents = incidents.length;
   const activeIncidents = incidents.filter((i) => !["standby", "resolved", "rejected"].includes(i.status)).length;
-  const criticalIncidents = incidents.filter(
-    (i) => i.status !== "standby" && i.severity === "critical"
-  ).length;
-  const degradedServices = (topology?.nodes || []).filter(
-    (n) => n.status === "degraded" || n.status === "critical"
-  ).length;
+  const criticalIncidents = incidents.filter((i) => i.status !== "standby" && i.severity === "critical").length;
   const pendingApprovals = approvals.filter((a) => a.status === "pending").length;
-  const verificationStatus = detail?.verification?.verdict
-    ? detail.verification.verdict.toUpperCase()
-    : "NOT VERIFIED";
+  const resolvedIncidents = incidents.filter((i) => i.status === "resolved").length;
+  const verificationVerdict = detail?.verification?.verdict?.toUpperCase() ?? null;
 
   const cards = [
     {
+      label: "TOTAL INCIDENTS",
+      value: String(totalIncidents),
+      sub: `${incidents.filter((i) => i.status === "standby").length} standby • synced ${fmtAge(lastSnapshotAt)}`,
+      accent: "#54152B",
+    },
+    {
       label: "ACTIVE INCIDENTS",
       value: String(activeIncidents),
-      source: "gateway/orchestrator",
-      color: activeIncidents > 0 ? "#f59e0b" : "#94a3b8",
+      sub: "gateway/orchestrator",
+      accent: activeIncidents > 0 ? "#C65B32" : "#74656B",
     },
     {
       label: "CRITICAL INCIDENTS",
       value: String(criticalIncidents),
-      source: "gateway/orchestrator",
-      color: criticalIncidents > 0 ? "#ef4444" : "#94a3b8",
-    },
-    {
-      label: "DEGRADED / CRIT SERVICES",
-      value: topology ? String(degradedServices) : "UNAVAILABLE",
-      source: "topology/live",
-      color: degradedServices > 0 ? "#ef4444" : "#94a3b8",
+      sub: "p1 severity active",
+      accent: criticalIncidents > 0 ? "#B42332" : "#74656B",
     },
     {
       label: "PENDING APPROVALS",
       value: String(pendingApprovals),
-      source: "approval_gate",
-      color: pendingApprovals > 0 ? "#f59e0b" : "#94a3b8",
+      sub: "human gate queue",
+      accent: pendingApprovals > 0 ? "#A66C16" : "#74656B",
     },
     {
-      label: "RECOVERY VERIFICATION",
-      value: verificationStatus,
-      source: detail?.verification ? "outcomes_verifier" : "none",
-      color:
-        verificationStatus === "RECOVERED"
-          ? "#10b981"
-          : verificationStatus.includes("FAIL")
-          ? "#ef4444"
-          : "#94a3b8",
+      label: "RESOLVED INCIDENTS",
+      value: String(resolvedIncidents),
+      sub: verificationVerdict ? `last verdict: ${verificationVerdict}` : "post-fix verified",
+      accent: resolvedIncidents > 0 || verificationVerdict === "RECOVERED" ? "#187A56" : "#74656B",
     },
   ];
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", gap: 12 }}>
+    <div className="grid-kpi">
       {cards.map((c) => (
         <div
           key={c.label}
           className="panel"
           style={{
-            padding: "11px 14px",
-            borderTop: `2px solid ${c.color}`,
+            padding: "16px 18px",
             display: "flex",
             flexDirection: "column",
             justifyContent: "space-between",
+            gap: 8,
           }}
         >
-          <div className="mono" style={{ fontSize: 10, color: "#94a3b8", fontWeight: 700, letterSpacing: "0.05em" }}>
-            {c.label}
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <span
+              className="mono"
+              style={{
+                fontSize: 10.5,
+                fontWeight: 700,
+                letterSpacing: "0.06em",
+                color: "var(--aegis-ink-secondary)",
+              }}
+            >
+              {c.label}
+            </span>
+            <span
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: 999,
+                backgroundColor: c.accent,
+                flexShrink: 0,
+              }}
+            />
           </div>
+
           <div
-            className="mono"
+            className="font-heading tabular-nums"
             style={{
-              fontSize: 21,
+              fontSize: 30,
               fontWeight: 800,
-              color: c.color,
-              marginTop: 6,
-              fontVariantNumeric: "tabular-nums",
-              letterSpacing: "-0.02em",
+              lineHeight: 1.05,
+              color: "var(--aegis-ink-primary)",
             }}
           >
             {c.value}
           </div>
-          <div className="mono" style={{ fontSize: 10, color: "#64748b", marginTop: 6, display: "flex", justifyContent: "space-between" }}>
-            <span>src: {c.source}</span>
-            <span>{formatAge(lastSnapshotAt)}</span>
+
+          <div className="mono" style={{ fontSize: 10.5, color: "var(--aegis-ink-muted)" }}>
+            {c.sub}
           </div>
         </div>
       ))}
     </div>
   );
 };
-

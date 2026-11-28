@@ -30,6 +30,8 @@ interface AegisStore {
   ledgerRecords: Record<string, unknown>[];
   costSummary: CostSummaryResponse | null;
   securityStatus: SecurityStatusResponse | null;
+  isLoadingSnapshot: boolean;
+  snapshotError: string | null;
   selectedNodeId: string | null;
   activeNav: NavSection;
   topologyView: "2d" | "3d";
@@ -85,6 +87,8 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
   ledgerRecords: [],
   costSummary: null,
   securityStatus: null,
+  isLoadingSnapshot: false,
+  snapshotError: null,
   selectedNodeId: null,
   activeNav: "overview",
   topologyView: "2d",
@@ -103,6 +107,7 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
   clearActionError: () => set({ actionError: null }),
 
   fetchSnapshot: async () => {
+    set({ isLoadingSnapshot: true, snapshotError: null });
     try {
       const [hRes, tRes, iRes, aRes, mRes, lRes, cRes, sRes] = await Promise.all([
         fetch("/api/health"),
@@ -161,16 +166,21 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
         ledgerRecords: ledData.records || [],
         costSummary,
         securityStatus,
+        isLoadingSnapshot: false,
+        snapshotError: null,
         connection: {
           ...s.connection,
           lastSnapshotAt: nowIso,
           status: activeEventSource && activeEventSource.readyState === EventSource.OPEN ? s.connection.status : "connecting",
         },
       }));
-    } catch {
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Gateway unreachable";
       set((s) => ({
         backendReachable: false,
         health: null,
+        isLoadingSnapshot: false,
+        snapshotError: msg,
         connection: {
           ...s.connection,
           status: "disconnected",

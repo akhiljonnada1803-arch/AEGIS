@@ -53,16 +53,19 @@ from web.server import get_applied_fixes, get_memory_data, get_scenario_logs, ge
 
 INCIDENTS_DIR = ROOT_DIR / "data" / "incidents"
 FRONTEND_DIST = ROOT_DIR / "frontend" / "dist"
+WEB_DIR = ROOT_DIR / "web"
 
 INFRASTRUCTURE_NODES = [
     {"id": "tls-ingress", "name": "TLS Edge Ingress", "type": "ingress", "layer": "edge"},
     {"id": "api-gateway", "name": "API Gateway", "type": "gateway", "layer": "edge"},
     {"id": "auth-broker", "name": "Auth Broker", "type": "service", "layer": "core"},
+    {"id": "ssh-service", "name": "SSH Bastion Service", "type": "service", "layer": "core"},
     {"id": "registration-api", "name": "Registration API", "type": "service", "layer": "app"},
     {"id": "checkout-api", "name": "Checkout API", "type": "service", "layer": "app"},
     {"id": "notification-service", "name": "Notification Service", "type": "service", "layer": "app"},
     {"id": "inventory-service", "name": "Inventory Service", "type": "service", "layer": "app"},
     {"id": "payment-gateway-adapter", "name": "Payment Adapter", "type": "service", "layer": "app"},
+    {"id": "apache-service", "name": "Apache HTTP Service", "type": "service", "layer": "app"},
     {"id": "search-indexer", "name": "Search Indexer", "type": "worker", "layer": "data"},
     {"id": "primary-postgres", "name": "Primary PostgreSQL", "type": "database", "layer": "data"},
     {"id": "redis-session-cache", "name": "Redis Session Cache", "type": "cache", "layer": "data"},
@@ -71,7 +74,9 @@ INFRASTRUCTURE_NODES = [
 
 INFRASTRUCTURE_EDGES = [
     {"source": "tls-ingress", "target": "api-gateway"},
+    {"source": "tls-ingress", "target": "apache-service"},
     {"source": "api-gateway", "target": "auth-broker"},
+    {"source": "ssh-service", "target": "auth-broker"},
     {"source": "api-gateway", "target": "registration-api"},
     {"source": "api-gateway", "target": "checkout-api"},
     {"source": "registration-api", "target": "primary-postgres"},
@@ -708,6 +713,44 @@ def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
     def api_security_status():
         return ctrl.health_service.get_security_status()
 
+    # Compatibility routes for Rohit's web/index.html and web/dashboard.html
+    @app.get("/api/status")
+    def api_legacy_status():
+        return ctrl.get_health()
+
+    @app.get("/api/scenarios")
+    def api_legacy_scenarios():
+        return ctrl.list_incidents()
+
+    @app.get("/api/scenario")
+    def api_legacy_scenario(id: Optional[str] = None):
+        if id:
+            return ctrl.get_incident_detail(id)
+        return ctrl.list_incidents()
+
+    @app.post("/api/action")
+    def api_legacy_action(
+        payload: Dict[str, Any],
+        x_operator_id: Optional[str] = Header(default=None),
+    ):
+        action_type = str(payload.get("type", "")).strip().lower()
+        if action_type == "trigger_incident":
+            scenario = str(payload.get("scenario", "bad_deploy")).strip()
+            return ctrl.trigger_scenario(scenario)
+        if action_type in ("approve", "reject"):
+            operator = (x_operator_id or str(payload.get("approver", ""))).strip()
+            if not operator:
+                raise HTTPException(status_code=401, detail="Operator authentication header or identity required.")
+            apr_id = str(payload.get("approval_id", "")).strip()
+            if not apr_id:
+                with ctrl._lock:
+                    pending = [a for a in ctrl.approvals.values() if a.get("status") == "pending"]
+                    if not pending:
+                        raise HTTPException(status_code=409, detail="No pending approval found.")
+                    apr_id = pending[-1]["approval_id"]
+            return ctrl.decide_approval(apr_id, action_type, str(payload.get("reason", "")), operator)
+        return {"status": "ok", "type": action_type}
+
     @app.get("/api/events")
     async def api_events(request: Request, last_event_id: Optional[str] = Header(default=None, alias="Last-Event-ID")):
         parsed_last: Optional[int] = None
@@ -751,14 +794,37 @@ def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
         if assets_dir.is_dir():
             app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
 
-        @app.get("/{full_path:path}")
-        def serve_spa(full_path: str):
-            if full_path.startswith("api/"):
-                raise HTTPException(status_code=404, detail="API route not found")
-            index_file = FRONTEND_DIST / "index.html"
-            if index_file.exists():
-                return FileResponse(str(index_file))
-            raise HTTPException(status_code=404, detail="Frontend build not found")
+    @app.get("/command-center")
+    def serve_command_center():
+        index_file = FRONTEND_DIST / "index.html"
+        if index_file.exists():
+            return FileResponse(str(index_file))
+        raise HTTPException(status_code=404, detail="Command Center build not found")
+
+    @app.get("/dashboard")
+    @app.get("/dashboard.html")
+    def serve_rohit_dashboard():
+        index_file = FRONTEND_DIST / "index.html"
+        if index_file.exists():
+            return FileResponse(str(index_file))
+        raise HTTPException(status_code=404, detail="Dashboard not found")
+
+    @app.get("/{full_path:path}")
+    def serve_spa(full_path: str):
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="API route not found")
+        if full_path == "":
+            landing = WEB_DIR / "index.html"
+            if landing.exists():
+                return FileResponse(str(landing))
+        if full_path in ("hero.html", "syntra.html", "anime.umd.js", "Hero.css"):
+            candidate = WEB_DIR / full_path
+            if candidate.exists():
+                return FileResponse(str(candidate))
+        index_file = FRONTEND_DIST / "index.html"
+        if index_file.exists():
+            return FileResponse(str(index_file))
+        raise HTTPException(status_code=404, detail="Frontend build not found")
 
     return app
 

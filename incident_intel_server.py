@@ -609,13 +609,30 @@ def verify_fix(
         }
 
     applied_record = None
-    try:
-        for rec in read_jsonl_records(fixes_file):
-            if rec.get("operation_id") == operation_id.strip():
-                applied_record = rec
-                break
-    except Exception as e:
-        return {"success": False, "error": f"Error reading applied fixes log: {e}"}
+    used_rust_op_lookup = False
+    if (
+        os.environ.get("AEGIS_USE_RUST_LEDGER_INDEX", "0").strip() == "1"
+        and os.environ.get("AEGIS_ENCRYPT_AT_REST", "0").strip() != "1"
+        and os.environ.get("AEGIS_STRICT_ENCRYPTED_READ", "0").strip() != "1"
+    ):
+        try:
+            import aegis_rust_engine  # type: ignore[import-not-found]
+
+            raw_rec = aegis_rust_engine.find_applied_fix_by_operation(str(fixes_file), operation_id.strip())
+            used_rust_op_lookup = True
+            if raw_rec is not None:
+                applied_record = json.loads(raw_rec)
+        except Exception:
+            used_rust_op_lookup = False
+            applied_record = None
+    if not used_rust_op_lookup:
+        try:
+            for rec in read_jsonl_records(fixes_file):
+                if rec.get("operation_id") == operation_id.strip():
+                    applied_record = rec
+                    break
+        except Exception as e:
+            return {"success": False, "error": f"Error reading applied fixes log: {e}"}
 
     if not applied_record:
         return {

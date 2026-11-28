@@ -43,8 +43,23 @@ ALLOWED_TARGETS = {
     "apache-service",
     "ssh-service",
 }
-ALLOWED_TARGETS = {"checkout-api", "registration-api", "notification-service"}
 _APPROVAL_CONSUME_LOCK = threading.Lock()
+
+
+def is_rust_ledger_index_enabled() -> bool:
+    """Returns True only when AEGIS_USE_RUST_LEDGER_INDEX=1 (default is '0')."""
+    return os.environ.get("AEGIS_USE_RUST_LEDGER_INDEX", "0").strip() == "1"
+
+
+def _can_use_rust_ledger_index() -> bool:
+    """Never use Rust index when encryption-at-rest or strict encrypted read is enabled."""
+    if not is_rust_ledger_index_enabled():
+        return False
+    if os.environ.get("AEGIS_ENCRYPT_AT_REST", "0").strip() == "1":
+        return False
+    if os.environ.get("AEGIS_STRICT_ENCRYPTED_READ", "0").strip() == "1":
+        return False
+    return True
 
 
 def get_fixes_log_path() -> Path:
@@ -112,23 +127,48 @@ def apply_fix(
         # Check for duplicate/replayed proposal_id already executed in applied_fixes.jsonl
         fixes_log = get_fixes_log_path()
         if prop_s and fixes_log.exists():
-            try:
-                for frec in read_jsonl_records(fixes_log):
-                    if frec.get("proposal_id") == prop_s:
+            used_rust_fix_scan = False
+            if _can_use_rust_ledger_index():
+                try:
+                    import aegis_rust_engine  # type: ignore[import-not-found]
+
+                    exists, _ = aegis_rust_engine.check_applied_fix_exists(str(fixes_log), prop_s, "")
+                    used_rust_fix_scan = True
+                    if exists:
                         return {
                             "status": "rejected",
                             "reason": f"Validation enforcement failed: Duplicate/replayed proposal_id '{prop_s}' already executed.",
                         }
-            except Exception as e:
-                return {
-                    "status": "rejected",
-                    "reason": f"Validation enforcement failed: Could not read/decrypt fixes ledger: {e}",
-                }
+                except Exception:
+                    used_rust_fix_scan = False
+            if not used_rust_fix_scan:
+                try:
+                    for frec in read_jsonl_records(fixes_log):
+                        if frec.get("proposal_id") == prop_s:
+                            return {
+                                "status": "rejected",
+                                "reason": f"Validation enforcement failed: Duplicate/replayed proposal_id '{prop_s}' already executed.",
+                            }
+                except Exception as e:
+                    return {
+                        "status": "rejected",
+                        "reason": f"Validation enforcement failed: Could not read/decrypt fixes ledger: {e}",
+                    }
 
         matching_records = []
         if vpath.exists():
+            candidate_records = None
+            if _can_use_rust_ledger_index():
+                try:
+                    import aegis_rust_engine  # type: ignore[import-not-found]
+
+                    raw_candidates = aegis_rust_engine.find_validation_records(str(vpath), inc_s, prop_s)
+                    candidate_records = json.loads(raw_candidates)
+                except Exception:
+                    candidate_records = None
             try:
-                for rec in read_jsonl_records(vpath):
+                source_records = candidate_records if candidate_records is not None else read_jsonl_records(vpath)
+                for rec in source_records:
                     rec_sha = rec.get("sha256", "")
                     rec_inc = (rec.get("incident_id") or "").strip()
                     rec_prop = (rec.get("proposal_id") or rec.get("action_id") or "").strip()
@@ -227,20 +267,40 @@ def apply_fix(
     with _APPROVAL_CONSUME_LOCK:
         target_log = get_fixes_log_path()
         if enforce_appr and appr_id and target_log.exists():
-            try:
-                for frec in read_jsonl_records(target_log):
-                    if frec.get("approval_id") == appr_id:
-                        return {
-                            "status": "rejected",
-                            "reason": f"Approval enforcement failed: Replayed approval_id '{appr_id}' already consumed.",
-                        }
-                    if prop_s and frec.get("proposal_id") == prop_s:
+            used_rust_appr_scan = False
+            if _can_use_rust_ledger_index():
+                try:
+                    import aegis_rust_engine  # type: ignore[import-not-found]
+
+                    exists, match_kind = aegis_rust_engine.check_applied_fix_exists(str(target_log), prop_s, appr_id)
+                    used_rust_appr_scan = True
+                    if exists:
+                        if match_kind == "approval_id":
+                            return {
+                                "status": "rejected",
+                                "reason": f"Approval enforcement failed: Replayed approval_id '{appr_id}' already consumed.",
+                            }
                         return {
                             "status": "rejected",
                             "reason": f"Approval enforcement failed: Duplicate proposal_id '{prop_s}' already executed.",
                         }
-            except Exception as e:
-                return {"status": "rejected", "reason": f"Approval enforcement error reading ledger: {e}"}
+                except Exception:
+                    used_rust_appr_scan = False
+            if not used_rust_appr_scan:
+                try:
+                    for frec in read_jsonl_records(target_log):
+                        if frec.get("approval_id") == appr_id:
+                            return {
+                                "status": "rejected",
+                                "reason": f"Approval enforcement failed: Replayed approval_id '{appr_id}' already consumed.",
+                            }
+                        if prop_s and frec.get("proposal_id") == prop_s:
+                            return {
+                                "status": "rejected",
+                                "reason": f"Approval enforcement failed: Duplicate proposal_id '{prop_s}' already executed.",
+                            }
+                except Exception as e:
+                    return {"status": "rejected", "reason": f"Approval enforcement error reading ledger: {e}"}
 
         if enforce_appr and appr_id:
             appr_db_env = os.environ.get("APPROVAL_STORE_PATH", "").strip()

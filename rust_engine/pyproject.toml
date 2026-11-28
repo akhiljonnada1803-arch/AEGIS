@@ -1,0 +1,13 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "aegis_rust_engine"
+version = "0.1.0"
+requires-python = ">=3.11"
+description = "AEGIS Rust Processing Engine v0.1"
+
+[tool.maturin]
+features = ["python"]
+module-name = "aegis_rust_engine"

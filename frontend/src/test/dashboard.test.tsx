@@ -158,11 +158,274 @@ describe('AEGIS Dashboard v2', () => {
     );
 
     render(<ApprovalQueue />);
-    const approveBtn = screen.getByRole('button', { name: /approve/i });
+    const approveBtn = screen.getByRole('button', { name: /^approve$/i });
+    await act(async () => {
+      approveBtn.click();
+    });
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toBeInTheDocument();
+    expect(dialog).toHaveTextContent('INC-1');
+    expect(dialog).toHaveTextContent('rollback_deploy');
+    expect(dialog).toHaveTextContent('checkout-service');
+    expect(dialog).toHaveTextContent('HIGH');
+
+    const confirmBtn = screen.getByRole('button', { name: /confirm approval/i });
+    await act(async () => {
+      confirmBtn.click();
+    });
+
+    expect(await screen.findByText(/Approval already resolved/i)).toBeInTheDocument();
+  });
+
+  it('opens distinct rejection dialog and cancels without calling fetch', async () => {
+    useAegisStore.setState({
+      approvals: [
+        {
+          approval_id: 'APR-2',
+          incident_id: 'INC-2',
+          proposal_id: 'PROP-2',
+          action: 'restart_service',
+          target: 'apache-service',
+          change_id: 'CHG-2',
+          risk: 'medium',
+          blast_radius: ['apache-service', 'api-gateway'],
+          status: 'pending',
+          execution_mode: 'simulated',
+          created_at: new Date().toISOString(),
+        },
+      ],
+    });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    render(<ApprovalQueue />);
+    await act(async () => {
+      screen.getByRole('button', { name: /^reject$/i }).click();
+    });
+
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent(/Confirm Remediation Rejection/i);
+    expect(dialog).toHaveTextContent('INC-2');
+    expect(dialog).toHaveTextContent('restart_service');
+    expect(dialog).toHaveTextContent('apache-service');
+
+    await act(async () => {
+      screen.getByRole('button', { name: /^cancel$/i }).click();
+    });
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('updates page header dynamically from PAGE_META when activeNav changes', () => {
+    vi.spyOn(useAegisStore.getState(), 'fetchSnapshot').mockResolvedValue();
+    vi.spyOn(useAegisStore.getState(), 'connectSSE').mockImplementation(() => {});
+    useAegisStore.setState({ activeNav: 'overview' });
+
+    const { rerender } = render(<App />);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Command Center');
+
+    act(() => {
+      useAegisStore.setState({ activeNav: 'approvals' });
+    });
+    rerender(<App />);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Human Approval Center');
+
+    act(() => {
+      useAegisStore.setState({ activeNav: 'history' });
+    });
+    rerender(<App />);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Incident History');
+  });
+
+  it('enforces modal focus placement, Tab/Shift+Tab cycling, inert background, Escape, and focus restoration', async () => {
+    useAegisStore.setState({
+      approvals: [
+        {
+          approval_id: 'APR-A11Y',
+          incident_id: 'INC-A11Y',
+          proposal_id: 'PROP-A11Y',
+          action: 'restart_service',
+          target: 'apache-service',
+          change_id: 'CHG-A11Y',
+          risk: 'high',
+          blast_radius: ['apache-service'],
+          status: 'pending',
+          execution_mode: 'simulated',
+          created_at: new Date().toISOString(),
+        },
+      ],
+    });
+
+    render(<ApprovalQueue />);
+    const approveBtn = screen.getByRole('button', { name: /^approve$/i });
+    const rationaleInput = screen.getByLabelText(/Operator rationale for APR-A11Y/i);
+    approveBtn.focus();
+    expect(document.activeElement).toBe(approveBtn);
+
     await act(async () => {
       approveBtn.click();
     });
 
-    expect(await screen.findByText(/Approval already resolved/i)).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog');
+    const cancelBtn = screen.getByRole('button', { name: /^cancel$/i });
+    const confirmBtn = screen.getByRole('button', { name: /confirm approval/i });
+
+    // 1. Initial focus placement inside modal
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).toBe(cancelBtn);
+
+    // 2. Background content marked inert & aria-hidden
+    const bgContainer = rationaleInput.closest('[inert]');
+    expect(bgContainer).not.toBeNull();
+    expect(bgContainer).toHaveAttribute('aria-hidden', 'true');
+
+    // 3. Background interaction prevention (stray focus redirected back into modal)
+    await act(async () => {
+      rationaleInput.focus();
+    });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    // 4. Tab cycling forward from last element -> first element
+    confirmBtn.focus();
+    expect(document.activeElement).toBe(confirmBtn);
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(cancelBtn);
+
+    // 5. Shift+Tab cycling backward from first element -> last element
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(confirmBtn);
+
+    // 6. Escape dismissal restores focus to original trigger button
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(approveBtn);
+  });
+
+  it('prevents Escape and backdrop dismissal while an approval submission is in progress', async () => {
+    useAegisStore.setState({
+      approvals: [
+        {
+          approval_id: 'APR-BUSY',
+          incident_id: 'INC-BUSY',
+          proposal_id: 'PROP-BUSY',
+          action: 'rollback_deploy',
+          target: 'checkout-service',
+          change_id: 'CHG-BUSY',
+          risk: 'high',
+          blast_radius: ['checkout-service'],
+          status: 'pending',
+          execution_mode: 'simulated',
+          created_at: new Date().toISOString(),
+        },
+      ],
+    });
+
+    let resolveFetch!: (value: Response) => void;
+    vi.spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveFetch = resolve;
+          }),
+      )
+      .mockResolvedValue(
+        new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      );
+
+    render(<ApprovalQueue />);
+    await act(async () => {
+      screen.getByRole('button', { name: /^approve$/i }).click();
+    });
+
+    const confirmBtn = screen.getByRole('button', { name: /confirm approval/i });
+    await act(async () => {
+      confirmBtn.click();
+    });
+
+    // While request is in flight, both buttons are disabled and Escape/backdrop cannot dismiss
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^cancel$/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /submitting/i })).toBeDisabled();
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      screen.getByTestId('approval-modal-backdrop').click();
+    });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    // Resolve fetch cleanly
+    await act(async () => {
+      resolveFetch(
+        new Response(
+          JSON.stringify({
+            approval: {
+              approval_id: 'APR-BUSY',
+              incident_id: 'INC-BUSY',
+              proposal_id: 'PROP-BUSY',
+              action: 'rollback_deploy',
+              target: 'checkout-service',
+              change_id: 'CHG-BUSY',
+              risk: 'high',
+              blast_radius: ['checkout-service'],
+              status: 'approved',
+              execution_mode: 'simulated',
+              created_at: new Date().toISOString(),
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+    });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('renders light-theme LandingPage backed by live store incidents and handles unreachable state', () => {
+    vi.spyOn(useAegisStore.getState(), 'fetchSnapshot').mockResolvedValue();
+    vi.spyOn(useAegisStore.getState(), 'connectSSE').mockImplementation(() => {});
+    useAegisStore.setState({
+      activeNav: 'landing',
+      incidents: [
+        {
+          id: 'IR-007',
+          scenario: 'Apache',
+          source: 'scenario',
+          severity: 'critical',
+          status: 'standby',
+          phase: 'ready_to_trigger',
+          affected_services: ['apache-service'],
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        },
+        {
+          id: 'IR-008',
+          scenario: 'SSH',
+          source: 'scenario',
+          severity: 'critical',
+          status: 'standby',
+          phase: 'ready_to_trigger',
+          affected_services: ['ssh-service'],
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        },
+      ],
+    });
+
+    const { rerender } = render(<App />);
+    expect(screen.getByText(/AEGIS Autonomous Incident Response/i)).toBeInTheDocument();
+    expect(screen.getByText(/IR-007 • Apache/i)).toBeInTheDocument();
+    expect(screen.getByText(/IR-008 • SSH/i)).toBeInTheDocument();
+    expect(screen.queryByText(/RegistrationController/i)).not.toBeInTheDocument();
+
+    act(() => {
+      useAegisStore.setState({ backendReachable: false, snapshotError: 'Connection refused' });
+    });
+    rerender(<App />);
+    expect(screen.getAllByText(/BACKEND UNREACHABLE — NO DATA AVAILABLE/i).length).toBeGreaterThan(0);
   });
 });

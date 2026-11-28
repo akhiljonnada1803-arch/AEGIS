@@ -52,8 +52,8 @@ class TestGatewayAPI(unittest.TestCase):
         topo = self.client.get("/api/topology")
         self.assertEqual(topo.status_code, 200)
         tbody = topo.json()
-        self.assertEqual(len(tbody["nodes"]), 12)
-        self.assertGreaterEqual(len(tbody["edges"]), 10)
+        self.assertEqual(len(tbody["nodes"]), 14)
+        self.assertGreaterEqual(len(tbody["edges"]), 16)
 
     def test_incidents_and_trigger(self):
         listed = self.client.get("/api/incidents")

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import subprocess
 import sys
@@ -11,6 +12,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("LogAnalyst")
+
+
+def is_rust_engine_enabled() -> bool:
+    """Returns True only when AEGIS_USE_RUST_ENGINE=1 (default is '0')."""
+    return os.environ.get("AEGIS_USE_RUST_ENGINE", "0").strip() == "1"
 
 
 @dataclass
@@ -57,7 +63,25 @@ def analyze_logs(
         except Exception as e:
             logger.warning(f"search_logs MCP invocation failed for '{target_id}': {e}; falling back to local file")
 
-    # 2. Local file analysis fallback
+    # 2. Optional Rust engine path (feature-flagged, default OFF)
+    if is_rust_engine_enabled():
+        try:
+            import aegis_rust_engine  # type: ignore[import-not-found]
+
+            rust_res = aegis_rust_engine.analyze_log_file(str(log_path))
+            return LogFindings(
+                patterns=list(rust_res.get("patterns", [])),
+                top_error=str(rust_res.get("top_error", "")),
+                total_errors=int(rust_res.get("total_errors", 0)),
+                success=bool(rust_res.get("success", True)),
+                failure_reason=str(rust_res.get("failure_reason", "")),
+            )
+        except ImportError:
+            logger.debug("aegis_rust_engine not available; falling back to Python log_analyst")
+        except Exception as exc:
+            logger.warning("aegis_rust_engine failed (%s); falling back to Python log_analyst", exc)
+
+    # 3. Local file analysis fallback (canonical Python implementation)
     path = Path(log_path)
     if not path.exists():
         return LogFindings(success=False, failure_reason=f"Log file not found: {log_path}")

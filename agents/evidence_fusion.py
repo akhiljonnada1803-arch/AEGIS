@@ -161,6 +161,13 @@ KNOWN_HYPOTHESIS_TEMPLATES: Dict[str, List[Dict[str, Any]]] = {
 }
 
 
+def normalize_incident_type(incident_type: Optional[str]) -> str:
+    """Normalize incident_type for internal template lookups without mutating caller metadata."""
+    if not isinstance(incident_type, str):
+        return ""
+    return incident_type.strip().lower()
+
+
 def fuse_and_rank_evidence(
     incident_type: str,
     alert: AlertDetails,
@@ -251,7 +258,8 @@ def fuse_and_rank_evidence(
         ))
 
     # 3. Evaluate Hypotheses for the Incident Type
-    templates = KNOWN_HYPOTHESIS_TEMPLATES.get(incident_type)
+    normalized_type = normalize_incident_type(incident_type)
+    templates = KNOWN_HYPOTHESIS_TEMPLATES.get(normalized_type)
     if not templates:
         return (
             evidence_items,
@@ -343,7 +351,7 @@ def fuse_and_rank_evidence(
                 confidence -= 0.25
 
         # Heuristic checks on traffic spike
-        if tmpl["id"] in ("H3", "H4") and incident_type == "db_conn_leak":
+        if tmpl["id"] in ("H3", "H4") and normalized_type == "db_conn_leak":
             metric_names = [a["metric"] for a in anomalies]
             if "request_rate_rpm" not in metric_names:
                 eliminated = True

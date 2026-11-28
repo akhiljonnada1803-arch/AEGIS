@@ -18,10 +18,26 @@ class TopologyProvider:
         tcp_checker: Callable[[int], bool],
         status_mapper: Callable[[IncidentStatus], tuple[str, str]],
     ) -> None:
-        self.nodes = nodes
-        self.edges = edges
+        seen_ids: set[str] = set()
+        deduped_nodes: List[Dict[str, Any]] = []
+        for n in nodes:
+            nid = str(n.get("id", "")).strip()
+            if nid and nid not in seen_ids:
+                seen_ids.add(nid)
+                deduped_nodes.append(n)
+        self.nodes = deduped_nodes
+        self.edges = [
+            e for e in edges
+            if e.get("source") in seen_ids and e.get("target") in seen_ids
+        ]
         self.tcp_checker = tcp_checker
         self.status_mapper = status_mapper
+
+    def get_node(self, node_id: str) -> Dict[str, Any] | None:
+        for n in self.nodes:
+            if n.get("id") == node_id:
+                return n
+        return None
 
     def build_topology(self, sessions: Dict[str, IncidentState]) -> Dict[str, Any]:
         now = datetime.now(timezone.utc).isoformat()

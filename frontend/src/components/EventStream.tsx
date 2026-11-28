@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { useAegisStore } from "../store/useAegisStore";
+import { EmptyState } from "./EmptyState";
 
 export const EventStream: React.FC = () => {
   const events = useAegisStore((s) => s.events);
@@ -26,35 +27,38 @@ export const EventStream: React.FC = () => {
 
   return (
     <div className="panel">
-      <div className="panel-header">
-        <span className="mono" style={{ fontSize: 12, fontWeight: 700 }}>
-          LIVE SSE EVENT STREAM ({filtered.length} / 500 MAX)
-        </span>
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+      <div className="panel-header" style={{ flexWrap: "wrap" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <span className="panel-title">Event Timeline</span>
+          <span className="status-badge">{filtered.length} / 500 MAX</span>
+        </div>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <input
-            type="text"
+            type="search"
+            aria-label="Filter events"
             placeholder="Filter events..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             style={{
-              backgroundColor: "#0a0d12",
-              border: "1px solid #334155",
-              color: "#f8fafc",
-              padding: "4px 8px",
-              borderRadius: 4,
-              fontSize: 11,
+              backgroundColor: "var(--aegis-bg-canvas)",
+              border: "1px solid var(--aegis-border-strong)",
+              color: "var(--aegis-ink-primary)",
+              padding: "5px 9px",
+              borderRadius: 6,
+              fontSize: 11.5,
             }}
           />
           <select
+            aria-label="Filter by event type"
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value)}
             style={{
-              backgroundColor: "#0a0d12",
-              border: "1px solid #334155",
-              color: "#f8fafc",
-              padding: "4px 8px",
-              borderRadius: 4,
-              fontSize: 11,
+              backgroundColor: "var(--aegis-bg-canvas)",
+              border: "1px solid var(--aegis-border-strong)",
+              color: "var(--aegis-ink-primary)",
+              padding: "5px 9px",
+              borderRadius: 6,
+              fontSize: 11.5,
             }}
           >
             {categories.map((c) => (
@@ -63,35 +67,37 @@ export const EventStream: React.FC = () => {
               </option>
             ))}
           </select>
-          <span className="mono" style={{ fontSize: 10, color: "#94a3b8" }}>
+          <span className="mono" style={{ fontSize: 10.5, color: "var(--aegis-ink-secondary)" }}>
             Last ID: {connection.lastEventId ?? "none"}
           </span>
         </div>
       </div>
 
-      <div style={{ maxHeight: 280, overflowY: "auto", padding: 8, backgroundColor: "#0a0d12" }}>
+      <div style={{ maxHeight: 300, overflowY: "auto", padding: 10, backgroundColor: "var(--aegis-bg-canvas)" }}>
         {filtered.length === 0 ? (
-          <div className="mono" style={{ fontSize: 11, color: "#64748b", padding: 8 }}>
-            No SSE events received yet.
-          </div>
+          <EmptyState
+            icon="clock"
+            headline="No SSE events received yet"
+            sub="Live gateway events will stream here as incidents are ingested or updated."
+          />
         ) : (
           filtered.slice(0, 100).map((ev) => (
             <div
               key={`${ev.id}-${ev.timestamp}`}
               className="mono"
               style={{
-                fontSize: 11,
-                padding: "4px 6px",
-                borderBottom: "1px solid #141a24",
+                fontSize: 11.5,
+                padding: "6px 8px",
+                borderBottom: "1px solid var(--aegis-border)",
                 display: "grid",
-                gridTemplateColumns: "60px 150px 90px 1fr",
+                gridTemplateColumns: "60px 160px 90px 1fr",
                 gap: 8,
               }}
             >
-              <span style={{ color: "#64748b" }}>#{ev.id}</span>
-              <span style={{ color: "#93c5fd", fontWeight: 700 }}>{ev.event}</span>
-              <span style={{ color: "#fbbf24" }}>{ev.incident_id || "-"}</span>
-              <span style={{ color: "#cbd5e1", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              <span style={{ color: "var(--aegis-ink-muted)" }}>#{ev.id}</span>
+              <span style={{ color: "var(--aegis-brand-800)", fontWeight: 700 }}>{ev.event}</span>
+              <span style={{ color: "var(--aegis-sem-medium)" }}>{ev.incident_id || "-"}</span>
+              <span style={{ color: "var(--aegis-ink-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {JSON.stringify(ev.data)}
               </span>
             </div>
@@ -101,4 +107,3 @@ export const EventStream: React.FC = () => {
     </div>
   );
 };
-

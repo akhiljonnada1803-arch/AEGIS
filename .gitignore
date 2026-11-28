@@ -26,3 +26,6 @@ node_modules/
 __pycache__/
 *.pyc
 *.bak
+rust_engine/target/
+rust_engine/**/*.pyd
+rust_engine/**/*.so

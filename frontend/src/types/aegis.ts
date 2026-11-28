@@ -210,6 +210,7 @@ export interface SecurityStatusResponse {
 }
 
 export type NavSection =
+  | "landing"
   | "overview"
   | "incidents"
   | "infrastructure"

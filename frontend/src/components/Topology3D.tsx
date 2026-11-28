@@ -7,11 +7,11 @@ import { getStageColor, resolveAffectedNodeId } from "../utils/stage";
 import { Topology2D } from "./Topology2D";
 
 const STATUS_COLOR: Record<ServiceStatus, string> = {
-  healthy: "#10b981",
-  degraded: "#f59e0b",
-  critical: "#ef4444",
-  unknown: "#64748b",
-  unavailable: "#475569",
+  healthy: "#187A56",
+  degraded: "#A66C16",
+  critical: "#B42332",
+  unknown: "#74656B",
+  unavailable: "#978A90",
 };
 
 export function detectWebGL(): boolean {
@@ -59,7 +59,6 @@ function compute3DPositions(nodes: TopologyNode[]): Record<string, [number, numb
   return pos;
 }
 
-/** Triggers a demand-rendered R3F frame whenever incident stage or topology changes. */
 const StageInvalidator: React.FC<{ triggerKey: string }> = ({ triggerKey }) => {
   const invalidate = useThree((s) => s.invalidate);
   useEffect(() => {
@@ -89,29 +88,30 @@ const NodeMesh: React.FC<{
       >
         {node.type === "database" ? (
           <cylinderGeometry args={[0.45, 0.45, 0.85, 16]} />
-        ) : node.status === "critical" || (isAffected && stageColor === "#ef4444") ? (
+        ) : node.status === "critical" || (isAffected && stageColor === "#B42332") ? (
           <octahedronGeometry args={[0.55, 0]} />
         ) : (
           <boxGeometry args={[0.8, 0.55, 0.8]} />
         )}
-        <meshStandardMaterial color={color} roughness={0.65} metalness={0.2} />
+        <meshStandardMaterial color={color} roughness={0.6} metalness={0.18} />
       </mesh>
       {(isSelected || isAffected) && (
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.45, 0]}>
           <ringGeometry args={[0.7, 0.85, 24]} />
-          <meshBasicMaterial color={isSelected ? "#2563eb" : stageColor} />
+          <meshBasicMaterial color={isSelected ? "#54152B" : stageColor} />
         </mesh>
       )}
       <Html position={[0, 0.65, 0]} center distanceFactor={10} style={{ pointerEvents: "none" }}>
         <div
           className="mono"
           style={{
-            backgroundColor: "#0a0d12",
-            border: `1px solid ${isSelected ? "#2563eb" : color}`,
-            color: "#f8fafc",
+            backgroundColor: "#FFFFFF",
+            border: `1px solid ${isSelected ? "#54152B" : color}`,
+            color: "#271820",
             fontSize: 10,
-            padding: "2px 5px",
-            borderRadius: 3,
+            padding: "2px 6px",
+            borderRadius: 6,
+            boxShadow: "0 1px 3px rgba(48,16,29,0.12)",
             whiteSpace: "nowrap",
           }}
         >
@@ -141,7 +141,7 @@ export const Topology3D: React.FC = () => {
   const positions = useMemo(() => (topology ? compute3DPositions(topology.nodes) : {}), [topology]);
 
   if (!topology) {
-    return <div style={{ padding: 20, fontSize: 12, color: "#94a3b8" }}>NO TOPOLOGY DATA AVAILABLE</div>;
+    return <div style={{ padding: 20, fontSize: 12.5, color: "var(--aegis-ink-muted)" }}>NO TOPOLOGY DATA AVAILABLE</div>;
   }
 
   if (!webglOk) {
@@ -151,9 +151,9 @@ export const Topology3D: React.FC = () => {
           className="mono"
           style={{
             padding: "8px 14px",
-            borderBottom: "1px solid #f59e0b",
-            backgroundColor: "#1c1507",
-            color: "#fbbf24",
+            borderBottom: "1px solid var(--aegis-sem-medium-border)",
+            backgroundColor: "var(--aegis-sem-medium-bg)",
+            color: "var(--aegis-sem-medium)",
             fontSize: 11.5,
           }}
         >
@@ -179,9 +179,9 @@ export const Topology3D: React.FC = () => {
             className="mono"
             style={{
               padding: "8px 14px",
-              borderBottom: "1px solid #f59e0b",
-              backgroundColor: "#1c1507",
-              color: "#fbbf24",
+              borderBottom: "1px solid var(--aegis-sem-medium-border)",
+              backgroundColor: "var(--aegis-sem-medium-bg)",
+              color: "var(--aegis-sem-medium)",
               fontSize: 11.5,
             }}
           >
@@ -198,24 +198,24 @@ export const Topology3D: React.FC = () => {
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            backgroundColor: "#0d121a",
-            borderBottom: "1px solid #1e293b",
+            backgroundColor: "var(--aegis-bg-subtle)",
+            borderBottom: "1px solid var(--aegis-border)",
           }}
         >
           <span className="mono" style={{ fontSize: 10.5, fontWeight: 700, color: stageColor }}>
             {detail ? `${detail.id} • ${stageLabel}` : "NO ACTIVE INCIDENT"}
           </span>
-          <span className="mono" style={{ fontSize: 10, color: "#64748b" }}>
+          <span className="mono" style={{ fontSize: 10, color: "var(--aegis-ink-secondary)" }}>
             {reducedMotion ? "Static mode (prefers-reduced-motion)" : "Drag to orbit • Scroll to zoom • Click node to inspect"}
           </span>
         </div>
-        <div style={{ height: 410, backgroundColor: "#090c11" }}>
+        <div style={{ height: 410, backgroundColor: "#FCF9FA" }}>
           <Canvas frameloop="demand" camera={{ position: [0, 2, 11], fov: 48 }}>
             <StageInvalidator triggerKey={triggerKey} />
-            <color attach="background" args={["#090c11"]} />
-            <ambientLight intensity={0.7} />
-            <directionalLight position={[6, 10, 8]} intensity={0.9} />
-            <gridHelper args={[20, 20, "#1e293b", "#141a24"]} position={[0, -4, 0]} />
+            <color attach="background" args={["#FCF9FA"]} />
+            <ambientLight intensity={0.85} />
+            <directionalLight position={[6, 10, 8]} intensity={0.95} />
+            <gridHelper args={[20, 20, "#D28A98", "#EDE1E5"]} position={[0, -4, 0]} />
 
             {topology.edges.map((e, i) => {
               const p1 = positions[e.source];
@@ -227,8 +227,8 @@ export const Topology3D: React.FC = () => {
                 <Line
                   key={`${e.source}-${e.target}-${i}`}
                   points={[p1, p2]}
-                  color={touchesSelected ? "#2563eb" : touchesAffected ? stageColor : "#334155"}
-                  lineWidth={touchesSelected || touchesAffected ? 2.2 : 1}
+                  color={touchesSelected ? "#54152B" : touchesAffected ? stageColor : "#D28A98"}
+                  lineWidth={touchesSelected || touchesAffected ? 2.2 : 1.1}
                 />
               );
             })}
