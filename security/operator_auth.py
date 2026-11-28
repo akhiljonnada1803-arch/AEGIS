@@ -52,6 +52,10 @@ class OperatorAuth:
         )
         self.configured = bool(self.username and self.password)
         if self.configured:
+            if len(self.password) < 14:
+                raise RuntimeError("AEGIS_OPERATOR_PASSWORD must contain at least 14 characters.")
+            if len(self.username) > 80 or len(self.password) > 256:
+                raise RuntimeError("AEGIS operator credentials exceed supported length limits.")
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
             self._initialize()
 
@@ -196,12 +200,16 @@ class OperatorAuth:
         request.state.operator_csrf_hash = row["csrf_hash"]
         return Operator(row["username"])
 
-    def require_csrf(self, request: Request) -> None:
+    @staticmethod
+    def validate_origin(request: Request) -> None:
         origin = request.headers.get("origin")
         if origin:
             parsed = urlparse(origin)
             if parsed.netloc.lower() != request.url.netloc.lower() or parsed.scheme != request.url.scheme:
                 raise HTTPException(status_code=403, detail="Cross-origin request rejected.")
+
+    def require_csrf(self, request: Request) -> None:
+        self.validate_origin(request)
         cookie_token = request.cookies.get(CSRF_COOKIE, "")
         header_token = request.headers.get("x-csrf-token", "")
         expected_hash = getattr(request.state, "operator_csrf_hash", "")
