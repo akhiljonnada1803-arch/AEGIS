@@ -66,10 +66,12 @@ class OperatorAuth:
             self._initialize()
             # Do not retain or pass the bootstrap plaintext password to child processes.
             self.password = ""
-            if password_from_environment:
-                os.environ.pop("AEGIS_OPERATOR_PASSWORD", None)
             if os.name == "posix" and self.db_path.exists():
                 os.chmod(self.db_path, 0o600)
+        # Never let the gateway pass a configured password to child MCP processes,
+        # including when the rest of the bootstrap configuration is incomplete.
+        if password_from_environment:
+            os.environ.pop("AEGIS_OPERATOR_PASSWORD", None)
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
