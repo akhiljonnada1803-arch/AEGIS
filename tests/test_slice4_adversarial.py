@@ -65,11 +65,19 @@ class TestSlice4AdversarialReview(unittest.TestCase):
                     "AEGIS_PUBLIC_URL": "https://aegis.internal:8443",
                     "AEGIS_TLS_CERT_PATH": str(cert),
                     "AEGIS_TLS_KEY_PATH": str(key),
+                    "AEGIS_OPERATOR_USERNAME": "slice4-operator",
+                    "AEGIS_OPERATOR_PASSWORD": "a-unique-slice4-test-password-2026",
+                    "AEGIS_AUTH_DB_PATH": str(Path(tmp) / "auth.sqlite3"),
                 },
                 clear=False,
             ):
                 app = create_app()
-                client = TestClient(app)
+                client = TestClient(app, base_url="https://testserver")
+                login = client.post("/api/auth/login", json={
+                    "username": "slice4-operator",
+                    "password": "a-unique-slice4-test-password-2026",
+                })
+                self.assertEqual(login.status_code, 200)
                 res = client.get("/api/security/status")
                 self.assertEqual(res.status_code, 200)
                 self.assertTrue(res.json()["tls_enforced"])
@@ -132,11 +140,20 @@ class TestSlice4AdversarialReview(unittest.TestCase):
             {
                 "AEGIS_DATA_ENCRYPTION_KEY": "super-secret-enc-key-value",
                 "APPROVAL_SIGNING_SECRET": "super-secret-approval-value",
+                "AEGIS_OPERATOR_USERNAME": "slice4-dashboard-operator",
+                "AEGIS_OPERATOR_PASSWORD": "a-unique-dashboard-test-password-2026",
+                "AEGIS_AUTH_DB_PATH": str(Path(tempfile.gettempdir()) / f"slice4-auth-{os.getpid()}.sqlite3"),
+                "AEGIS_ENV": "development",
             },
             clear=False,
         ):
             app = create_app()
             client = TestClient(app)
+            login = client.post("/api/auth/login", json={
+                "username": "slice4-dashboard-operator",
+                "password": "a-unique-dashboard-test-password-2026",
+            })
+            self.assertEqual(login.status_code, 200)
 
             c_res = client.get("/api/cost/summary")
             s_res = client.get("/api/security/status")

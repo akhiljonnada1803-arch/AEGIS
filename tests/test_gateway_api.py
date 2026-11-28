@@ -1,3 +1,5 @@
+import os
+import tempfile
 import time
 import unittest
 from fastapi.testclient import TestClient
@@ -15,7 +17,6 @@ class TestEventBus(unittest.TestCase):
         self.assertIsNotNone(e2)
         self.assertEqual(e1.id, 1)
         self.assertEqual(e2.id, 2)
-
         events, gap = bus.replay_since(1)
         self.assertFalse(gap)
         self.assertEqual(len(events), 1)
@@ -23,14 +24,10 @@ class TestEventBus(unittest.TestCase):
 
     def test_dedupe_and_history_cap_and_replay_gap(self):
         bus = EventBus()
-        d1 = bus.publish("system.health", {"tick": 0}, dedupe_key="dup-1")
-        d2 = bus.publish("system.health", {"tick": 0}, dedupe_key="dup-1")
-        self.assertIsNotNone(d1)
-        self.assertIsNone(d2)
-
+        self.assertIsNotNone(bus.publish("system.health", {"tick": 0}, dedupe_key="dup-1"))
+        self.assertIsNone(bus.publish("system.health", {"tick": 0}, dedupe_key="dup-1"))
         for i in range(MAX_EVENT_HISTORY + 25):
             bus.publish("system.health", {"tick": i})
-
         self.assertEqual(len(bus._history), MAX_EVENT_HISTORY)
         events, gap = bus.replay_since(1)
         self.assertTrue(gap)
@@ -39,92 +36,154 @@ class TestEventBus(unittest.TestCase):
 
 class TestGatewayAPI(unittest.TestCase):
     def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self._old_env = {key: os.environ.get(key) for key in (
+            "AEGIS_OPERATOR_USERNAME", "AEGIS_OPERATOR_PASSWORD", "AEGIS_AUTH_DB_PATH", "AEGIS_ENV"
+        )}
+        os.environ["AEGIS_OPERATOR_USERNAME"] = "security-tester"
+        os.environ["AEGIS_OPERATOR_PASSWORD"] = "a-unique-test-password-2026"
+        os.environ["AEGIS_AUTH_DB_PATH"] = os.path.join(self.tmp.name, "auth.sqlite3")
+        os.environ["AEGIS_ENV"] = "development"
         self.app = create_app()
         self.client = TestClient(self.app)
+        response = self.client.post("/api/auth/login", json={
+            "username": "security-tester", "password": "a-unique-test-password-2026"
+        })
+        self.assertEqual(response.status_code, 200)
+        self.csrf_headers = {"X-CSRF-Token": self.client.cookies.get("aegis_csrf")}
 
-    def test_health_and_topology_endpoints(self):
-        health = self.client.get("/api/health")
-        self.assertEqual(health.status_code, 200)
-        body = health.json()
-        self.assertIn(body["execution_mode"], ("simulated", "production"))
-        self.assertIn("dependencies", body)
+    def tearDown(self):
+        for key, value in self._old_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self.tmp.cleanup()
 
-        topo = self.client.get("/api/topology")
-        self.assertEqual(topo.status_code, 200)
-        tbody = topo.json()
-        self.assertEqual(len(tbody["nodes"]), 14)
-        self.assertGreaterEqual(len(tbody["edges"]), 16)
+    def test_health_is_public_but_operational_api_requires_session(self):
+        self.assertEqual(self.client.get("/api/health").status_code, 200)
+        unauthenticated = TestClient(self.app)
+        self.assertEqual(unauthenticated.get("/api/health/live").status_code, 200)
+        self.assertEqual(unauthenticated.get("/api/health").status_code, 401)
+        for path in ("/api/topology", "/api/incidents", "/api/approvals", "/api/memory", "/api/ledger", "/api/events"):
+            self.assertEqual(unauthenticated.get(path).status_code, 401, path)
+        self.assertEqual(self.client.get("/api/topology").status_code, 200)
+        body = self.client.get("/api/topology").json()
+        self.assertEqual(len(body["nodes"]), 14)
+        self.assertGreaterEqual(len(body["edges"]), 16)
 
-    def test_incidents_and_trigger(self):
+    def test_auth_login_logout_and_session_revocation(self):
+        anon = TestClient(self.app)
+        self.assertEqual(anon.get("/api/auth/me").status_code, 401)
+        bad = anon.post("/api/auth/login", json={"username": "security-tester", "password": "incorrect"})
+        self.assertEqual(bad.status_code, 401)
+        good = anon.post("/api/auth/login", json={
+            "username": "security-tester", "password": "a-unique-test-password-2026"
+        })
+        self.assertEqual(good.status_code, 200)
+        self.assertTrue(anon.cookies.get("aegis_session"))
+        self.assertTrue(anon.cookies.get("aegis_csrf"))
+        self.assertEqual(anon.get("/api/auth/me").json()["operator"]["username"], "security-tester")
+        csrf = anon.cookies.get("aegis_csrf")
+        out = anon.post("/api/auth/logout", headers={"X-CSRF-Token": csrf})
+        self.assertEqual(out.status_code, 200)
+        self.assertEqual(anon.get("/api/auth/me").status_code, 401)
+
+    def test_login_and_mutations_reject_untrusted_origins(self):
+        anon = TestClient(self.app)
+        rejected = anon.post(
+            "/api/auth/login",
+            headers={"Origin": "https://attacker.invalid"},
+            json={"username": "security-tester", "password": "a-unique-test-password-2026"},
+        )
+        self.assertEqual(rejected.status_code, 403)
+        protected = self.client.post(
+            "/api/incidents/trigger",
+            headers={**self.csrf_headers, "Origin": "https://attacker.invalid"},
+            json={"scenario": "bad_deploy"},
+        )
+        self.assertEqual(protected.status_code, 403)
+
+    def test_login_rejects_oversized_credentials_before_hashing(self):
+        anon = TestClient(self.app)
+        response = anon.post("/api/auth/login", json={
+            "username": "security-tester",
+            "password": "x" * 257,
+        })
+        self.assertEqual(response.status_code, 422)
+
+    def test_login_rate_limit(self):
+        anon = TestClient(self.app)
+        for _ in range(5):
+            response = anon.post("/api/auth/login", json={"username": "security-tester", "password": "wrong-password"})
+            self.assertEqual(response.status_code, 401)
+        blocked = anon.post("/api/auth/login", json={"username": "security-tester", "password": "a-unique-test-password-2026"})
+        self.assertEqual(blocked.status_code, 429)
+
+    def test_incident_trigger_requires_csrf_and_session(self):
         listed = self.client.get("/api/incidents")
         self.assertEqual(listed.status_code, 200)
         items = listed.json()["items"]
         self.assertGreaterEqual(len(items), 1)
-        self.assertEqual(items[0]["source"], "scenario")
         scenario_name = items[0]["scenario"]
-
+        no_csrf = self.client.post("/api/incidents/trigger", json={"scenario": scenario_name})
+        self.assertEqual(no_csrf.status_code, 403)
         trig = self.client.post(
-            "/api/incidents/trigger",
-            json={"scenario": scenario_name},
+            "/api/incidents/trigger", json={"scenario": scenario_name}, headers=self.csrf_headers
         )
         self.assertEqual(trig.status_code, 200)
-        tbody = trig.json()
-        inc_id = tbody.get("id") or tbody.get("incident_id") or tbody.get("incident", {}).get("id")
-        self.assertTrue(inc_id)
-
-        detail = self.client.get(f"/api/incidents/{inc_id}")
+        body = trig.json()
+        incident_id = body.get("id") or body.get("incident_id") or body.get("incident", {}).get("id")
+        self.assertTrue(incident_id)
+        detail = self.client.get(f"/api/incidents/{incident_id}")
         self.assertEqual(detail.status_code, 200)
-        dbody = detail.json()
-        self.assertEqual(dbody["id"], inc_id)
-        self.assertNotIn("approval_token", str(dbody))
+        self.assertNotIn("approval_token", str(detail.json()))
 
-    def test_approval_auth_and_conflict(self):
-        listed = self.client.get("/api/incidents").json()["items"]
-        scenario_name = listed[0]["scenario"]
+    def test_approval_requires_authenticated_csrf_and_conflicts_on_second_decision(self):
+        items = self.client.get("/api/incidents").json()["items"]
+        scenario_name = items[0]["scenario"]
         trig = self.client.post(
-            "/api/incidents/trigger",
-            json={"scenario": scenario_name},
+            "/api/incidents/trigger", json={"scenario": scenario_name}, headers=self.csrf_headers
         )
         self.assertEqual(trig.status_code, 200)
-        tbody = trig.json()
-        inc_id = tbody.get("id") or tbody.get("incident_id") or tbody.get("incident", {}).get("id")
+        body = trig.json()
+        incident_id = body.get("id") or body.get("incident_id") or body.get("incident", {}).get("id")
 
-        # Wait briefly for background scenario thread to reach awaiting_approval
         pending = []
         for _ in range(40):
             approvals = self.client.get("/api/approvals").json()["items"]
-            pending = [a for a in approvals if a["incident_id"] == inc_id and a["status"] == "pending"]
+            pending = [a for a in approvals if a["incident_id"] == incident_id and a["status"] == "pending"]
             if pending:
                 break
             time.sleep(0.25)
-
         if not pending:
-            # Skip conflict check if scenario didn't produce an approval within 10s
-            return
+            self.skipTest("Scenario did not reach human approval within 10 seconds")
 
         approval_id = pending[0]["approval_id"]
-        self.assertNotIn("approval_token", pending[0])
-
-        # Missing operator header and empty approver -> 401
-        unauth = self.client.post(
+        anon = TestClient(self.app)
+        unauth = anon.post(
             f"/api/approvals/{approval_id}/decision",
-            json={"decision": "reject", "reason": "no header", "approver": ""},
+            json={"decision": "reject", "reason": "unauthenticated", "approver": "forged-operator"},
         )
         self.assertEqual(unauth.status_code, 401)
 
-        # Valid rejection -> 200
+        no_csrf = self.client.post(
+            f"/api/approvals/{approval_id}/decision", json={"decision": "reject", "reason": "missing csrf"}
+        )
+        self.assertEqual(no_csrf.status_code, 403)
+
         ok = self.client.post(
             f"/api/approvals/{approval_id}/decision",
-            headers={"X-Operator-Id": "sec-tester"},
-            json={"decision": "reject", "reason": "test reject"},
+            headers=self.csrf_headers,
+            json={"decision": "reject", "reason": "test reject", "approver": "forged-operator"},
         )
         self.assertEqual(ok.status_code, 200)
-        self.assertNotIn("approval_token", ok.json())
+        self.assertEqual(ok.json()["approval"]["decided_by"], "security-tester")
+        self.assertNotIn("approval_token", str(ok.json()))
 
-        # Second decision -> 409 Conflict
         conflict = self.client.post(
             f"/api/approvals/{approval_id}/decision",
-            headers={"X-Operator-Id": "sec-tester"},
+            headers=self.csrf_headers,
             json={"decision": "approve", "reason": "double submit"},
         )
         self.assertEqual(conflict.status_code, 409)

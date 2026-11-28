@@ -1,4 +1,5 @@
 import React, { useEffect } from "react";
+import { LoginPage } from "./components/LoginPage";
 import { ApprovalQueue } from "./components/ApprovalQueue";
 import { EventStream } from "./components/EventStream";
 import { HealthScreen } from "./components/HealthScreen";
@@ -23,7 +24,10 @@ export default function App() {
     topology,
     activeNav,
     topologyView,
-    operatorId,
+    authStatus,
+    operator,
+    checkAuth,
+    logout,
     selectedNodeId,
     setTopologyView,
     setSelectedNodeId,
@@ -34,6 +38,11 @@ export default function App() {
   } = useAegisStore();
 
   useEffect(() => {
+    void checkAuth();
+  }, [checkAuth]);
+
+  useEffect(() => {
+    if (authStatus !== "authenticated") return;
     void fetchSnapshot();
     connectSSE();
     const timer = window.setInterval(() => {
@@ -43,7 +52,14 @@ export default function App() {
       window.clearInterval(timer);
       disconnectSSE();
     };
-  }, [fetchSnapshot, connectSSE, disconnectSSE, checkStaleness]);
+  }, [authStatus, fetchSnapshot, connectSSE, disconnectSSE, checkStaleness]);
+
+  if (authStatus === "loading") {
+    return <div className="auth-loading">AEGIS <span>SECURE OPERATOR CONSOLE</span></div>;
+  }
+  if (authStatus !== "authenticated") {
+    return <LoginPage />;
+  }
 
   const selectedNode =
     topology?.nodes.find((node) => node.id === selectedNodeId) ?? null;
@@ -234,8 +250,11 @@ export default function App() {
               </span>
             )}
             <span className="status-badge" style={{ backgroundColor: "var(--aegis-bg-subtle)" }}>
-              operator: {operatorId}
+              operator: {operator?.username ?? "unknown"}
             </span>
+            <button type="button" className="btn-secondary" onClick={() => void logout()}>
+              Sign out
+            </button>
           </div>
         </header>
 

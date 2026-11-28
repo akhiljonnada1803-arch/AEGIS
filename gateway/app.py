@@ -23,16 +23,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
 from cost_intelligence import CostTracker
 from gateway.services import DependencyHealthService, TopologyProvider
 from security.transport_policy import validate_transport_config
+from security.operator_auth import Operator, OperatorAuth, require_operator, require_operator_csrf
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
@@ -150,10 +151,14 @@ class TriggerRequest(BaseModel):
     scenario: str = "bad_deploy"
 
 
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=80)
+    password: str = Field(min_length=1, max_length=256)
+
+
 class ApprovalDecisionRequest(BaseModel):
     decision: str
     reason: str = ""
-    approver: str = "oncall-operator"
 
 
 class GatewayController:
@@ -643,38 +648,76 @@ def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
             tls_key_path=os.environ.get("AEGIS_TLS_KEY_PATH"),
         )
     ctrl = controller or GatewayController()
-    app = FastAPI(title="AEGIS Operations Command Center Gateway", version="2.0.0")
+    app = FastAPI(title="AEGIS Operations Command Center Gateway", version="2.1.0")
     app.state.controller = ctrl
+    operator_auth = OperatorAuth()
+    if os.environ.get("AEGIS_ENV", "development").strip().lower() == "production" and not operator_auth.configured:
+        raise RuntimeError("Production gateway startup requires AEGIS_OPERATOR_USERNAME and AEGIS_OPERATOR_PASSWORD.")
+    app.state.operator_auth = operator_auth
 
+    default_cors_origins = (
+        os.environ.get("AEGIS_PUBLIC_URL", "").strip()
+        if os.environ.get("AEGIS_ENV", "development").strip().lower() == "production"
+        else "http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:8088,http://localhost:8088"
+    )
+    cors_origins = [
+        value.strip()
+        for value in os.environ.get("AEGIS_CORS_ORIGINS", default_cors_origins).split(",")
+        if value.strip()
+    ]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://127.0.0.1:5173", "http://localhost:5173", "http://127.0.0.1:8088", "http://localhost:8088"],
+        allow_origins=cors_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["*"],
     )
 
-    @app.get("/api/health")
+    @app.post("/api/auth/login")
+    def api_auth_login(payload: LoginRequest, request: Request, response: Response):
+        app.state.operator_auth.validate_origin(request)
+        client_ip = request.client.host if request.client else "unknown"
+        session_token, csrf_token, operator = app.state.operator_auth.login(
+            payload.username, payload.password, client_ip
+        )
+        app.state.operator_auth.set_session_cookies(response, session_token, csrf_token)
+        return {"authenticated": True, "operator": {"username": operator.username, "role": operator.role}}
+
+    @app.get("/api/auth/me")
+    def api_auth_me(operator: Operator = Depends(require_operator)):
+        return {"authenticated": True, "operator": {"username": operator.username, "role": operator.role}}
+
+    @app.post("/api/auth/logout", dependencies=[Depends(require_operator_csrf)])
+    def api_auth_logout(request: Request, response: Response):
+        app.state.operator_auth.revoke(request)
+        app.state.operator_auth.clear_session_cookies(response)
+        return {"authenticated": False}
+
+    @app.get("/api/health/live")
+    def api_health_live():
+        return {"status": "ok", "service": "aegis-gateway", "timestamp": datetime.now(timezone.utc).isoformat()}
+
+    @app.get("/api/health", dependencies=[Depends(require_operator)])
     def api_health():
         return ctrl.get_health()
 
-    @app.get("/api/topology")
+    @app.get("/api/topology", dependencies=[Depends(require_operator)])
     def api_topology():
         return ctrl.get_topology()
 
-    @app.get("/api/incidents")
+    @app.get("/api/incidents", dependencies=[Depends(require_operator)])
     def api_incidents():
         return ctrl.list_incidents()
 
-    @app.get("/api/incidents/{incident_id}")
+    @app.get("/api/incidents/{incident_id}", dependencies=[Depends(require_operator)])
     def api_incident_detail(incident_id: str):
         return ctrl.get_incident_detail(incident_id)
 
-    @app.post("/api/incidents/trigger")
+    @app.post("/api/incidents/trigger", dependencies=[Depends(require_operator_csrf)])
     def api_trigger_incident(req: TriggerRequest):
         return ctrl.trigger_scenario(req.scenario)
 
-    @app.get("/api/approvals")
+    @app.get("/api/approvals", dependencies=[Depends(require_operator)])
     def api_approvals():
         with ctrl._lock:
             items = list(ctrl.approvals.values())
@@ -684,74 +727,65 @@ def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
     def api_approval_decision(
         approval_id: str,
         req: ApprovalDecisionRequest,
-        x_operator_id: Optional[str] = Header(default=None),
+        operator: Operator = Depends(require_operator_csrf),
     ):
-        operator = (x_operator_id or req.approver or "").strip()
-        if not operator:
-            raise HTTPException(status_code=401, detail="Operator authentication header or identity required.")
-        return ctrl.decide_approval(approval_id, req.decision, req.reason, operator)
+        return ctrl.decide_approval(approval_id, req.decision, req.reason, operator.username)
 
-    @app.get("/api/memory")
+    @app.get("/api/memory", dependencies=[Depends(require_operator)])
     def api_memory():
         episodes = get_memory_data()
         return {"episodes": episodes, "count": len(episodes), "source": "memorystore"}
 
-    @app.get("/api/ledger")
+    @app.get("/api/ledger", dependencies=[Depends(require_operator)])
     def api_ledger():
         records = get_applied_fixes()
         return {"records": records, "count": len(records), "execution_mode": "simulated"}
 
-    @app.get("/api/cost/summary")
+    @app.get("/api/cost/summary", dependencies=[Depends(require_operator)])
     def api_cost_summary():
         return ctrl.cost_tracker.get_summary()
 
-    @app.get("/api/cost/incidents/{incident_id}")
+    @app.get("/api/cost/incidents/{incident_id}", dependencies=[Depends(require_operator)])
     def api_cost_incident(incident_id: str):
         return ctrl.cost_tracker.get_incident_summary(incident_id)
 
-    @app.get("/api/security/status")
+    @app.get("/api/security/status", dependencies=[Depends(require_operator)])
     def api_security_status():
         return ctrl.health_service.get_security_status()
 
     # Compatibility routes for Rohit's web/index.html and web/dashboard.html
-    @app.get("/api/status")
+    @app.get("/api/status", dependencies=[Depends(require_operator)])
     def api_legacy_status():
         return ctrl.get_health()
 
-    @app.get("/api/scenarios")
+    @app.get("/api/scenarios", dependencies=[Depends(require_operator)])
     def api_legacy_scenarios():
         return ctrl.list_incidents()
 
-    @app.get("/api/scenario")
+    @app.get("/api/scenario", dependencies=[Depends(require_operator)])
     def api_legacy_scenario(id: Optional[str] = None):
         if id:
             return ctrl.get_incident_detail(id)
         return ctrl.list_incidents()
 
-    @app.post("/api/action")
+    @app.post("/api/action", dependencies=[Depends(require_operator_csrf)])
     def api_legacy_action(
         payload: Dict[str, Any],
-        x_operator_id: Optional[str] = Header(default=None),
+        request: Request,
+        operator: Operator = Depends(require_operator_csrf),
     ):
         action_type = str(payload.get("type", "")).strip().lower()
         if action_type == "trigger_incident":
             scenario = str(payload.get("scenario", "bad_deploy")).strip()
             return ctrl.trigger_scenario(scenario)
         if action_type in ("approve", "reject"):
-            operator = (x_operator_id or str(payload.get("approver", ""))).strip()
-            if not operator:
-                raise HTTPException(status_code=401, detail="Operator authentication header or identity required.")
             apr_id = str(payload.get("approval_id", "")).strip()
             if not apr_id:
-                with ctrl._lock:
-                    pending = [a for a in ctrl.approvals.values() if a.get("status") == "pending"]
-                    if not pending:
-                        raise HTTPException(status_code=409, detail="No pending approval found.")
-                    apr_id = pending[-1]["approval_id"]
-            return ctrl.decide_approval(apr_id, action_type, str(payload.get("reason", "")), operator)
+                raise HTTPException(status_code=400, detail="approval_id is required.")
+            return ctrl.decide_approval(apr_id, action_type, str(payload.get("reason", "")), operator.username)
         return {"status": "ok", "type": action_type}
 
-    @app.get("/api/events")
+    @app.get("/api/events", dependencies=[Depends(require_operator)])
     async def api_events(request: Request, last_event_id: Optional[str] = Header(default=None, alias="Last-Event-ID")):
         parsed_last: Optional[int] = None
         if last_event_id is not None and last_event_id.strip().isdigit():
