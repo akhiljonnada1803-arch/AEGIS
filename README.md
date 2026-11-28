@@ -242,3 +242,9 @@ For verifiable proof of all claims, raw test runs, and shell captures:
 5. **Loopback Binding**: MCP servers and TrueForge bind strictly to `127.0.0.1` and are not intended for unauthenticated public network exposure.
 6. **Free-Tier Model Quotas & Measured Turn Cost**: The TrueForge agent runs on `google-gemini/gemini-3-1-flash-lite`. In measured stability runs, single-fix turns take 5–7 model calls and ~43–54k input tokens, while multi-stage re-plan turns take ~10 model calls and ~84–90k input tokens. The agent emits a structured incident brief before pausing at the approval gate, and a six-section final report after verification. Demo scripts enforce a 65-second cooldown between live turns. Verified in `docs/evidence/phase9/manifest.sha256`.
 7. **Soak Test & Upstream Availability**: In soak testing (`scripts/dev/run_soak.py`), 4 of 4 completed runs achieved full brief and report completeness, mandatory approval pausing, and timeline grounding with zero unapproved executions. However, across all invocations, multiple attempts were interrupted by upstream Gemini API timeouts and 503 high-demand errors, under which the system failed safely with 0 ledger writes (never counting failed attempts as passes). Details and honest pass rates across all attempts in `docs/CLAIMS.md`.
+
+
+## Operator Authentication (Command Center)
+
+The FastAPI command center now requires a provisioned operator account for all operational API routes. Configure `AEGIS_OPERATOR_USERNAME`, a unique `AEGIS_OPERATOR_PASSWORD` (minimum 14 characters), and a persistent `AEGIS_AUTH_DB_PATH` in your local `.env` before signing in. Sessions use opaque HttpOnly cookies, SQLite-backed revocation, CSRF validation, and login throttling. Only `GET /api/health` remains public. See [Operator Authentication](docs/OPERATOR_AUTHENTICATION.md) for setup, credential rotation, and deployment requirements.
+
