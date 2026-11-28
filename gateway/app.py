@@ -652,9 +652,17 @@ def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
     app.state.controller = ctrl
     app.state.operator_auth = OperatorAuth()
 
+    cors_origins = [
+        value.strip()
+        for value in os.environ.get(
+            "AEGIS_CORS_ORIGINS",
+            "http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:8088,http://localhost:8088",
+        ).split(",")
+        if value.strip()
+    ]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://127.0.0.1:5173", "http://localhost:5173", "http://127.0.0.1:8088", "http://localhost:8088"],
+        allow_origins=cors_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["*"],
