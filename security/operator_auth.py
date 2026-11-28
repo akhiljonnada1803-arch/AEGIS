@@ -10,10 +10,11 @@ import hmac
 import os
 import secrets
 import sqlite3
+from contextlib import contextmanager
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Iterator, Optional
 from urllib.parse import urlparse
 
 from fastapi import HTTPException, Request, Response
@@ -54,11 +55,19 @@ class OperatorAuth:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
             self._initialize()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(str(self.db_path), timeout=10)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout = 10000")
-        return conn
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     @staticmethod
     def _password_hash(password: str, salt: bytes) -> bytes:
