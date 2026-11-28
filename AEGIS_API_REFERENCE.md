@@ -65,3 +65,14 @@ Mounted on FastAPI for backward compatibility with `web/index.html` / `web/dashb
 
 - **Directly verified from source code:** Every route, HTTP method, Pydantic schema, header, status code, and compatibility route was read directly from `gateway/app.py` (lines 657–829) and `web/server.py` (lines 435–515).
 - **Verified through tests:** `tests/test_gateway_api.py`, `tests/test_frontend_gateway_integration.py`, `tests/test_v2_architecture.py`.
+
+
+## Authentication Contract (Current Gateway)
+
+- `POST /api/auth/login`: JSON `{username, password}`; returns authenticated operator metadata and sets HttpOnly session + readable CSRF cookies.
+- `GET /api/auth/me`: returns the server-verified operator session.
+- `POST /api/auth/logout`: requires the session cookie and `X-CSRF-Token`; revokes the server-side session.
+- `GET /api/health/live`: public minimal liveness probe.
+- `GET /api/health` and all other operational `/api/*` routes: require a valid operator session.
+- State-changing routes (incident trigger, approval decision, legacy action, logout): also require `X-CSRF-Token` matching the `aegis_csrf` cookie and a trusted request origin.
+- Approval identity is derived exclusively from the authenticated session. Legacy `X-Operator-Id` and request-body `approver` values are not authentication credentials. `approval_id` is required explicitly for decisions.
