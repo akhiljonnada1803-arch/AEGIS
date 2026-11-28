@@ -25,11 +25,15 @@ if (Test-Path $EnvFile) {
     Get-Content $EnvFile | Where-Object { $_ -match '^\s*([^#=]+)\s*=\s*(.*)\s*$' } | ForEach-Object {
         $k = $matches[1].Trim()
         $v = $matches[2].Trim()
-        if (-not [System.Environment]::GetEnvironmentVariable($k, "Process")) {
+        if ($k -notin @("AEGIS_OPERATOR_USERNAME", "AEGIS_OPERATOR_PASSWORD", "AEGIS_AUTH_DB_PATH", "AEGIS_CORS_ORIGINS", "AEGIS_PUBLIC_URL") -and
+            -not [System.Environment]::GetEnvironmentVariable($k, "Process")) {
             [System.Environment]::SetEnvironmentVariable($k, $v, "Process")
         }
     }
 }
+# Operator login credentials belong only in the gateway process, never MCP/TrueForge children.
+Remove-Item Env:AEGIS_OPERATOR_USERNAME, Env:AEGIS_OPERATOR_PASSWORD, Env:AEGIS_AUTH_DB_PATH -ErrorAction SilentlyContinue
+
 
 if (-not $Stop -and -not $Status) {
     $actionsToken = [System.Environment]::GetEnvironmentVariable("ACTIONS_MCP_TOKEN", "Process")
