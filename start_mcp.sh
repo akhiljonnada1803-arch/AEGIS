@@ -11,6 +11,9 @@ if [ -z "$ACTIONS_MCP_TOKEN" ] && [ -f "$DIR/.env" ]; then
     set +a
 fi
 
+# Operator login credentials must never be inherited by MCP server processes.
+unset AEGIS_OPERATOR_USERNAME AEGIS_OPERATOR_PASSWORD AEGIS_AUTH_DB_PATH AEGIS_CORS_ORIGINS AEGIS_PUBLIC_URL
+
 PLACEHOLDER_ACTIONS="your_actions_mcp_token_here"
 PLACEHOLDER_INTEL="your_intel_mcp_token_here"
 
