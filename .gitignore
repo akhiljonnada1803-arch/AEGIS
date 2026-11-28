@@ -11,6 +11,7 @@ consumed_approvals.db*
 *.budget.db*
 .last_live_turn
 memory/memory.json
+data/auth/
 
 # Backups, logs, reports
 data/backups/
