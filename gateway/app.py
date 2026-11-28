@@ -650,7 +650,10 @@ def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
     ctrl = controller or GatewayController()
     app = FastAPI(title="AEGIS Operations Command Center Gateway", version="2.1.0")
     app.state.controller = ctrl
-    app.state.operator_auth = OperatorAuth()
+    operator_auth = OperatorAuth()
+    if os.environ.get("AEGIS_ENV", "development").strip().lower() == "production" and not operator_auth.configured:
+        raise RuntimeError("Production gateway startup requires AEGIS_OPERATOR_USERNAME and AEGIS_OPERATOR_PASSWORD.")
+    app.state.operator_auth = operator_auth
 
     default_cors_origins = (
         os.environ.get("AEGIS_PUBLIC_URL", "").strip()
