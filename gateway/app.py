@@ -662,6 +662,7 @@ def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
 
     @app.post("/api/auth/login")
     def api_auth_login(payload: LoginRequest, request: Request, response: Response):
+        app.state.operator_auth.validate_origin(request)
         client_ip = request.client.host if request.client else "unknown"
         session_token, csrf_token, operator = app.state.operator_auth.login(
             payload.username, payload.password, client_ip
