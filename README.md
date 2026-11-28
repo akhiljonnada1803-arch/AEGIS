@@ -176,11 +176,11 @@ python main.py --incident db_conn_leak --demo
 ```
 
 ### Step 4: Configure the Operator Account and Launch the Command Center (Port 8088)
-Copy \`.env.example\` to \`.env\` and set a unique operator username and password (minimum 14 characters). Load the local environment into the PowerShell session before starting the gateway:
-\`\`\`powershell
+Copy `.env.example` to `.env` and set a unique operator username and password (minimum 14 characters). Load the local environment into the PowerShell session before starting the gateway:
+```powershell
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 Get-Content .env | ForEach-Object {
-  if ($_ -match '^\\s*([^#=]+)\\s*=\\s*(.*)\\s*$') {
+  if ($_ -match '^\s*([^#=]+)\s*=\s*(.*)\s*$') {
     [Environment]::SetEnvironmentVariable($matches[1].Trim(), $matches[2].Trim(), "Process")
   }
 }
@@ -191,8 +191,8 @@ if ([string]::IsNullOrWhiteSpace($env:AEGIS_OPERATOR_USERNAME) -or
 }
 $env:ENFORCE_VALIDATION="1"
 python -m uvicorn gateway.app:app --host 127.0.0.1 --port 8088
-\`\`\`
-Open \`http://127.0.0.1:8088/command-center\` to sign in to the protected React command center. The root URL remains the public landing page. For frontend hot reload, run \`npm run dev\` inside \`frontend/\` on port \`5173\`; the Vite proxy origin is allowed in development.
+```
+Open `http://127.0.0.1:8088/command-center` to sign in to the protected React command center. The root URL remains the public landing page. For frontend hot reload, run `npm run dev` inside `frontend/` on port `5173`; the Vite proxy origin is allowed in development.
 
 ### Step 5: Boot MCP + TrueForge Services (For TrueForge / SSE Mode)
 To launch all 3 MCP servers (8791, 8792, 8793) and TrueForge (8790):
