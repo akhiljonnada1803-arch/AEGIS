@@ -1,5 +1,7 @@
 import os
 import tempfile
+import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -137,21 +139,37 @@ class TestCostIntelligenceAndRouting(unittest.TestCase):
 
 class TestGatewayV2Endpoints(unittest.TestCase):
     def test_cost_and_security_endpoints(self):
-        app = create_app()
-        client = TestClient(app)
+        with tempfile.TemporaryDirectory() as tmp:
+            old = {key: os.environ.get(key) for key in ("AEGIS_OPERATOR_USERNAME", "AEGIS_OPERATOR_PASSWORD", "AEGIS_AUTH_DB_PATH")}
+            os.environ["AEGIS_OPERATOR_USERNAME"] = "v2-test-operator"
+            os.environ["AEGIS_OPERATOR_PASSWORD"] = "a-unique-v2-test-password-2026"
+            os.environ["AEGIS_AUTH_DB_PATH"] = os.path.join(tmp, "auth.sqlite3")
+            try:
+                app = create_app()
+                client = TestClient(app)
+                login = client.post("/api/auth/login", json={
+                    "username": "v2-test-operator", "password": "a-unique-v2-test-password-2026"
+                })
+                self.assertEqual(login.status_code, 200)
 
-        cost_res = client.get("/api/cost/summary")
-        self.assertEqual(cost_res.status_code, 200)
-        self.assertIn("total_cost_usd", cost_res.json())
+                cost_res = client.get("/api/cost/summary")
+            self.assertEqual(cost_res.status_code, 200)
+            self.assertIn("total_cost_usd", cost_res.json())
 
-        inc_cost = client.get("/api/cost/incidents/IR-001")
-        self.assertEqual(inc_cost.status_code, 200)
-        self.assertEqual(inc_cost.json()["incident_id"], "IR-001")
+            inc_cost = client.get("/api/cost/incidents/IR-001")
+            self.assertEqual(inc_cost.status_code, 200)
+            self.assertEqual(inc_cost.json()["incident_id"], "IR-001")
 
-        sec_res = client.get("/api/security/status")
-        self.assertEqual(sec_res.status_code, 200)
-        self.assertEqual(sec_res.json()["encryption_algorithm"], "AES-256-GCM")
-        self.assertEqual(sec_res.json()["privacy_gateway"], "active")
+                sec_res = client.get("/api/security/status")
+                self.assertEqual(sec_res.status_code, 200)
+                self.assertEqual(sec_res.json()["encryption_algorithm"], "AES-256-GCM")
+                self.assertEqual(sec_res.json()["privacy_gateway"], "active")
+            finally:
+                for key, value in old.items():
+                    if value is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = value
 
 
 if __name__ == "__main__":
