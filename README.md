@@ -246,5 +246,5 @@ For verifiable proof of all claims, raw test runs, and shell captures:
 
 ## Operator Authentication (Command Center)
 
-The FastAPI command center now requires a provisioned operator account for all operational API routes. Configure `AEGIS_OPERATOR_USERNAME`, a unique `AEGIS_OPERATOR_PASSWORD` (minimum 14 characters), and a persistent `AEGIS_AUTH_DB_PATH` in your local `.env` before signing in. Sessions use opaque HttpOnly cookies, SQLite-backed revocation, CSRF validation, and login throttling. Only `GET /api/health` remains public. See [Operator Authentication](docs/OPERATOR_AUTHENTICATION.md) for setup, credential rotation, and deployment requirements.
+The FastAPI command center now requires a provisioned operator account for all operational API routes. Configure `AEGIS_OPERATOR_USERNAME`, a unique `AEGIS_OPERATOR_PASSWORD` (minimum 14 characters), and a persistent `AEGIS_AUTH_DB_PATH` in your local `.env` before signing in. Sessions use opaque HttpOnly cookies, SQLite-backed revocation, CSRF validation, and login throttling. Only the minimal `GET /api/health/live` liveness probe remains public; detailed health requires an operator session. See [Operator Authentication](docs/OPERATOR_AUTHENTICATION.md) for setup, credential rotation, and deployment requirements.
 
