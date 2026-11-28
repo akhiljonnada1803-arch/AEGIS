@@ -463,8 +463,15 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
         backendReachable: false,
         connection: { ...s.connection, status: "disconnected" },
       }));
+      void fetch("/api/auth/me", { credentials: "same-origin" })
+        .then((res) => {
+          if (res.status === 401) {
+            set({ authStatus: "unauthenticated", operator: null });
+          }
+        })
+        .catch(() => {});
       reconnectTimer = window.setTimeout(() => {
-        get().connectSSE();
+        if (get().authStatus === "authenticated") get().connectSSE();
       }, 3000);
     };
   },
