@@ -89,6 +89,21 @@ class TestGatewayAPI(unittest.TestCase):
         self.assertEqual(out.status_code, 200)
         self.assertEqual(anon.get("/api/auth/me").status_code, 401)
 
+    def test_login_and_mutations_reject_untrusted_origins(self):
+        anon = TestClient(self.app)
+        rejected = anon.post(
+            "/api/auth/login",
+            headers={"Origin": "https://attacker.invalid"},
+            json={"username": "security-tester", "password": "a-unique-test-password-2026"},
+        )
+        self.assertEqual(rejected.status_code, 403)
+        protected = self.client.post(
+            "/api/incidents/trigger",
+            headers={**self.csrf_headers, "Origin": "https://attacker.invalid"},
+            json={"scenario": "bad_deploy"},
+        )
+        self.assertEqual(protected.status_code, 403)
+
     def test_login_rejects_oversized_credentials_before_hashing(self):
         anon = TestClient(self.app)
         response = anon.post("/api/auth/login", json={
