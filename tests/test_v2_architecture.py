@@ -140,11 +140,12 @@ class TestCostIntelligenceAndRouting(unittest.TestCase):
 class TestGatewayV2Endpoints(unittest.TestCase):
     def test_cost_and_security_endpoints(self):
         with tempfile.TemporaryDirectory() as tmp:
-            keys = ("AEGIS_OPERATOR_USERNAME", "AEGIS_OPERATOR_PASSWORD", "AEGIS_AUTH_DB_PATH")
+            keys = ("AEGIS_OPERATOR_USERNAME", "AEGIS_OPERATOR_PASSWORD", "AEGIS_AUTH_DB_PATH", "AEGIS_ENV")
             old = {key: os.environ.get(key) for key in keys}
             os.environ["AEGIS_OPERATOR_USERNAME"] = "v2-test-operator"
             os.environ["AEGIS_OPERATOR_PASSWORD"] = "a-unique-v2-test-password-2026"
             os.environ["AEGIS_AUTH_DB_PATH"] = os.path.join(tmp, "auth.sqlite3")
+            os.environ["AEGIS_ENV"] = "development"
             try:
                 client = TestClient(create_app())
                 login = client.post("/api/auth/login", json={
