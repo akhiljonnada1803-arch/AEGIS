@@ -89,6 +89,14 @@ class TestGatewayAPI(unittest.TestCase):
         self.assertEqual(out.status_code, 200)
         self.assertEqual(anon.get("/api/auth/me").status_code, 401)
 
+    def test_login_rejects_oversized_credentials_before_hashing(self):
+        anon = TestClient(self.app)
+        response = anon.post("/api/auth/login", json={
+            "username": "security-tester",
+            "password": "x" * 257,
+        })
+        self.assertEqual(response.status_code, 422)
+
     def test_login_rate_limit(self):
         anon = TestClient(self.app)
         for _ in range(5):
