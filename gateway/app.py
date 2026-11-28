@@ -680,7 +680,11 @@ def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
         app.state.operator_auth.clear_session_cookies(response)
         return {"authenticated": False}
 
-    @app.get("/api/health")
+    @app.get("/api/health/live")
+    def api_health_live():
+        return {"status": "ok", "service": "aegis-gateway", "timestamp": datetime.now(timezone.utc).isoformat()}
+
+    @app.get("/api/health", dependencies=[Depends(require_operator)])
     def api_health():
         return ctrl.get_health()
 
