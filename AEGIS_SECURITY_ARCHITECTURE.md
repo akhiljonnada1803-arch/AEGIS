@@ -66,3 +66,10 @@ flowchart LR
 
 - **Directly verified from source code:** All cryptographic primitives, allowlists, fail-closed checks, and unauthenticated gateway routes inspected in `state.py`, `apply_fix_server.py`, `gateway/app.py`, `security/*.py`, and `storage/*.py`.
 - **Verified through tests:** `tests/security_tests/*`, `tests/test_adversarial_security.py`, `tests/test_validation_enforcement.py`, `tests/test_slice4_adversarial.py`.
+
+
+## Operator Authentication Update (November 2026)
+
+The earlier `X-Operator-Id` presence check described above is superseded by the operator-session implementation on `feat/operator-authentication`. The canonical FastAPI gateway now verifies an environment-provisioned operator credential, issues opaque SQLite-backed sessions in HttpOnly cookies, validates CSRF tokens and allowed origins on state-changing requests, and derives approval identity from the authenticated session. Operational REST routes and SSE require a session; only the minimal `GET /api/health/live` probe is public. The React command center now has a login/logout flow and no longer treats an editable operator label as identity proof.
+
+See `docs/OPERATOR_AUTHENTICATION.md` for provisioning and deployment requirements. Runtime test verification remains pending.
