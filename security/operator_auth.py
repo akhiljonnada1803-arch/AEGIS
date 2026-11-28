@@ -60,6 +60,8 @@ class OperatorAuth:
             if os.name == "posix":
                 os.chmod(self.db_path.parent, 0o700)
             self._initialize()
+            # Do not retain the bootstrap plaintext password after its one-time use.
+            self.password = ""
             if os.name == "posix" and self.db_path.exists():
                 os.chmod(self.db_path, 0o600)
 
