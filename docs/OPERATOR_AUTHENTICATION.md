@@ -21,7 +21,7 @@ The authentication database is operational state, not a disposable cache. Back i
 - Sessions expire after eight hours. Logout revokes the server-side session and clears both cookies.
 - Login failures are rate-limited per username and client address (five failures per 15-minute window).
 - Password verification uses constant-time digest comparison and a dummy hash path for unknown usernames.
-- Production cookies set `Secure`. Production deployment must use HTTPS end-to-end (or a correctly configured trusted TLS-terminating proxy) and set `AEGIS_ENV=production`.
+- Production cookies set `Secure`. Production deployment must use HTTPS end-to-end (or a correctly configured trusted TLS-terminating proxy), set `AEGIS_ENV=production` and `AEGIS_PUBLIC_URL`, and explicitly configure `AEGIS_CORS_ORIGINS` if the UI is served from a separate trusted origin. Development permits only the documented localhost Vite/gateway origins by default.
 - Do not expose the gateway directly to the public internet without a hardened reverse proxy, TLS, network controls, and operational monitoring.
 
 ## Protected routes
