@@ -26,7 +26,7 @@ The authentication database is operational state, not a disposable cache. Back i
 
 ## Protected routes
 
-Only `GET /api/health` is intentionally public for basic liveness checks. Authentication endpoints are `POST /api/auth/login`, `GET /api/auth/me`, and `POST /api/auth/logout`. All other `/api/*` operational routes, including legacy compatibility routes and SSE, require an authenticated operator session. Mutating routes additionally require CSRF validation.
+Only `GET /api/health/live` is intentionally public for minimal liveness checks. Detailed `GET /api/health` requires an authenticated operator. Authentication endpoints are `POST /api/auth/login`, `GET /api/auth/me`, and `POST /api/auth/logout`. All other `/api/*` operational routes, including legacy compatibility routes and SSE, require an authenticated operator session. Mutating routes additionally require CSRF validation.
 
 Approval decisions derive the operator identity from the authenticated server-side session. Caller-supplied `X-Operator-ID` and `approver` fields are not accepted as identity proof. Approval IDs must be explicit; the legacy endpoint no longer selects an arbitrary latest pending approval.
 
