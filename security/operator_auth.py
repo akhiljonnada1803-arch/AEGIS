@@ -57,7 +57,11 @@ class OperatorAuth:
             if len(self.username) > 80 or len(self.password) > 256:
                 raise RuntimeError("AEGIS operator credentials exceed supported length limits.")
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            if os.name == "posix":
+                os.chmod(self.db_path.parent, 0o700)
             self._initialize()
+            if os.name == "posix" and self.db_path.exists():
+                os.chmod(self.db_path, 0o600)
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
