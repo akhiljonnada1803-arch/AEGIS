@@ -1,3 +1,5 @@
+import os
+import tempfile
 import unittest
 from fastapi.testclient import TestClient
 
@@ -8,8 +10,30 @@ from state import AlertDetails, IncidentState, IncidentStatus
 
 class TestGatewayTopologyIntegration(unittest.TestCase):
     def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self._old_env = {
+            k: os.environ.get(k)
+            for k in ("AEGIS_OPERATOR_USERNAME", "AEGIS_OPERATOR_PASSWORD", "AEGIS_AUTH_DB_PATH", "AEGIS_ENV")
+        }
+        os.environ["AEGIS_OPERATOR_USERNAME"] = "topo-tester"
+        os.environ["AEGIS_OPERATOR_PASSWORD"] = "a-unique-test-password-2026"
+        os.environ["AEGIS_AUTH_DB_PATH"] = os.path.join(self.tmp.name, "auth.sqlite3")
+        os.environ["AEGIS_ENV"] = "development"
         self.app = create_app()
         self.client = TestClient(self.app)
+        login_res = self.client.post(
+            "/api/auth/login",
+            json={"username": "topo-tester", "password": "a-unique-test-password-2026"},
+        )
+        self.assertEqual(login_res.status_code, 200)
+
+    def tearDown(self):
+        for k, v in self._old_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        self.tmp.cleanup()
 
     def test_apache_and_ssh_nodes_registered_without_duplicates(self):
         topo = self.client.get("/api/topology").json()

@@ -126,10 +126,10 @@ class TestRustLedgerIndex(unittest.TestCase):
         self.assertTrue(aegis_rust_engine.check_applied_fix_exists(str(self.fpath), "P-BBB", "")[0])
 
     def test_adversarial_middle_record_tamper_with_restored_mtime(self):
-        r0 = json.dumps(_make_validation("IR-0", "P-0", status="passed")) + "\n"
-        r1_orig = json.dumps(_make_validation("IR-1", "P-1", status="passed")) + "\n"
-        r1_mod = json.dumps(_make_validation("IR-1", "P-1", status="failed")) + "\n"
-        r2 = json.dumps(_make_validation("IR-2", "P-2", status="passed")) + "\n"
+        r0 = json.dumps(_make_validation("IR-0", "P-0", status="passed", ts=1700000000.0)) + "\n"
+        r1_orig = json.dumps(_make_validation("IR-1", "P-1", status="passed", ts=1700000000.0)) + "\n"
+        r1_mod = json.dumps(_make_validation("IR-1", "P-1", status="failed", ts=1700000000.0)) + "\n"
+        r2 = json.dumps(_make_validation("IR-2", "P-2", status="passed", ts=1700000000.0)) + "\n"
         self.assertEqual(len(r1_orig), len(r1_mod))
 
         self.vpath.write_text(r0 + r1_orig + r2, encoding="utf-8")

@@ -60,6 +60,11 @@ class TestGatewayAPI(unittest.TestCase):
                 os.environ[key] = value
         self.tmp.cleanup()
 
+    def test_bootstrap_password_is_not_retained_in_gateway_environment(self):
+        self.assertNotIn("AEGIS_OPERATOR_PASSWORD", os.environ)
+        self.assertEqual(self.app.state.operator_auth.password, "")
+        self.assertTrue(self.app.state.operator_auth.configured)
+
     def test_health_is_public_but_operational_api_requires_session(self):
         self.assertEqual(self.client.get("/api/health").status_code, 200)
         unauthenticated = TestClient(self.app)

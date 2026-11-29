@@ -43,6 +43,7 @@ class OperatorAuth:
         password: Optional[str] = None,
         secure_cookie: Optional[bool] = None,
     ) -> None:
+        password_from_environment = password is None
         self.username = (username if username is not None else os.getenv("AEGIS_OPERATOR_USERNAME", "")).strip()
         self.password = password if password is not None else os.getenv("AEGIS_OPERATOR_PASSWORD", "")
         self.db_path = Path(db_path or os.getenv("AEGIS_AUTH_DB_PATH", "data/auth/operator_auth.sqlite3"))
@@ -63,10 +64,12 @@ class OperatorAuth:
             if os.name == "posix" and not parent_preexisted:
                 os.chmod(self.db_path.parent, 0o700)
             self._initialize()
-            # Do not retain the bootstrap plaintext password after its one-time use.
-            self.password = ""
             if os.name == "posix" and self.db_path.exists():
                 os.chmod(self.db_path, 0o600)
+        # Do not retain the bootstrap password or pass it to child MCP processes.
+        self.password = ""
+        if password_from_environment:
+            os.environ.pop("AEGIS_OPERATOR_PASSWORD", None)
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
