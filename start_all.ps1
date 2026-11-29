@@ -41,18 +41,21 @@ Remove-Item Env:AEGIS_OPERATOR_USERNAME, Env:AEGIS_OPERATOR_PASSWORD, Env:AEGIS_
 
 
 if (-not $Stop) {
+    $evidenceToken = [System.Environment]::GetEnvironmentVariable("EVIDENCE_MCP_TOKEN", "Process")
     $actionsToken = [System.Environment]::GetEnvironmentVariable("ACTIONS_MCP_TOKEN", "Process")
     $intelToken = [System.Environment]::GetEnvironmentVariable("INTEL_MCP_TOKEN", "Process")
     $approvalSecret = [System.Environment]::GetEnvironmentVariable("APPROVAL_SIGNING_SECRET", "Process")
+    $placeholderEvidence = "your_evidence_mcp_token_here"
     $placeholderActions = "your_actions_mcp_token_here"
     $placeholderIntel = "your_intel_mcp_token_here"
     $placeholderApproval = "your_dedicated_approval_signing_secret_here"
 
-    if ([string]::IsNullOrWhiteSpace($actionsToken) -or $actionsToken -eq $placeholderActions -or
+    if ([string]::IsNullOrWhiteSpace($evidenceToken) -or $evidenceToken -eq $placeholderEvidence -or
+        [string]::IsNullOrWhiteSpace($actionsToken) -or $actionsToken -eq $placeholderActions -or
         [string]::IsNullOrWhiteSpace($intelToken) -or $intelToken -eq $placeholderIntel -or
         [string]::IsNullOrWhiteSpace($approvalSecret) -or $approvalSecret -eq $placeholderApproval) {
         Write-Host "`n[SECURITY ERROR] Cannot start services:" -ForegroundColor Red
-        Write-Host "  ACTIONS_MCP_TOKEN, INTEL_MCP_TOKEN, or APPROVAL_SIGNING_SECRET is unset, empty, or still set to a placeholder." -ForegroundColor Red
+        Write-Host "  EVIDENCE_MCP_TOKEN, ACTIONS_MCP_TOKEN, INTEL_MCP_TOKEN, or APPROVAL_SIGNING_SECRET is unset, empty, or still set to a placeholder." -ForegroundColor Red
         Write-Host "  Please set genuine secret tokens in your .env file or environment before starting servers.`n" -ForegroundColor Yellow
         exit 1
     }
@@ -151,7 +154,20 @@ if ($tfOnline) {
     Write-Host "  TrueForge is offline. Launching TrueForge with OUTBOUND_URL_ALLOWED_HOSTS..." -ForegroundColor Cyan
     $env:OUTBOUND_URL_ALLOWED_HOSTS = '["127.0.0.1","localhost"]'
     $npxCmd = if ($env:OS -eq "Windows_NT") { "npx.cmd" } else { "npx" }
-    Start-Process -FilePath $npxCmd -ArgumentList "@truefoundry/trueforge" -NoNewWindow
+    # TrueForge does not require MCP bearer tokens or approval signing secrets in its process environment.
+    $savedEv = $env:EVIDENCE_MCP_TOKEN
+    $savedAct = $env:ACTIONS_MCP_TOKEN
+    $savedInt = $env:INTEL_MCP_TOKEN
+    $savedAppr = $env:APPROVAL_SIGNING_SECRET
+    Remove-Item Env:EVIDENCE_MCP_TOKEN, Env:ACTIONS_MCP_TOKEN, Env:INTEL_MCP_TOKEN, Env:APPROVAL_SIGNING_SECRET -ErrorAction SilentlyContinue
+    try {
+        Start-Process -FilePath $npxCmd -ArgumentList "@truefoundry/trueforge" -NoNewWindow
+    } finally {
+        if ($savedEv) { $env:EVIDENCE_MCP_TOKEN = $savedEv }
+        if ($savedAct) { $env:ACTIONS_MCP_TOKEN = $savedAct }
+        if ($savedInt) { $env:INTEL_MCP_TOKEN = $savedInt }
+        if ($savedAppr) { $env:APPROVAL_SIGNING_SECRET = $savedAppr }
+    }
     
     # Wait for health
     $elapsed = 0

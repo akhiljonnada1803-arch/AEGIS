@@ -4,12 +4,17 @@ from __future__ import annotations
 import asyncio
 import enum
 import json
+import logging
 import os
 import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
+
+from security.structured_logging import get_correlation_context, get_structured_logger, log_event
+
+_tf_logger = get_structured_logger("trueforge-adapter", "aegis.trueforge")
 
 
 class TrueForgeAdapterError(RuntimeError):
@@ -63,19 +68,35 @@ class TrueForgeAdapter:
         base_url: Optional[str] = None,
         actions_mcp_url: Optional[str] = None,
         timeout_s: float = 180.0,
+        metrics: Optional[Any] = None,
     ) -> None:
         self.base_url = (base_url or os.environ.get("TRUEFORGE_URL") or "http://localhost:8790").rstrip("/")
         self.actions_mcp_url = (
             actions_mcp_url or os.environ.get("ACTIONS_MCP_SSE_URL") or "http://127.0.0.1:8792/sse"
         )
         self.timeout_s = timeout_s
+        self.metrics = metrics
+
+    @staticmethod
+    def _is_rate_limit_error(msg: str) -> bool:
+        low = (msg or "").lower()
+        return "429" in low or "resource_exhausted" in low or "quota exceeded" in low
+
+    @staticmethod
+    def _is_timeout_error(msg: str) -> bool:
+        low = (msg or "").lower()
+        return "timed out" in low or "timeout" in low
 
     def _request(self, method: str, path: str, body: Optional[Dict[str, Any]] = None, timeout: float = 15.0) -> Dict[str, Any]:
         data = json.dumps(body).encode("utf-8") if body is not None else None
+        req_id, _ = get_correlation_context()
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        if req_id:
+            headers["X-Request-ID"] = req_id
         req = urllib.request.Request(
             f"{self.base_url}{path}",
             data=data,
-            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            headers=headers,
             method=method,
         )
         try:
@@ -96,51 +117,121 @@ class TrueForgeAdapter:
         raise TrueForgeAdapterError(f"Agent '{name}' is not registered in TrueForge at {self.base_url}")
 
     def start_incident_turn(self, alert_payload: Dict[str, Any], agent_name: str = "incident-orchestrator") -> TrueForgePausedProposal:
-        agent_id = self.find_orchestrator_agent_id(agent_name)
-        sess_res = self._request("POST", "/api/v1/sessions", {"agent": {"name": agent_name}})
-        session_id = str(sess_res.get("data", {}).get("id", ""))
-        if not session_id:
-            raise TrueForgeAdapterError("TrueForge session creation returned no session id.")
+        t0 = time.monotonic()
+        inc_id = str(alert_payload.get("incident_id") or "") or None
+        log_event(_tf_logger, logging.INFO, "trueforge.turn.started", incident_id=inc_id, outcome="started")
+        try:
+            agent_id = self.find_orchestrator_agent_id(agent_name)
+            sess_res = self._request("POST", "/api/v1/sessions", {"agent": {"name": agent_name}})
+            session_id = str(sess_res.get("data", {}).get("id", ""))
+            if not session_id:
+                raise TrueForgeAdapterError("TrueForge session creation returned no session id.")
 
-        turn_res = self._request(
-            "POST",
-            f"/api/v1/sessions/{session_id}/turns",
-            {
-                "stream": False,
-                "input": [{"type": "user.message", "content": json.dumps(alert_payload)}],
-            },
-        )
-        turn_id = str(turn_res.get("data", {}).get("id", ""))
-        if not turn_id:
-            raise TrueForgeAdapterError("TrueForge turn creation returned no turn id.")
-
-        status = self._poll_turn_until_settled(session_id, turn_id)
-        turn_state = self._request("GET", f"/api/v1/sessions/{session_id}/turns/{turn_id}").get("data", {}).get("state", {})
-        events = self.list_turn_events(session_id, turn_id)
-        executed_tools = self._extract_tool_names(events)
-
-        if status == "error":
-            raise TrueForgeAdapterError(f"TrueForge turn {turn_id} failed: {turn_state.get('message', 'unknown error')}")
-
-        req_actions = turn_state.get("required_actions") or []
-        has_approval_pause = status == "paused" or any(
-            isinstance(a, dict) and a.get("type") == "tool.approval_required" for a in req_actions
-        )
-        if not has_approval_pause:
-            raise TrueForgeAdapterError(
-                f"TrueForge turn {turn_id} ended with status '{status}' without pausing at approval gate."
+            turn_res = self._request(
+                "POST",
+                f"/api/v1/sessions/{session_id}/turns",
+                {
+                    "stream": False,
+                    "input": [{"type": "user.message", "content": json.dumps(alert_payload)}],
+                },
             )
+            turn_id = str(turn_res.get("data", {}).get("id", ""))
+            if not turn_id:
+                raise TrueForgeAdapterError("TrueForge turn creation returned no turn id.")
 
-        return self._extract_paused_proposal(session_id, turn_id, agent_id, events, executed_tools)
+            status = self._poll_turn_until_settled(session_id, turn_id)
+            turn_state = self._request("GET", f"/api/v1/sessions/{session_id}/turns/{turn_id}").get("data", {}).get("state", {})
+            events = self.list_turn_events(session_id, turn_id)
+            executed_tools = self._extract_tool_names(events)
 
-    def _poll_turn_until_settled(self, session_id: str, turn_id: str) -> str:
+            if status == "error":
+                raise TrueForgeAdapterError(f"TrueForge turn {turn_id} failed: {turn_state.get('message', 'unknown error')}")
+
+            req_actions = turn_state.get("required_actions") or []
+            has_approval_pause = status == "paused" or any(
+                isinstance(a, dict) and a.get("type") == "tool.approval_required" for a in req_actions
+            )
+            if not has_approval_pause:
+                raise TrueForgeAdapterError(
+                    f"TrueForge turn {turn_id} ended with status '{status}' without pausing at approval gate."
+                )
+
+            paused = self._extract_paused_proposal(session_id, turn_id, agent_id, events, executed_tools)
+            dur = (time.monotonic() - t0) * 1000.0
+            if self.metrics is not None:
+                self.metrics.record_trueforge_turn("success")
+                self.metrics.observe_latency("trueforge_turn", dur)
+            log_event(
+                _tf_logger,
+                logging.INFO,
+                "trueforge.turn.completed",
+                incident_id=paused.incident_id or inc_id,
+                proposal_id=paused.proposal_id,
+                outcome="paused_for_approval",
+                duration_ms=dur,
+                trueforge_session_id=session_id,
+                trueforge_turn_id=turn_id,
+            )
+            return paused
+        except TrueForgeAdapterError as exc:
+            dur = (time.monotonic() - t0) * 1000.0
+            if self.metrics is not None:
+                err_s = str(exc)
+                if self._is_rate_limit_error(err_s):
+                    self.metrics.record_gemini_rate_limit()
+                    self.metrics.record_trueforge_turn("rate_limited")
+                elif self._is_timeout_error(err_s):
+                    self.metrics.record_trueforge_turn("timeout")
+                else:
+                    self.metrics.record_trueforge_turn("failure")
+                self.metrics.observe_latency("trueforge_turn", dur)
+            log_event(
+                _tf_logger,
+                logging.ERROR,
+                "trueforge.turn.failed",
+                incident_id=inc_id,
+                outcome="failed",
+                duration_ms=dur,
+                error=str(exc),
+            )
+            raise
+
+    @staticmethod
+    def _is_transient_poll_error(exc: Exception) -> bool:
+        cause = getattr(exc, "__cause__", None)
+        if isinstance(cause, urllib.error.HTTPError):
+            return int(getattr(cause, "code", 0)) in (500, 502, 503, 504)
+        if isinstance(cause, (urllib.error.URLError, TimeoutError, OSError)):
+            return True
+        msg = str(exc).lower()
+        return any(f"http {code}" in msg for code in (500, 502, 503, 504))
+
+    def _poll_turn_until_settled(self, session_id: str, turn_id: str, max_transient_retries: int = 3) -> str:
         deadline = time.monotonic() + self.timeout_s
+        consecutive_transient = 0
         while time.monotonic() < deadline:
-            turn = self._request("GET", f"/api/v1/sessions/{session_id}/turns/{turn_id}").get("data", {})
+            try:
+                turn = self._request("GET", f"/api/v1/sessions/{session_id}/turns/{turn_id}").get("data", {})
+                consecutive_transient = 0
+            except TrueForgeAdapterError as exc:
+                if not self._is_transient_poll_error(exc):
+                    raise
+                consecutive_transient += 1
+                if consecutive_transient > max_transient_retries:
+                    raise
+                remaining = deadline - time.monotonic()
+                backoff = min(0.5 * consecutive_transient, max(0.0, remaining))
+                if backoff <= 0:
+                    break
+                time.sleep(backoff)
+                continue
             status = str(turn.get("state", {}).get("status", ""))
             if status and status != "running":
                 return status
-            time.sleep(1.5)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(1.5, remaining))
         raise TrueForgeAdapterError(f"Timed out after {self.timeout_s}s waiting for TrueForge turn {turn_id}.")
 
     def list_turn_events(self, session_id: str, turn_id: str) -> List[Dict[str, Any]]:
@@ -252,11 +343,16 @@ class TrueForgeAdapter:
         if not approval_token:
             raise TrueForgeAdapterError("Missing Gateway HMAC approval_token.")
 
+        t0 = time.monotonic()
+        req_id, _ = get_correlation_context()
+
         async def _call() -> Dict[str, Any]:
             from mcp import ClientSession
             from mcp.client.sse import sse_client
 
             headers = {"Authorization": f"Bearer {actions_token}"}
+            if req_id:
+                headers["X-Request-ID"] = req_id
             async with sse_client(self.actions_mcp_url, headers=headers) as (read_stream, write_stream):
                 async with ClientSession(read_stream, write_stream) as sess:
                     await sess.initialize()
@@ -277,8 +373,43 @@ class TrueForgeAdapter:
                     return json.loads(txt)
 
         try:
-            return asyncio.run(_call())
+            out = asyncio.run(_call())
+            dur = (time.monotonic() - t0) * 1000.0
+            st = str(out.get("status", "unknown"))
+            if self.metrics is not None:
+                self.metrics.record_mcp_request("actions-mcp", "success" if st == "simulated_applied" else "failure")
+                self.metrics.record_actions_execution(st if st in ("simulated_applied", "rejected") else "error")
+                if st != "simulated_applied":
+                    self.metrics.record_mcp_tool_failure("actions-mcp", "apply_fix")
+                self.metrics.observe_latency("actions_mcp_execute", dur)
+            log_event(
+                _tf_logger,
+                logging.INFO,
+                "actions_mcp.execute.completed",
+                incident_id=proposal.incident_id,
+                proposal_id=proposal.proposal_id,
+                operation_id=out.get("operation_id"),
+                outcome=st,
+                duration_ms=dur,
+            )
+            return out
         except Exception as exc:
+            dur = (time.monotonic() - t0) * 1000.0
+            if self.metrics is not None:
+                self.metrics.record_mcp_request("actions-mcp", "failure")
+                self.metrics.record_actions_execution("error")
+                self.metrics.record_mcp_tool_failure("actions-mcp", "apply_fix")
+                self.metrics.observe_latency("actions_mcp_execute", dur)
+            log_event(
+                _tf_logger,
+                logging.ERROR,
+                "actions_mcp.execute.failed",
+                incident_id=proposal.incident_id,
+                proposal_id=proposal.proposal_id,
+                outcome="error",
+                duration_ms=dur,
+                error=str(exc),
+            )
             raise TrueForgeAdapterError(f"Actions MCP apply_fix failed: {exc}") from exc
 
     def run_verification_followup_turn(
@@ -294,6 +425,7 @@ class TrueForgeAdapter:
             f"Call verify_fix(incident_id='{incident_id}', operation_id='{operation_id}') on incident-intel "
             f"and produce the concise final incident resolution report."
         )
+        t0 = time.monotonic()
         try:
             turn_res = self._request(
                 "POST",
@@ -306,32 +438,60 @@ class TrueForgeAdapter:
             )
             turn_id = str(turn_res.get("data", {}).get("id", ""))
             if not turn_id:
-                return TrueForgeVerificationResult(
+                res = TrueForgeVerificationResult(
                     outcome=VerificationOutcome.VERIFICATION_ERROR,
                     turn_id="",
                     turn_status="error",
                     error="TrueForge follow-up turn creation returned no turn id.",
                 )
+                log_event(_tf_logger, logging.ERROR, "trueforge.verification.failed", incident_id=incident_id, operation_id=operation_id, outcome=res.outcome.value, duration_ms=(time.monotonic() - t0) * 1000.0, error=res.error)
+                return res
             status = self._poll_turn_until_settled(session_id, turn_id)
             events = self.list_turn_events(session_id, turn_id)
         except TrueForgeAdapterError as exc:
-            return TrueForgeVerificationResult(
+            dur = (time.monotonic() - t0) * 1000.0
+            if self.metrics is not None:
+                err_s = str(exc)
+                if self._is_rate_limit_error(err_s):
+                    self.metrics.record_gemini_rate_limit()
+                    self.metrics.record_trueforge_turn("rate_limited")
+                elif self._is_timeout_error(err_s):
+                    self.metrics.record_trueforge_turn("timeout")
+                else:
+                    self.metrics.record_trueforge_turn("failure")
+                self.metrics.observe_latency("trueforge_verification", dur)
+            res = TrueForgeVerificationResult(
                 outcome=VerificationOutcome.VERIFICATION_ERROR,
                 turn_id="",
                 turn_status="error",
                 error=str(exc),
             )
+            log_event(_tf_logger, logging.ERROR, "trueforge.verification.failed", incident_id=incident_id, operation_id=operation_id, outcome=res.outcome.value, duration_ms=dur, error=res.error)
+            return res
 
         executed_tools = self._extract_tool_names(events)
         if status == "error":
-            return TrueForgeVerificationResult(
+            res = TrueForgeVerificationResult(
                 outcome=VerificationOutcome.VERIFICATION_ERROR,
                 turn_id=turn_id,
                 turn_status=status,
                 executed_tools=executed_tools,
                 error=f"TrueForge verification follow-up turn {turn_id} ended with status='error'.",
             )
-        return self._extract_verify_fix_result(events, turn_id, status, executed_tools)
+            log_event(_tf_logger, logging.ERROR, "trueforge.verification.failed", incident_id=incident_id, operation_id=operation_id, outcome=res.outcome.value, duration_ms=(time.monotonic() - t0) * 1000.0, error=res.error)
+            return res
+        res = self._extract_verify_fix_result(events, turn_id, status, executed_tools)
+        log_event(
+            _tf_logger,
+            logging.INFO if res.outcome == VerificationOutcome.VERIFIED_RECOVERED else logging.WARNING,
+            "trueforge.verification.completed",
+            incident_id=incident_id,
+            operation_id=operation_id,
+            outcome=res.outcome.value,
+            duration_ms=(time.monotonic() - t0) * 1000.0,
+            error=res.error,
+        )
+        return res
 
     @staticmethod
     def _extract_verify_fix_result(

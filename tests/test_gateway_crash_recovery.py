@@ -316,7 +316,7 @@ class TestGatewayCrashRecovery(unittest.TestCase):
             conn.close()
 
             store = SQLiteGatewayStore(db_path)
-            self.assertEqual(store.get_schema_version(), 2)
+            self.assertEqual(store.get_schema_version(), SQLiteGatewayStore.LATEST_VERSION)
             rows = store.load_all_incidents()
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["incident_id"], "IR-MIG")

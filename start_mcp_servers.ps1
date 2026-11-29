@@ -36,15 +36,18 @@ Remove-Item Env:AEGIS_OPERATOR_USERNAME, Env:AEGIS_OPERATOR_PASSWORD, Env:AEGIS_
 
 
 if (-not $Stop -and -not $Status) {
+    $evidenceToken = [System.Environment]::GetEnvironmentVariable("EVIDENCE_MCP_TOKEN", "Process")
     $actionsToken = [System.Environment]::GetEnvironmentVariable("ACTIONS_MCP_TOKEN", "Process")
     $intelToken = [System.Environment]::GetEnvironmentVariable("INTEL_MCP_TOKEN", "Process")
+    $placeholderEvidence = "your_evidence_mcp_token_here"
     $placeholderActions = "your_actions_mcp_token_here"
     $placeholderIntel = "your_intel_mcp_token_here"
 
-    if ([string]::IsNullOrWhiteSpace($actionsToken) -or $actionsToken -eq $placeholderActions -or
+    if ([string]::IsNullOrWhiteSpace($evidenceToken) -or $evidenceToken -eq $placeholderEvidence -or
+        [string]::IsNullOrWhiteSpace($actionsToken) -or $actionsToken -eq $placeholderActions -or
         [string]::IsNullOrWhiteSpace($intelToken) -or $intelToken -eq $placeholderIntel) {
         Write-Host "`n[SECURITY ERROR] Cannot start MCP servers:" -ForegroundColor Red
-        Write-Host "  ACTIONS_MCP_TOKEN or INTEL_MCP_TOKEN is unset, empty, or still set to the placeholder in .env.example." -ForegroundColor Red
+        Write-Host "  EVIDENCE_MCP_TOKEN, ACTIONS_MCP_TOKEN, or INTEL_MCP_TOKEN is unset, empty, or still set to the placeholder in .env.example." -ForegroundColor Red
         Write-Host "  Please set genuine secret tokens in your .env file or environment before starting servers.`n" -ForegroundColor Yellow
         exit 1
     }
@@ -115,9 +118,29 @@ if (-not (Test-Path $LogsDir)) {
     New-Item -ItemType Directory -Path $LogsDir -Force | Out-Null
 }
 
+$savedEvidence = $env:EVIDENCE_MCP_TOKEN
+$savedActions = $env:ACTIONS_MCP_TOKEN
+$savedIntel = $env:INTEL_MCP_TOKEN
+$savedApproval = $env:APPROVAL_SIGNING_SECRET
+
+# Launch each MCP server with only the credentials it actually requires
+Remove-Item Env:ACTIONS_MCP_TOKEN, Env:INTEL_MCP_TOKEN, Env:APPROVAL_SIGNING_SECRET -ErrorAction SilentlyContinue
+$env:EVIDENCE_MCP_TOKEN = $savedEvidence
 Start-Process -FilePath "python" -ArgumentList @("evidence_mcp_server.py", "sse", "8791") -WorkingDirectory $RootDir -WindowStyle Hidden -RedirectStandardOutput (Join-Path $LogsDir "evidence_mcp.out.log") -RedirectStandardError (Join-Path $LogsDir "evidence_mcp.err.log")
+
+Remove-Item Env:EVIDENCE_MCP_TOKEN, Env:INTEL_MCP_TOKEN -ErrorAction SilentlyContinue
+$env:ACTIONS_MCP_TOKEN = $savedActions
+$env:APPROVAL_SIGNING_SECRET = $savedApproval
 Start-Process -FilePath "python" -ArgumentList @("apply_fix_server.py", "sse", "8792") -WorkingDirectory $RootDir -WindowStyle Hidden -RedirectStandardOutput (Join-Path $LogsDir "actions_mcp.out.log") -RedirectStandardError (Join-Path $LogsDir "actions_mcp.err.log")
+
+Remove-Item Env:EVIDENCE_MCP_TOKEN, Env:ACTIONS_MCP_TOKEN, Env:APPROVAL_SIGNING_SECRET -ErrorAction SilentlyContinue
+$env:INTEL_MCP_TOKEN = $savedIntel
 Start-Process -FilePath "python" -ArgumentList @("incident_intel_server.py", "sse", "8793") -WorkingDirectory $RootDir -WindowStyle Hidden -RedirectStandardOutput (Join-Path $LogsDir "intel_mcp.out.log") -RedirectStandardError (Join-Path $LogsDir "intel_mcp.err.log")
+
+$env:EVIDENCE_MCP_TOKEN = $savedEvidence
+$env:ACTIONS_MCP_TOKEN = $savedActions
+$env:INTEL_MCP_TOKEN = $savedIntel
+$env:APPROVAL_SIGNING_SECRET = $savedApproval
 
 Start-Sleep -Seconds 3
 

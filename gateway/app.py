@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import socket
 import sqlite3
@@ -20,6 +21,7 @@ import sys
 import threading
 import time
 import urllib.request
+import uuid
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -35,6 +37,7 @@ from sse_starlette.sse import EventSourceResponse
 from cost_intelligence import CostTracker
 from gateway.services import (
     DependencyHealthService,
+    OperationalMetrics,
     TopologyProvider,
     TrueForgeAdapter,
     TrueForgeAdapterError,
@@ -42,9 +45,22 @@ from gateway.services import (
     VerificationOutcome,
 )
 from gateway.services.trueforge_adapter import TrueForgePausedProposal
+from security.audit_integrity import AuditIntegrityError
 from security.transport_policy import validate_transport_config
 from security.operator_auth import Operator, OperatorAuth, require_operator, require_operator_csrf
+from security.structured_logging import (
+    get_correlation_context,
+    get_structured_logger,
+    log_event,
+    reset_correlation_context,
+    run_with_current_context,
+    sanitize_log_text,
+    set_correlation_context,
+    validate_or_generate_request_id,
+)
 from storage.gateway_store import GatewayStateStoreProtocol, GatewayStoreError, SQLiteGatewayStore
+
+_gw_logger = get_structured_logger("gateway", "aegis.gateway")
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
@@ -184,6 +200,10 @@ class ApprovalDecisionRequest(BaseModel):
     reason: str = ""
 
 
+class LedgerRecoveryError(RuntimeError):
+    """Raised when startup or reconciliation fails to read/decrypt Actions MCP ledgers."""
+
+
 class GatewayController:
     """Manages active orchestrator sessions, durable approval state, and live SSE event emission."""
 
@@ -200,6 +220,7 @@ class GatewayController:
         self.reconciliation_required: Dict[str, bool] = {}
         self.active_incident_id: Optional[str] = None
         self.cost_tracker = CostTracker()
+        self.metrics = OperationalMetrics()
         self.topology_provider = TopologyProvider(
             nodes=INFRASTRUCTURE_NODES,
             edges=INFRASTRUCTURE_EDGES,
@@ -209,12 +230,62 @@ class GatewayController:
         self.health_service = DependencyHealthService(
             tcp_checker=_check_tcp,
             trueforge_checker=_check_trueforge_status,
+            db_paths_provider=self._get_db_paths,
+            metrics=self.metrics,
         )
 
         self._approval_gates: Dict[str, Dict[str, Any]] = {}
         self._reconcile_on_startup()
 
-    def _persist_incident(self, st: IncidentState) -> None:
+    @staticmethod
+    def _resolve_consumed_approvals_db_path(fixes_log: Optional[Path] = None) -> Path:
+        appr_env = os.environ.get("APPROVAL_STORE_PATH", "").strip()
+        if appr_env:
+            return Path(appr_env).resolve()
+        legacy_env = os.environ.get("AEGIS_CONSUMED_APPROVALS_DB", "").strip()
+        if legacy_env:
+            return Path(legacy_env).resolve()
+        if os.environ.get("APPLIED_FIXES_PATH", "").strip():
+            log_path = fixes_log if fixes_log is not None else get_fixes_log_path()
+            return log_path.with_suffix(".approvals.db")
+        return ROOT_DIR / "consumed_approvals.db"
+
+    def _get_db_paths(self) -> Dict[str, Optional[Path]]:
+        gw_path = getattr(self.store, "db_path", None)
+        fixes_log = get_fixes_log_path()
+        appr_path = self._resolve_consumed_approvals_db_path(fixes_log)
+        auth_env = os.environ.get("AEGIS_AUTH_DB_PATH", "").strip()
+        auth_path = Path(auth_env).resolve() if auth_env else (ROOT_DIR / "data" / "auth" / "operator_auth.sqlite3")
+        return {"gateway_db": gw_path, "approvals_db": appr_path, "auth_db": auth_path}
+
+    def _record_timeline(
+        self,
+        incident_id: str,
+        event_type: str,
+        *,
+        event_id: Optional[str] = None,
+        approval_id: Optional[str] = None,
+        proposal_id: Optional[str] = None,
+        operation_id: Optional[str] = None,
+        outcome: Optional[str] = None,
+        details: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        req_id, _ = get_correlation_context()
+        ev_id = event_id or f"{incident_id}:{event_type}:{uuid.uuid4().hex[:12]}"
+        self.store.append_timeline_event(
+            event_id=ev_id,
+            incident_id=incident_id,
+            event_type=event_type,
+            timestamp=datetime.now(timezone.utc).isoformat(),
+            request_id=req_id,
+            approval_id=approval_id,
+            proposal_id=proposal_id,
+            operation_id=operation_id,
+            outcome=outcome,
+            details=details or {},
+        )
+
+    def _build_incident_kwargs(self, st: IncidentState) -> Dict[str, Any]:
         inc_id = st.incident_id
         now = datetime.now(timezone.utc).isoformat()
         created = self.created_at_by_incident.get(inc_id, now)
@@ -239,21 +310,38 @@ class GatewayController:
             vd["verdict"] = st.verification_result.verdict.value
             vd["details"] = sanitize_evidence_text(str(vd.get("details") or ""))
             ver_json = json.dumps(vd)
-        self.store.save_incident(
-            incident_id=inc_id,
-            scenario=self.scenario_by_incident.get(inc_id, ""),
-            status=st.status.value,
-            alert_json=json.dumps(alert_d),
-            proposal_json=prop_json,
-            execution_json=exec_json,
-            verification_json=ver_json,
-            reconciliation_required=self.reconciliation_required.get(inc_id, False),
-            created_at=created,
-            updated_at=updated,
-        )
+        return {
+            "incident_id": inc_id,
+            "scenario": self.scenario_by_incident.get(inc_id, ""),
+            "status": st.status.value,
+            "alert_json": json.dumps(alert_d),
+            "proposal_json": prop_json,
+            "execution_json": exec_json,
+            "verification_json": ver_json,
+            "reconciliation_required": self.reconciliation_required.get(inc_id, False),
+            "created_at": created,
+            "updated_at": updated,
+        }
 
-    @staticmethod
-    def _load_actions_ledgers() -> tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]], set[str], set[str]]:
+    def _persist_incident(
+        self,
+        st: IncidentState,
+        audit_events: Optional[List[tuple[str, Dict[str, Any]]]] = None,
+    ) -> None:
+        kwargs = self._build_incident_kwargs(st)
+        self.store.save_incident(**kwargs, audit_events=audit_events)
+
+    def _persist_incident_and_approval(
+        self,
+        st: IncidentState,
+        approval: Dict[str, Any],
+        audit_events: Optional[List[tuple[str, Dict[str, Any]]]] = None,
+    ) -> None:
+        kwargs = self._build_incident_kwargs(st)
+        self.store.save_incident_and_approval(kwargs, approval, audit_events=audit_events)
+
+    @classmethod
+    def _load_actions_ledgers(cls) -> tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]], set[str], set[str]]:
         by_appr: Dict[str, Dict[str, Any]] = {}
         by_prop: Dict[str, Dict[str, Any]] = {}
         fixes_log = get_fixes_log_path()
@@ -264,18 +352,13 @@ class GatewayController:
                         by_appr[str(rec["approval_id"])] = rec
                     if rec.get("proposal_id"):
                         by_prop[str(rec["proposal_id"])] = rec
-            except Exception:
-                pass
+            except Exception as exc:
+                log_event(_gw_logger, logging.ERROR, "recovery.ledger_load_failed", outcome="error", error=type(exc).__name__)
+                raise LedgerRecoveryError(f"Failed loading applied_fixes ledger: {type(exc).__name__}") from exc
 
         consumed_apprs: set[str] = set()
         consumed_props: set[str] = set()
-        appr_db_env = os.environ.get("APPROVAL_STORE_PATH", "").strip()
-        if appr_db_env:
-            appr_db_path = Path(appr_db_env).resolve()
-        elif os.environ.get("APPLIED_FIXES_PATH", "").strip():
-            appr_db_path = fixes_log.with_suffix(".approvals.db")
-        else:
-            appr_db_path = ROOT_DIR / "consumed_approvals.db"
+        appr_db_path = cls._resolve_consumed_approvals_db_path(fixes_log)
 
         if appr_db_path.exists():
             try:
@@ -289,8 +372,9 @@ class GatewayController:
                             consumed_props.add(str(p_id))
                 finally:
                     conn.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                log_event(_gw_logger, logging.ERROR, "recovery.approvals_db_failed", outcome="error", error=type(exc).__name__)
+                raise LedgerRecoveryError(f"Failed reading consumed_approvals store: {type(exc).__name__}") from exc
         return by_appr, by_prop, consumed_apprs, consumed_props
 
     def _reconcile_on_startup(self) -> None:
@@ -440,6 +524,10 @@ class GatewayController:
                 "status": "investigating",
             },
         )
+        log_event(_gw_logger, logging.INFO, "incident.created", incident_id=incident_id, outcome="created", scenario=scenario)
+        self._record_timeline(incident_id, "incident.created", outcome="created", details={"scenario": scenario})
+        log_event(_gw_logger, logging.INFO, "investigation.started", incident_id=incident_id, outcome="started", execution_mode=get_execution_mode())
+        self._record_timeline(incident_id, "investigation.started", outcome="started", details={"execution_mode": get_execution_mode()})
 
         def approval_cb(proposal: RemediationProposal, st: IncidentState):
             apr_id = f"APR-{st.incident_id}-{proposal.action_id}"
@@ -460,9 +548,26 @@ class GatewayController:
                     "created_at": datetime.now(timezone.utc).isoformat(),
                     "evidence_summary": [e.description for e in st.all_evidence[:4]],
                 }
-                self.store.upsert_approval(self.approvals[apr_id])
-                self._persist_incident(st)
+                self._persist_incident_and_approval(
+                    st,
+                    self.approvals[apr_id],
+                    audit_events=[
+                        (
+                            "approval.requested",
+                            {"approval_id": apr_id, "proposal_id": proposal.action_id, "action": proposal.action, "target": proposal.target},
+                        )
+                    ],
+                )
             self._emit("evidence.collected", {"incident_id": st.incident_id, "count": len(st.all_evidence)})
+            log_event(_gw_logger, logging.INFO, "evidence.collection.completed", incident_id=st.incident_id, outcome="completed", count=len(st.all_evidence))
+            self._record_timeline(
+                st.incident_id,
+                "evidence.collection.completed",
+                event_id=f"{st.incident_id}:evidence.collection.completed:{proposal.action_id}",
+                proposal_id=proposal.action_id,
+                outcome="completed",
+                details={"count": len(st.all_evidence)},
+            )
             self._emit(
                 "analysis.completed",
                 {
@@ -470,6 +575,15 @@ class GatewayController:
                     "leading_cause": st.selected_root_cause.label if st.selected_root_cause else None,
                     "confidence": st.confidence,
                 },
+            )
+            log_event(_gw_logger, logging.INFO, "analysis.completed", incident_id=st.incident_id, outcome="completed")
+            self._record_timeline(
+                st.incident_id,
+                "analysis.completed",
+                event_id=f"{st.incident_id}:analysis.completed:{proposal.action_id}",
+                proposal_id=proposal.action_id,
+                outcome="completed",
+                details={"leading_cause": st.selected_root_cause.label if st.selected_root_cause else None},
             )
             self._emit(
                 "remediation.proposed",
@@ -481,6 +595,15 @@ class GatewayController:
                     "validation_status": st.sandbox_results.status if st.sandbox_results else "unknown",
                 },
             )
+            log_event(_gw_logger, logging.INFO, "remediation.proposed", incident_id=st.incident_id, proposal_id=proposal.action_id, outcome="proposed")
+            self._record_timeline(
+                st.incident_id,
+                "remediation.proposed",
+                event_id=f"{st.incident_id}:remediation.proposed:{proposal.action_id}",
+                proposal_id=proposal.action_id,
+                outcome="proposed",
+                details={"action": proposal.action, "target": proposal.target},
+            )
             self._emit(
                 "approval.requested",
                 {
@@ -491,6 +614,16 @@ class GatewayController:
                     "target": proposal.target,
                     "status": "pending",
                 },
+            )
+            log_event(_gw_logger, logging.INFO, "approval.requested", incident_id=st.incident_id, approval_id=apr_id, proposal_id=proposal.action_id, outcome="pending")
+            self._record_timeline(
+                st.incident_id,
+                "approval.requested",
+                event_id=f"{st.incident_id}:approval.requested:{apr_id}",
+                approval_id=apr_id,
+                proposal_id=proposal.action_id,
+                outcome="pending",
+                details={"action": proposal.action, "target": proposal.target},
             )
             ready_ev.set()
             if not dec_ev.wait(timeout=600):
@@ -514,7 +647,21 @@ class GatewayController:
                 with self._lock:
                     self.sessions[final_st.incident_id] = final_st
                     self._update_timestamp(final_st.incident_id)
-                    self._persist_incident(final_st)
+                    final_audit: List[tuple[str, Dict[str, Any]]] = []
+                    op_id_final = final_st.execution_result.operation_id if final_st.execution_result else None
+                    prop_id_final = final_st.proposed_remediation.action_id if final_st.proposed_remediation else None
+                    if final_st.verification_result:
+                        final_audit.append(
+                            (
+                                "verification.result",
+                                {"operation_id": op_id_final, "verdict": final_st.verification_result.verdict.value},
+                            )
+                        )
+                    if final_st.status == IncidentStatus.CLOSED:
+                        final_audit.append(("incident.resolved", {"proposal_id": prop_id_final, "operation_id": op_id_final}))
+                    elif final_st.status in (IncidentStatus.ESCALATED, IncidentStatus.NOT_RECOVERED):
+                        final_audit.append(("incident.escalated", {"proposal_id": prop_id_final, "operation_id": op_id_final, "status": final_st.status.value}))
+                    self._persist_incident(final_st, audit_events=final_audit or None)
                 status_str, phase_str = _map_status_and_phase(final_st.status)
                 if final_st.verification_result:
                     ev_name = (
@@ -531,6 +678,32 @@ class GatewayController:
                             "threshold": final_st.verification_result.threshold,
                         },
                     )
+                    self._record_timeline(
+                        final_st.incident_id,
+                        ev_name,
+                        event_id=f"{final_st.incident_id}:{ev_name}:{op_id_final or prop_id_final or 'stdio'}",
+                        proposal_id=prop_id_final,
+                        operation_id=op_id_final,
+                        outcome=final_st.verification_result.verdict.value,
+                    )
+                if final_st.status == IncidentStatus.CLOSED:
+                    self._record_timeline(
+                        final_st.incident_id,
+                        "incident.resolved",
+                        event_id=f"{final_st.incident_id}:incident.resolved:{op_id_final or prop_id_final or 'stdio'}",
+                        proposal_id=prop_id_final,
+                        operation_id=op_id_final,
+                        outcome="resolved",
+                    )
+                elif final_st.status in (IncidentStatus.ESCALATED, IncidentStatus.NOT_RECOVERED):
+                    self._record_timeline(
+                        final_st.incident_id,
+                        "incident.escalated",
+                        event_id=f"{final_st.incident_id}:incident.escalated:{op_id_final or prop_id_final or 'stdio'}",
+                        proposal_id=prop_id_final,
+                        operation_id=op_id_final,
+                        outcome=final_st.status.value,
+                    )
                 self._emit(
                     "incident.updated",
                     {
@@ -545,14 +718,20 @@ class GatewayController:
                     if incident_id in self.sessions:
                         self.sessions[incident_id].status = IncidentStatus.ESCALATED
                         self._update_timestamp(incident_id)
-                self._emit("incident.updated", {"incident_id": incident_id, "status": "escalated", "error": str(exc)})
+                        self._persist_incident(
+                            self.sessions[incident_id],
+                            audit_events=[("incident.escalated", {"reason": str(exc)})],
+                        )
+                self._record_timeline(incident_id, "incident.escalated", outcome="error", details={"reason": str(exc)})
+                self._emit("incident.updated", {"incident_id": incident_id, "status": "escalated", "error": sanitize_log_text(exc)})
+                log_event(_gw_logger, logging.ERROR, "incident.escalated", incident_id=incident_id, outcome="error", error=str(exc))
             finally:
                 ready_ev.set()
                 done_ev.set()
 
         def worker_trueforge():
             try:
-                adapter = TrueForgeAdapter()
+                adapter = TrueForgeAdapter(metrics=self.metrics)
                 st = IncidentState(
                     incident_id=incident_id,
                     alert=alert,
@@ -611,9 +790,33 @@ class GatewayController:
                         "executed_tools": paused.executed_tools,
                         "created_at": datetime.now(timezone.utc).isoformat(),
                     }
-                    self.store.upsert_approval(self.approvals[apr_id])
-                    self._persist_incident(st)
+                    self._persist_incident_and_approval(
+                        st,
+                        self.approvals[apr_id],
+                        audit_events=[
+                            (
+                                "approval.requested",
+                                {"approval_id": apr_id, "proposal_id": proposal.action_id, "action": proposal.action, "target": proposal.target, "mode": "trueforge"},
+                            )
+                        ],
+                    )
 
+                self._record_timeline(
+                    st.incident_id,
+                    "evidence.collection.completed",
+                    event_id=f"{st.incident_id}:evidence.collection.completed:{proposal.action_id}",
+                    proposal_id=proposal.action_id,
+                    outcome="completed",
+                    details={"count": len(paused.executed_tools), "execution_mode": "trueforge"},
+                )
+                self._record_timeline(
+                    st.incident_id,
+                    "analysis.completed",
+                    event_id=f"{st.incident_id}:analysis.completed:{proposal.action_id}",
+                    proposal_id=proposal.action_id,
+                    outcome="completed",
+                    details={"execution_mode": "trueforge"},
+                )
                 self._emit(
                     "remediation.proposed",
                     {
@@ -623,6 +826,14 @@ class GatewayController:
                         "target": proposal.target,
                         "execution_mode": "trueforge",
                     },
+                )
+                self._record_timeline(
+                    st.incident_id,
+                    "remediation.proposed",
+                    event_id=f"{st.incident_id}:remediation.proposed:{proposal.action_id}",
+                    proposal_id=proposal.action_id,
+                    outcome="proposed",
+                    details={"action": proposal.action, "target": proposal.target, "execution_mode": "trueforge"},
                 )
                 self._emit(
                     "approval.requested",
@@ -636,6 +847,15 @@ class GatewayController:
                         "execution_mode": "trueforge",
                     },
                 )
+                self._record_timeline(
+                    st.incident_id,
+                    "approval.requested",
+                    event_id=f"{st.incident_id}:approval.requested:{apr_id}",
+                    approval_id=apr_id,
+                    proposal_id=proposal.action_id,
+                    outcome="pending",
+                    details={"action": proposal.action, "target": proposal.target, "execution_mode": "trueforge"},
+                )
                 ready_ev.set()
 
                 if not dec_ev.wait(timeout=600):
@@ -646,7 +866,18 @@ class GatewayController:
                     with self._lock:
                         st.status = IncidentStatus.ESCALATED
                         self._update_timestamp(st.incident_id)
-                        self._persist_incident(st)
+                        self._persist_incident(
+                            st,
+                            audit_events=[("incident.escalated", {"approval_id": apr_id, "proposal_id": proposal.action_id, "reason": "approval_timeout"})],
+                        )
+                    self._record_timeline(
+                        st.incident_id,
+                        "incident.escalated",
+                        event_id=f"{st.incident_id}:incident.escalated:timeout:{apr_id}",
+                        approval_id=apr_id,
+                        proposal_id=proposal.action_id,
+                        outcome="timeout",
+                    )
                     return
 
                 with self._lock:
@@ -668,15 +899,24 @@ class GatewayController:
                     if incident_id in self.sessions:
                         self.sessions[incident_id].status = IncidentStatus.ESCALATED
                         self._update_timestamp(incident_id)
-                        self._persist_incident(self.sessions[incident_id])
-                self._emit("incident.updated", {"incident_id": incident_id, "status": "escalated", "error": str(exc)})
+                        self._persist_incident(
+                            self.sessions[incident_id],
+                            audit_events=[("incident.escalated", {"reason": str(exc)})],
+                        )
+                self._record_timeline(incident_id, "incident.escalated", outcome="error", details={"reason": str(exc)})
+                self._emit("incident.updated", {"incident_id": incident_id, "status": "escalated", "error": sanitize_log_text(exc)})
+                log_event(_gw_logger, logging.ERROR, "incident.escalated", incident_id=incident_id, outcome="error", error=str(exc))
             finally:
                 ready_ev.set()
                 done_ev.set()
 
         exec_mode = get_execution_mode()
         target_fn = worker_trueforge if exec_mode == "trueforge" else worker
-        t = threading.Thread(target=target_fn, daemon=True, name=f"GatewayOrch-{exec_mode}-{incident_id}")
+        t = threading.Thread(
+            target=run_with_current_context(target_fn),
+            daemon=True,
+            name=f"GatewayOrch-{exec_mode}-{incident_id}",
+        )
         gate["worker"] = t
         t.start()
         ready_ev.wait(timeout=30.0 if exec_mode == "trueforge" else 10.0)
@@ -713,7 +953,18 @@ class GatewayController:
                 )
                 st.status = IncidentStatus.ESCALATED
                 self._update_timestamp(st.incident_id)
-                self._persist_incident(st)
+                self._persist_incident(
+                    st,
+                    audit_events=[("incident.escalated", {"approval_id": apr_id, "proposal_id": proposal.action_id, "reason": "rejected"})],
+                )
+            self._record_timeline(
+                st.incident_id,
+                "incident.escalated",
+                event_id=f"{st.incident_id}:incident.escalated:{apr_id}",
+                approval_id=apr_id,
+                proposal_id=proposal.action_id,
+                outcome="rejected",
+            )
             self._emit("incident.updated", {"incident_id": st.incident_id, "status": "escalated", "raw_status": st.status.value})
             return
 
@@ -769,7 +1020,18 @@ class GatewayController:
                 st.status = IncidentStatus.ESCALATED
                 self.reconciliation_required[st.incident_id] = True
                 self._update_timestamp(st.incident_id)
-                self._persist_incident(st)
+                self._persist_incident(
+                    st,
+                    audit_events=[("incident.escalated", {"approval_id": apr_id, "proposal_id": proposal.action_id, "reason": "actions_mcp_ambiguous_or_failed"})],
+                )
+            self._record_timeline(
+                st.incident_id,
+                "incident.escalated",
+                event_id=f"{st.incident_id}:incident.escalated:mcp:{apr_id}",
+                approval_id=apr_id,
+                proposal_id=proposal.action_id,
+                outcome="ambiguous_or_failed",
+            )
             self._emit(
                 "incident.updated",
                 {
@@ -804,7 +1066,18 @@ class GatewayController:
                 )
                 st.status = IncidentStatus.ESCALATED
                 self._update_timestamp(st.incident_id)
-                self._persist_incident(st)
+                self._persist_incident(
+                    st,
+                    audit_events=[("incident.escalated", {"approval_id": apr_id, "proposal_id": proposal.action_id, "reason": "rejected"})],
+                )
+            self._record_timeline(
+                st.incident_id,
+                "incident.escalated",
+                event_id=f"{st.incident_id}:incident.escalated:{apr_id}",
+                approval_id=apr_id,
+                proposal_id=proposal.action_id,
+                outcome="rejected",
+            )
             self._emit("incident.updated", {"incident_id": st.incident_id, "status": "escalated", "raw_status": st.status.value})
             return
 
@@ -833,7 +1106,15 @@ class GatewayController:
             )
             self.reconciliation_required[st.incident_id] = True
             self._update_timestamp(st.incident_id)
-            self._persist_incident(st)
+            self._persist_incident(
+                st,
+                audit_events=[
+                    (
+                        "remediation.executed",
+                        {"approval_id": apr_id, "proposal_id": proposal.action_id, "operation_id": op_id, "status": "simulated_applied"},
+                    )
+                ],
+            )
 
         try:
             adapter.submit_tool_approval(
@@ -853,12 +1134,36 @@ class GatewayController:
                 st.status = IncidentStatus.ESCALATED
                 self.reconciliation_required[st.incident_id] = True
                 self._update_timestamp(st.incident_id)
-                self._persist_incident(st)
+                self._persist_incident(
+                    st,
+                    audit_events=[
+                        ("verification.result", {"operation_id": op_id, "verdict": "verification_failed", "reason": "pause_closure_failed"}),
+                        ("incident.escalated", {"approval_id": apr_id, "proposal_id": proposal.action_id, "operation_id": op_id, "reason": "pause_closure_failed"}),
+                    ],
+                )
             self._emit(
                 "verification.failed",
                 {"incident_id": st.incident_id, "operation_id": op_id, "reconciliation_required": True},
             )
+            self._record_timeline(
+                st.incident_id,
+                "verification.failed",
+                event_id=f"{st.incident_id}:verification.failed:{op_id}",
+                approval_id=apr_id,
+                proposal_id=proposal.action_id,
+                operation_id=op_id,
+                outcome="verification_failed",
+            )
             self._emit("incident.updated", {"incident_id": st.incident_id, "status": "escalated", "raw_status": st.status.value})
+            self._record_timeline(
+                st.incident_id,
+                "incident.escalated",
+                event_id=f"{st.incident_id}:incident.escalated:{op_id}",
+                approval_id=apr_id,
+                proposal_id=proposal.action_id,
+                operation_id=op_id,
+                outcome="escalated",
+            )
             return
 
         v_res = adapter.run_verification_followup_turn(paused.session_id, st.incident_id, op_id)
@@ -887,7 +1192,13 @@ class GatewayController:
                 st.status = IncidentStatus.CLOSED
                 self.reconciliation_required[st.incident_id] = False
                 self._update_timestamp(st.incident_id)
-                self._persist_incident(st)
+                self._persist_incident(
+                    st,
+                    audit_events=[
+                        ("verification.result", {"operation_id": op_id, "verdict": "recovered", "outcome": v_res.outcome.value}),
+                        ("incident.resolved", {"approval_id": apr_id, "proposal_id": proposal_id, "operation_id": op_id}),
+                    ],
+                )
             self._emit(
                 "verification.completed",
                 {
@@ -897,7 +1208,11 @@ class GatewayController:
                     "trueforge_turn_id": v_res.turn_id,
                 },
             )
+            log_event(_gw_logger, logging.INFO, "verification.completed", incident_id=st.incident_id, approval_id=apr_id, proposal_id=proposal_id, operation_id=op_id, outcome="recovered")
+            self._record_timeline(st.incident_id, "verification.completed", event_id=f"{st.incident_id}:verification.completed:{op_id}", approval_id=apr_id, proposal_id=proposal_id, operation_id=op_id, outcome="recovered")
             self._emit("incident.updated", {"incident_id": st.incident_id, "status": "resolved", "raw_status": st.status.value})
+            log_event(_gw_logger, logging.INFO, "incident.resolved", incident_id=st.incident_id, approval_id=apr_id, proposal_id=proposal_id, operation_id=op_id, outcome="resolved")
+            self._record_timeline(st.incident_id, "incident.resolved", event_id=f"{st.incident_id}:incident.resolved:{op_id}", approval_id=apr_id, proposal_id=proposal_id, operation_id=op_id, outcome="resolved")
         elif v_res.outcome == VerificationOutcome.VERIFIED_FAILED:
             verdict_enum = (
                 VerificationVerdict.PARTIALLY_RECOVERED
@@ -916,7 +1231,15 @@ class GatewayController:
                 st.status = IncidentStatus.NOT_RECOVERED
                 self.reconciliation_required[st.incident_id] = False
                 self._update_timestamp(st.incident_id)
-                self._persist_incident(st)
+                self._persist_incident(
+                    st,
+                    audit_events=[
+                        ("verification.result", {"operation_id": op_id, "verdict": verdict_enum.value, "outcome": v_res.outcome.value}),
+                        ("incident.escalated", {"approval_id": apr_id, "proposal_id": proposal_id, "operation_id": op_id, "reason": verdict_enum.value}),
+                    ],
+                )
+            self.metrics.record_verification_failure(verdict_enum.value)
+            self.metrics.record_escalation("verification_failed")
             self._emit(
                 "verification.failed",
                 {
@@ -926,7 +1249,11 @@ class GatewayController:
                     "trueforge_turn_id": v_res.turn_id,
                 },
             )
+            log_event(_gw_logger, logging.WARNING, "verification.failed", incident_id=st.incident_id, approval_id=apr_id, proposal_id=proposal_id, operation_id=op_id, outcome=verdict_enum.value)
+            self._record_timeline(st.incident_id, "verification.failed", event_id=f"{st.incident_id}:verification.failed:{op_id}", approval_id=apr_id, proposal_id=proposal_id, operation_id=op_id, outcome=verdict_enum.value)
             self._emit("incident.updated", {"incident_id": st.incident_id, "status": "escalated", "raw_status": st.status.value})
+            log_event(_gw_logger, logging.WARNING, "incident.escalated", incident_id=st.incident_id, approval_id=apr_id, proposal_id=proposal_id, operation_id=op_id, outcome="not_recovered")
+            self._record_timeline(st.incident_id, "incident.escalated", event_id=f"{st.incident_id}:incident.escalated:{op_id}", approval_id=apr_id, proposal_id=proposal_id, operation_id=op_id, outcome="not_recovered")
         else:
             with self._lock:
                 st.verification_result = VerificationResult(
@@ -943,7 +1270,15 @@ class GatewayController:
                 st.status = IncidentStatus.ESCALATED
                 self.reconciliation_required[st.incident_id] = True
                 self._update_timestamp(st.incident_id)
-                self._persist_incident(st)
+                self._persist_incident(
+                    st,
+                    audit_events=[
+                        ("verification.result", {"operation_id": op_id, "verdict": "verification_failed", "outcome": v_res.outcome.value}),
+                        ("incident.escalated", {"approval_id": apr_id, "proposal_id": proposal_id, "operation_id": op_id, "reason": v_res.outcome.value}),
+                    ],
+                )
+            self.metrics.record_verification_failure("inconclusive" if v_res.outcome == VerificationOutcome.VERIFICATION_INCONCLUSIVE else "error")
+            self.metrics.record_escalation("verification_failed")
             self._emit(
                 "verification.failed",
                 {
@@ -957,7 +1292,9 @@ class GatewayController:
                     "trueforge_turn_id": v_res.turn_id,
                 },
             )
+            self._record_timeline(st.incident_id, "verification.failed", event_id=f"{st.incident_id}:verification.failed:{op_id}", approval_id=apr_id, proposal_id=proposal_id, operation_id=op_id, outcome=v_res.outcome.value)
             self._emit("incident.updated", {"incident_id": st.incident_id, "status": "escalated", "raw_status": st.status.value})
+            self._record_timeline(st.incident_id, "incident.escalated", event_id=f"{st.incident_id}:incident.escalated:{op_id}", approval_id=apr_id, proposal_id=proposal_id, operation_id=op_id, outcome="escalated")
 
     def decide_approval(
         self,
@@ -1010,6 +1347,10 @@ class GatewayController:
                 approver=approver,
                 reason=reason,
                 decided_at=decided_at,
+                audit_event=(
+                    "approval.decided",
+                    {"approval_id": approval_id, "proposal_id": apr["proposal_id"], "decision": new_status, "approver": approver},
+                ),
             )
             if not ok_db:
                 if updated_apr is not None:
@@ -1046,7 +1387,7 @@ class GatewayController:
                     reason=str(st.proposed_remediation.reason or ""),
                     executed_tools=list(apr.get("executed_tools") or []),
                 )
-                adapter = TrueForgeAdapter()
+                adapter = TrueForgeAdapter(metrics=self.metrics)
 
                 def _recovered_worker() -> None:
                     try:
@@ -1063,7 +1404,11 @@ class GatewayController:
                     finally:
                         done_ev.set()
 
-                threading.Thread(target=_recovered_worker, daemon=True, name=f"GatewayRecover-{inc_id}").start()
+                threading.Thread(
+                    target=run_with_current_context(_recovered_worker),
+                    daemon=True,
+                    name=f"GatewayRecover-{inc_id}",
+                ).start()
             else:
                 # Persisted stdio pending approval after Gateway restart: worker thread died, escalate safely
                 done_ev = threading.Event()
@@ -1083,8 +1428,29 @@ class GatewayController:
                 "approver": approver,
             },
         )
+        log_event(
+            _gw_logger,
+            logging.INFO,
+            "approval.decided",
+            incident_id=inc_id,
+            approval_id=approval_id,
+            proposal_id=apr["proposal_id"],
+            outcome=apr["status"],
+            approver=approver,
+        )
+        self._record_timeline(
+            inc_id,
+            "approval.decided",
+            event_id=f"{inc_id}:approval.decided:{approval_id}",
+            approval_id=approval_id,
+            proposal_id=apr["proposal_id"],
+            outcome=apr["status"],
+            details={"approver": approver},
+        )
         if dec_norm == "approve":
             self._emit("remediation.started", {"incident_id": inc_id, "proposal_id": apr["proposal_id"], "execution_mode": "simulated"})
+            log_event(_gw_logger, logging.INFO, "remediation.started", incident_id=inc_id, approval_id=approval_id, proposal_id=apr["proposal_id"], outcome="started")
+            self._record_timeline(inc_id, "remediation.started", event_id=f"{inc_id}:remediation.started:{approval_id}", approval_id=approval_id, proposal_id=apr["proposal_id"], outcome="started")
 
         done_ev.wait(timeout=15.0)
         detail = self.get_incident_detail(inc_id)
@@ -1098,16 +1464,48 @@ class GatewayController:
                     "execution_mode": "simulated",
                 },
             )
+            log_event(
+                _gw_logger,
+                logging.INFO,
+                "remediation.completed",
+                incident_id=inc_id,
+                approval_id=approval_id,
+                proposal_id=apr["proposal_id"],
+                operation_id=detail["execution"].get("operation_id"),
+                outcome=detail["execution"].get("status"),
+            )
+            self._record_timeline(
+                inc_id,
+                "remediation.completed",
+                event_id=f"{inc_id}:remediation.completed:{approval_id}",
+                approval_id=approval_id,
+                proposal_id=apr["proposal_id"],
+                operation_id=detail["execution"].get("operation_id"),
+                outcome=detail["execution"].get("status"),
+            )
         return {"approval": apr, "incident": detail}
 
     def reconcile_incident(self, incident_id: str, operator: str) -> Dict[str, Any]:
         """Authenticated, auditable verification recovery for an already-executed remediation (never calls apply_fix)."""
+        t0 = time.monotonic()
+        log_event(_gw_logger, logging.INFO, "reconciliation.started", incident_id=incident_id, outcome="started", operator=operator)
         with self._lock:
             st = self.sessions.get(incident_id)
             if not st:
                 raise HTTPException(status_code=404, detail=f"Incident '{incident_id}' not found")
+            already_closed = st.status == IncidentStatus.CLOSED and not self.reconciliation_required.get(incident_id, False)
             inc_apprs = [a for a in self.approvals.values() if a["incident_id"] == incident_id]
             apr = inc_apprs[-1] if inc_apprs else None
+
+        if already_closed:
+            history = self.store.load_reconciliations(incident_id)
+            if history:
+                return {
+                    "incident": self.get_incident_detail(incident_id),
+                    "reconciliation": history[-1],
+                    "history": history,
+                    "idempotent_replay": True,
+                }
 
         apr_id = apr["approval_id"] if apr else None
         prop_id = (
@@ -1159,6 +1557,30 @@ class GatewayController:
                 outcome=outcome_label,
                 details={"consumed": is_consumed, "reason": "No operation_id found in Gateway state or applied_fixes.jsonl"},
                 reconciled_at=now_iso,
+                audit_event=(
+                    "reconciliation.recorded",
+                    {"approval_id": apr_id, "proposal_id": prop_id, "operation_id": None, "operator": operator, "outcome": outcome_label},
+                ),
+            )
+            self.metrics.record_reconciliation(False)
+            self.metrics.observe_latency("reconciliation", (time.monotonic() - t0) * 1000.0)
+            log_event(
+                _gw_logger,
+                logging.WARNING,
+                "reconciliation.failed",
+                incident_id=incident_id,
+                approval_id=apr_id,
+                proposal_id=prop_id,
+                outcome=outcome_label,
+                duration_ms=(time.monotonic() - t0) * 1000.0,
+            )
+            self._record_timeline(
+                incident_id,
+                "reconciliation.failed",
+                approval_id=apr_id,
+                proposal_id=prop_id,
+                outcome=outcome_label,
+                details={"consumed": is_consumed},
             )
             return {
                 "incident": self.get_incident_detail(incident_id),
@@ -1168,7 +1590,7 @@ class GatewayController:
 
         tf_session_id = str(apr.get("trueforge_session_id") or "") if apr else ""
         if tf_session_id:
-            v_res = TrueForgeAdapter().run_verification_followup_turn(tf_session_id, incident_id, op_id)
+            v_res = TrueForgeAdapter(metrics=self.metrics).run_verification_followup_turn(tf_session_id, incident_id, op_id)
         else:
             import incident_intel_server
 
@@ -1211,6 +1633,33 @@ class GatewayController:
             outcome=v_res.outcome.value,
             details={"verdict": v_res.verdict, "reasoning": v_res.reasoning, "error": v_res.error},
             reconciled_at=now_iso,
+            audit_event=(
+                "reconciliation.recorded",
+                {"approval_id": apr_id, "proposal_id": prop_id, "operation_id": op_id, "operator": operator, "outcome": v_res.outcome.value},
+            ),
+        )
+        self.metrics.record_reconciliation(v_res.outcome == VerificationOutcome.VERIFIED_RECOVERED)
+        self.metrics.observe_latency("reconciliation", (time.monotonic() - t0) * 1000.0)
+        rec_ev = "reconciliation.completed" if v_res.outcome == VerificationOutcome.VERIFIED_RECOVERED else "reconciliation.failed"
+        log_event(
+            _gw_logger,
+            logging.INFO if v_res.outcome == VerificationOutcome.VERIFIED_RECOVERED else logging.WARNING,
+            rec_ev,
+            incident_id=incident_id,
+            approval_id=apr_id,
+            proposal_id=prop_id,
+            operation_id=op_id,
+            outcome=v_res.outcome.value,
+            duration_ms=(time.monotonic() - t0) * 1000.0,
+            error=v_res.error,
+        )
+        self._record_timeline(
+            incident_id,
+            rec_ev,
+            approval_id=apr_id,
+            proposal_id=prop_id,
+            operation_id=op_id,
+            outcome=v_res.outcome.value,
         )
         return {
             "incident": self.get_incident_detail(incident_id),
@@ -1418,10 +1867,23 @@ class GatewayController:
             if st.verification_result
             else None,
             "historical_references": [st.memory_context] if st.memory_context else [],
-            "timeline": [
-                {"timestamp": t.timestamp, "status": t.status.value, "actor": t.actor, "description": t.event_description}
-                for t in st.timeline
-            ],
+            "timeline": (
+                [
+                    {"timestamp": t.timestamp, "status": t.status.value, "actor": t.actor, "description": t.event_description}
+                    for t in st.timeline
+                ]
+                if st.timeline
+                else [
+                    {
+                        "timestamp": ev["timestamp"],
+                        "status": ev.get("outcome") or ev["event_type"],
+                        "actor": ev.get("request_id") or "gateway",
+                        "description": ev["event_type"],
+                        "event_id": ev["event_id"],
+                    }
+                    for ev in self.store.load_incident_timeline(st.incident_id)
+                ]
+            ),
             "telemetry": get_scenario_telemetry(scen) if scen else [],
             "logs": get_scenario_logs(scen, max_lines=30) if scen else [],
             "report_text": report_text,
@@ -1437,6 +1899,25 @@ class GatewayController:
     def get_health(self) -> Dict[str, Any]:
         return self.health_service.get_health()
 
+    def get_metrics(self) -> Dict[str, Any]:
+        snap = self.metrics.snapshot()
+        snap["durable_summary"] = self.store.get_durable_counts()
+        return snap
+
+    def verify_audit_chain(self) -> Dict[str, Any]:
+        try:
+            return self.store.verify_audit_chain()
+        except AuditIntegrityError as exc:
+            return {"valid": False, "error": str(exc)}
+
+    def get_incident_timeline(self, incident_id: str) -> Dict[str, Any]:
+        items = self.store.load_incident_timeline(incident_id)
+        with self._lock:
+            exists = incident_id in self.sessions or bool(items)
+        if not exists:
+            raise HTTPException(status_code=404, detail=f"Incident '{incident_id}' not found")
+        return {"incident_id": incident_id, "items": items, "count": len(items)}
+
 
 def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
     if os.environ.get("AEGIS_ENV", "development").strip().lower() == "production":
@@ -1449,6 +1930,40 @@ def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
     ctrl = controller or GatewayController()
     app = FastAPI(title="AEGIS Operations Command Center Gateway", version="2.1.0")
     app.state.controller = ctrl
+
+    @app.middleware("http")
+    async def request_correlation_middleware(request: Request, call_next):
+        req_id = validate_or_generate_request_id(request.headers.get("x-request-id"))
+        tokens = set_correlation_context(req_id, req_id)
+        t0 = time.monotonic()
+        log_event(_gw_logger, logging.INFO, "request.received", method=request.method, path=request.url.path)
+        try:
+            response = await call_next(request)
+            response.headers["X-Request-ID"] = req_id
+            log_event(
+                _gw_logger,
+                logging.INFO,
+                "request.completed",
+                outcome=str(response.status_code),
+                duration_ms=(time.monotonic() - t0) * 1000.0,
+                method=request.method,
+                path=request.url.path,
+            )
+            return response
+        except Exception as exc:
+            log_event(
+                _gw_logger,
+                logging.ERROR,
+                "request.failed",
+                outcome="error",
+                duration_ms=(time.monotonic() - t0) * 1000.0,
+                error=str(exc),
+                method=request.method,
+                path=request.url.path,
+            )
+            raise
+        finally:
+            reset_correlation_context(tokens)
     operator_auth = OperatorAuth()
     if os.environ.get("AEGIS_ENV", "development").strip().lower() == "production" and not operator_auth.configured:
         raise RuntimeError("Production gateway startup requires AEGIS_OPERATOR_USERNAME and AEGIS_OPERATOR_PASSWORD.")
@@ -1500,6 +2015,14 @@ def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
     def api_health():
         return ctrl.get_health()
 
+    @app.get("/api/metrics", dependencies=[Depends(require_operator)])
+    def api_metrics():
+        return ctrl.get_metrics()
+
+    @app.get("/api/audit/verify", dependencies=[Depends(require_operator)])
+    def api_audit_verify():
+        return ctrl.verify_audit_chain()
+
     @app.get("/api/topology", dependencies=[Depends(require_operator)])
     def api_topology():
         return ctrl.get_topology()
@@ -1511,6 +2034,10 @@ def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
     @app.get("/api/incidents/{incident_id}", dependencies=[Depends(require_operator)])
     def api_incident_detail(incident_id: str):
         return ctrl.get_incident_detail(incident_id)
+
+    @app.get("/api/incidents/{incident_id}/timeline", dependencies=[Depends(require_operator)])
+    def api_incident_timeline(incident_id: str):
+        return ctrl.get_incident_timeline(incident_id)
 
     @app.post("/api/incidents/trigger", dependencies=[Depends(require_operator_csrf)])
     def api_trigger_incident(req: TriggerRequest):
