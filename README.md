@@ -80,7 +80,7 @@ flowchart TD
 ### Communication & Transport Architecture
 
 - **TrueForge Agent Path**: Connects to three long-running HTTP/SSE MCP servers on loopback ports:
-  - Port 8791: `incident-evidence` (SSE, no auth required)
+  - Port 8791: `incident-evidence` (SSE, requires HTTP header `Authorization: Bearer <EVIDENCE_MCP_TOKEN>`)
   - Port 8792: `incident-actions` (SSE, requires HTTP header `Authorization: Bearer <ACTIONS_MCP_TOKEN>`)
   - Port 8793: `incident-intel` (SSE, requires HTTP header `Authorization: Bearer <INTEL_MCP_TOKEN>`)
 - **Python Pipeline Path**: Spawns its own isolated local `stdio` subprocesses (`python evidence_mcp_server.py stdio` and `python apply_fix_server.py stdio`) via `mcp.client.stdio` as configured in `config/mcp_config.json`. **Bearer tokens do not apply to the Python path's stdio transport** (which trusts local caller execution); instead, the Python path enforces approval via its internal orchestrator callback and client-side gate (`MCPClientManager`).
@@ -260,6 +260,16 @@ For verifiable proof of all claims, raw test runs, and shell captures:
 
 The FastAPI command center now requires a provisioned operator account for all operational API routes. Configure `AEGIS_OPERATOR_USERNAME`, a unique `AEGIS_OPERATOR_PASSWORD` (minimum 14 characters), and a persistent `AEGIS_AUTH_DB_PATH` in your local `.env` before signing in. Sessions use opaque HttpOnly cookies, SQLite-backed revocation, CSRF validation, and login throttling. Only the minimal `GET /api/health/live` liveness probe remains public; detailed health requires an operator session. See [Operator Authentication](docs/OPERATOR_AUTHENTICATION.md) for setup, credential rotation, and deployment requirements.
 
+## Backend Startup, API Reference & Recovery
+
+- **Environment Setup:** Copy [`.env.example`](.env.example) to `.env` and populate all required MCP tokens (`EVIDENCE_MCP_TOKEN`, `ACTIONS_MCP_TOKEN`, `INTEL_MCP_TOKEN`), `APPROVAL_SIGNING_SECRET`, and `AEGIS_OPERATOR_*` credentials.
+- **Starting Services:**
+  - MCP Servers & TrueForge (`127.0.0.1:8790–8793`): run `.\start_all.ps1` (Windows) or `./start_mcp.sh` (Linux/WSL); startup scripts enforce token validation and strip operator credentials from MCP child processes.
+  - FastAPI Gateway (`127.0.0.1:8088`): `python -m uvicorn gateway.app:app --host 127.0.0.1 --port 8088`.
+- **Documentation:**
+  - **[Gateway API Reference](AEGIS_API_REFERENCE.md)**: Complete endpoint inventory, auth/CSRF contract, TrueForge approval-bridge behavior, and frontend follow-up register.
+  - **[Backup & Recovery Runbook](docs/BACKUP_AND_RECOVERY_RUNBOOK.md)**: SQLite online backups, encrypted JSONL verification, staged restore, cutover rollback, and monthly drill checklist.
+
 ) {
     [Environment]::SetEnvironmentVariable($matches[1].Trim(), $matches[2].Trim(), "Process")
   }
@@ -339,4 +349,14 @@ For verifiable proof of all claims, raw test runs, and shell captures:
 ## Operator Authentication (Command Center)
 
 The FastAPI command center now requires a provisioned operator account for all operational API routes. Configure `AEGIS_OPERATOR_USERNAME`, a unique `AEGIS_OPERATOR_PASSWORD` (minimum 14 characters), and a persistent `AEGIS_AUTH_DB_PATH` in your local `.env` before signing in. Sessions use opaque HttpOnly cookies, SQLite-backed revocation, CSRF validation, and login throttling. Only the minimal `GET /api/health/live` liveness probe remains public; detailed health requires an operator session. See [Operator Authentication](docs/OPERATOR_AUTHENTICATION.md) for setup, credential rotation, and deployment requirements.
+
+## Backend Startup, API Reference & Recovery
+
+- **Environment Setup:** Copy [`.env.example`](.env.example) to `.env` and populate all required MCP tokens (`EVIDENCE_MCP_TOKEN`, `ACTIONS_MCP_TOKEN`, `INTEL_MCP_TOKEN`), `APPROVAL_SIGNING_SECRET`, and `AEGIS_OPERATOR_*` credentials.
+- **Starting Services:**
+  - MCP Servers & TrueForge (`127.0.0.1:8790–8793`): run `.\start_all.ps1` (Windows) or `./start_mcp.sh` (Linux/WSL); startup scripts enforce token validation and strip operator credentials from MCP child processes.
+  - FastAPI Gateway (`127.0.0.1:8088`): `python -m uvicorn gateway.app:app --host 127.0.0.1 --port 8088`.
+- **Documentation:**
+  - **[Gateway API Reference](AEGIS_API_REFERENCE.md)**: Complete endpoint inventory, auth/CSRF contract, TrueForge approval-bridge behavior, and frontend follow-up register.
+  - **[Backup & Recovery Runbook](docs/BACKUP_AND_RECOVERY_RUNBOOK.md)**: SQLite online backups, encrypted JSONL verification, staged restore, cutover rollback, and monthly drill checklist.
 

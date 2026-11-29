@@ -13,12 +13,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import socket
+import sqlite3
 import sys
 import threading
 import time
 import urllib.request
+import uuid
+from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -31,24 +35,53 @@ from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
 from cost_intelligence import CostTracker
-from gateway.services import DependencyHealthService, TopologyProvider
+from gateway.services import (
+    DependencyHealthService,
+    OperationalMetrics,
+    TopologyProvider,
+    TrueForgeAdapter,
+    TrueForgeAdapterError,
+    TrueForgeVerificationResult,
+    VerificationOutcome,
+)
+from gateway.services.trueforge_adapter import TrueForgePausedProposal
+from security.audit_integrity import AuditIntegrityError
 from security.transport_policy import validate_transport_config
 from security.operator_auth import Operator, OperatorAuth, require_operator, require_operator_csrf
+from security.structured_logging import (
+    get_correlation_context,
+    get_structured_logger,
+    log_event,
+    reset_correlation_context,
+    run_with_current_context,
+    sanitize_log_text,
+    set_correlation_context,
+    validate_or_generate_request_id,
+)
+from storage.gateway_store import GatewayStateStoreProtocol, GatewayStoreError, SQLiteGatewayStore
+
+_gw_logger = get_structured_logger("gateway", "aegis.gateway")
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from agents.orchestrator import IncidentOrchestrator, load_alert_from_file
-from apply_fix_server import get_fixes_log_path
+from apply_fix_server import get_fixes_log_path, read_jsonl_records
 from gateway.event_bus import EventBus
 from memory.memory_store import MemoryStore
 from state import (
+    AlertDetails,
     ApprovalDecision,
+    HumanApprovalRecord,
     IncidentState,
     IncidentStatus,
+    RemediationExecutionRecord,
     RemediationProposal,
+    VerificationResult,
     VerificationVerdict,
+    issue_approval_token,
+    sanitize_evidence_text,
 )
 from web.server import get_applied_fixes, get_memory_data, get_scenario_logs, get_scenario_telemetry
 
@@ -91,6 +124,12 @@ INFRASTRUCTURE_EDGES = [
     {"source": "kafka-event-bus", "target": "search-indexer"},
     {"source": "search-indexer", "target": "primary-postgres"},
 ]
+
+
+def get_execution_mode() -> str:
+    """Returns 'trueforge' when AEGIS_EXECUTION_MODE=trueforge, else 'stdio' (default)."""
+    mode = os.environ.get("AEGIS_EXECUTION_MODE", "stdio").strip().lower()
+    return "trueforge" if mode == "trueforge" else "stdio"
 
 
 def _check_tcp(port: int, host: str = "127.0.0.1", timeout: float = 0.15) -> bool:
@@ -161,19 +200,27 @@ class ApprovalDecisionRequest(BaseModel):
     reason: str = ""
 
 
-class GatewayController:
-    """Manages active orchestrator sessions, approval state, and live SSE event emission."""
+class LedgerRecoveryError(RuntimeError):
+    """Raised when startup or reconciliation fails to read/decrypt Actions MCP ledgers."""
 
-    def __init__(self) -> None:
+
+class GatewayController:
+    """Manages active orchestrator sessions, durable approval state, and live SSE event emission."""
+
+    def __init__(self, store: Optional[GatewayStateStoreProtocol] = None) -> None:
         self.bus = EventBus()
         self._lock = threading.Lock()
+        db_path = os.environ.get("GATEWAY_DB_PATH", "").strip() or str(ROOT_DIR / "data" / "gateway_state.db")
+        self.store: GatewayStateStoreProtocol = store or SQLiteGatewayStore(db_path)
         self.sessions: Dict[str, IncidentState] = {}
         self.scenario_by_incident: Dict[str, str] = {}
         self.created_at_by_incident: Dict[str, str] = {}
         self.updated_at_by_incident: Dict[str, str] = {}
         self.approvals: Dict[str, Dict[str, Any]] = {}
+        self.reconciliation_required: Dict[str, bool] = {}
         self.active_incident_id: Optional[str] = None
         self.cost_tracker = CostTracker()
+        self.metrics = OperationalMetrics()
         self.topology_provider = TopologyProvider(
             nodes=INFRASTRUCTURE_NODES,
             edges=INFRASTRUCTURE_EDGES,
@@ -183,9 +230,246 @@ class GatewayController:
         self.health_service = DependencyHealthService(
             tcp_checker=_check_tcp,
             trueforge_checker=_check_trueforge_status,
+            db_paths_provider=self._get_db_paths,
+            metrics=self.metrics,
         )
 
         self._approval_gates: Dict[str, Dict[str, Any]] = {}
+        self._reconcile_on_startup()
+
+    @staticmethod
+    def _resolve_consumed_approvals_db_path(fixes_log: Optional[Path] = None) -> Path:
+        appr_env = os.environ.get("APPROVAL_STORE_PATH", "").strip()
+        if appr_env:
+            return Path(appr_env).resolve()
+        legacy_env = os.environ.get("AEGIS_CONSUMED_APPROVALS_DB", "").strip()
+        if legacy_env:
+            return Path(legacy_env).resolve()
+        if os.environ.get("APPLIED_FIXES_PATH", "").strip():
+            log_path = fixes_log if fixes_log is not None else get_fixes_log_path()
+            return log_path.with_suffix(".approvals.db")
+        return ROOT_DIR / "consumed_approvals.db"
+
+    def _get_db_paths(self) -> Dict[str, Optional[Path]]:
+        gw_path = getattr(self.store, "db_path", None)
+        fixes_log = get_fixes_log_path()
+        appr_path = self._resolve_consumed_approvals_db_path(fixes_log)
+        auth_env = os.environ.get("AEGIS_AUTH_DB_PATH", "").strip()
+        auth_path = Path(auth_env).resolve() if auth_env else (ROOT_DIR / "data" / "auth" / "operator_auth.sqlite3")
+        return {"gateway_db": gw_path, "approvals_db": appr_path, "auth_db": auth_path}
+
+    def _record_timeline(
+        self,
+        incident_id: str,
+        event_type: str,
+        *,
+        event_id: Optional[str] = None,
+        approval_id: Optional[str] = None,
+        proposal_id: Optional[str] = None,
+        operation_id: Optional[str] = None,
+        outcome: Optional[str] = None,
+        details: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        req_id, _ = get_correlation_context()
+        ev_id = event_id or f"{incident_id}:{event_type}:{uuid.uuid4().hex[:12]}"
+        self.store.append_timeline_event(
+            event_id=ev_id,
+            incident_id=incident_id,
+            event_type=event_type,
+            timestamp=datetime.now(timezone.utc).isoformat(),
+            request_id=req_id,
+            approval_id=approval_id,
+            proposal_id=proposal_id,
+            operation_id=operation_id,
+            outcome=outcome,
+            details=details or {},
+        )
+
+    def _build_incident_kwargs(self, st: IncidentState) -> Dict[str, Any]:
+        inc_id = st.incident_id
+        now = datetime.now(timezone.utc).isoformat()
+        created = self.created_at_by_incident.get(inc_id, now)
+        updated = self.updated_at_by_incident.get(inc_id, now)
+        alert_d = asdict(st.alert)
+        alert_d["description"] = sanitize_evidence_text(str(alert_d.get("description") or ""))
+        prop_json: Optional[str] = None
+        if st.proposed_remediation:
+            pd = asdict(st.proposed_remediation)
+            pd["description"] = sanitize_evidence_text(str(pd.get("description") or ""))
+            pd["reason"] = sanitize_evidence_text(str(pd.get("reason") or ""))
+            prop_json = json.dumps(pd)
+        exec_json: Optional[str] = None
+        if st.execution_result:
+            ed = asdict(st.execution_result)
+            if ed.get("error"):
+                ed["error"] = sanitize_evidence_text(str(ed["error"]))
+            exec_json = json.dumps(ed)
+        ver_json: Optional[str] = None
+        if st.verification_result:
+            vd = asdict(st.verification_result)
+            vd["verdict"] = st.verification_result.verdict.value
+            vd["details"] = sanitize_evidence_text(str(vd.get("details") or ""))
+            ver_json = json.dumps(vd)
+        return {
+            "incident_id": inc_id,
+            "scenario": self.scenario_by_incident.get(inc_id, ""),
+            "status": st.status.value,
+            "alert_json": json.dumps(alert_d),
+            "proposal_json": prop_json,
+            "execution_json": exec_json,
+            "verification_json": ver_json,
+            "reconciliation_required": self.reconciliation_required.get(inc_id, False),
+            "created_at": created,
+            "updated_at": updated,
+        }
+
+    def _persist_incident(
+        self,
+        st: IncidentState,
+        audit_events: Optional[List[tuple[str, Dict[str, Any]]]] = None,
+    ) -> None:
+        kwargs = self._build_incident_kwargs(st)
+        self.store.save_incident(**kwargs, audit_events=audit_events)
+
+    def _persist_incident_and_approval(
+        self,
+        st: IncidentState,
+        approval: Dict[str, Any],
+        audit_events: Optional[List[tuple[str, Dict[str, Any]]]] = None,
+    ) -> None:
+        kwargs = self._build_incident_kwargs(st)
+        self.store.save_incident_and_approval(kwargs, approval, audit_events=audit_events)
+
+    @classmethod
+    def _load_actions_ledgers(cls) -> tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]], set[str], set[str]]:
+        by_appr: Dict[str, Dict[str, Any]] = {}
+        by_prop: Dict[str, Dict[str, Any]] = {}
+        fixes_log = get_fixes_log_path()
+        if fixes_log.exists():
+            try:
+                for rec in read_jsonl_records(fixes_log):
+                    if rec.get("approval_id"):
+                        by_appr[str(rec["approval_id"])] = rec
+                    if rec.get("proposal_id"):
+                        by_prop[str(rec["proposal_id"])] = rec
+            except Exception as exc:
+                log_event(_gw_logger, logging.ERROR, "recovery.ledger_load_failed", outcome="error", error=type(exc).__name__)
+                raise LedgerRecoveryError(f"Failed loading applied_fixes ledger: {type(exc).__name__}") from exc
+
+        consumed_apprs: set[str] = set()
+        consumed_props: set[str] = set()
+        appr_db_path = cls._resolve_consumed_approvals_db_path(fixes_log)
+
+        if appr_db_path.exists():
+            try:
+                conn = sqlite3.connect(str(appr_db_path), timeout=5.0)
+                try:
+                    rows = conn.execute("SELECT approval_id, proposal_id FROM consumed_approvals;").fetchall()
+                    for a_id, p_id in rows:
+                        if a_id:
+                            consumed_apprs.add(str(a_id))
+                        if p_id:
+                            consumed_props.add(str(p_id))
+                finally:
+                    conn.close()
+            except Exception as exc:
+                log_event(_gw_logger, logging.ERROR, "recovery.approvals_db_failed", outcome="error", error=type(exc).__name__)
+                raise LedgerRecoveryError(f"Failed reading consumed_approvals store: {type(exc).__name__}") from exc
+        return by_appr, by_prop, consumed_apprs, consumed_props
+
+    def _reconcile_on_startup(self) -> None:
+        inc_rows = self.store.load_all_incidents()
+        apr_rows = self.store.load_all_approvals()
+        if not inc_rows and not apr_rows:
+            return
+
+        by_appr, by_prop, consumed_apprs, consumed_props = self._load_actions_ledgers()
+        apprs_by_inc: Dict[str, List[Dict[str, Any]]] = {}
+        for apr in apr_rows:
+            self.approvals[apr["approval_id"]] = apr
+            apprs_by_inc.setdefault(apr["incident_id"], []).append(apr)
+
+        for row in inc_rows:
+            inc_id = row["incident_id"]
+            alert_d = json.loads(row["alert_json"])
+            alert_obj = AlertDetails(**alert_d)
+            st = IncidentState(incident_id=inc_id, alert=alert_obj, severity=alert_obj.severity)
+            st.status = IncidentStatus(row["status"])
+            if row.get("proposal_json"):
+                st.proposed_remediation = RemediationProposal(**json.loads(row["proposal_json"]))
+            if row.get("execution_json"):
+                st.execution_result = RemediationExecutionRecord(**json.loads(row["execution_json"]))
+            if row.get("verification_json"):
+                vd = json.loads(row["verification_json"])
+                vd["verdict"] = VerificationVerdict(vd["verdict"])
+                st.verification_result = VerificationResult(**vd)
+
+            self.sessions[inc_id] = st
+            self.scenario_by_incident[inc_id] = row["scenario"]
+            self.created_at_by_incident[inc_id] = row["created_at"]
+            self.updated_at_by_incident[inc_id] = row["updated_at"]
+            self.reconciliation_required[inc_id] = bool(row.get("reconciliation_required", 0))
+
+            inc_apprs = apprs_by_inc.get(inc_id, [])
+            if not inc_apprs:
+                continue
+            apr = inc_apprs[-1]
+            apr_id = apr["approval_id"]
+            prop_id = apr["proposal_id"]
+            fix_rec = by_appr.get(apr_id) or by_prop.get(prop_id)
+            if fix_rec and (
+                (fix_rec.get("incident_id") and str(fix_rec.get("incident_id")) != inc_id)
+                or (fix_rec.get("approval_id") and str(fix_rec.get("approval_id")) != apr_id)
+            ):
+                fix_rec = None
+            is_consumed = apr_id in consumed_apprs or prop_id in consumed_props
+
+            if fix_rec:
+                if not st.execution_result or not st.execution_result.operation_id:
+                    st.execution_result = RemediationExecutionRecord(
+                        operation_id=str(fix_rec.get("operation_id", "")),
+                        action=str(fix_rec.get("action", apr.get("action", ""))),
+                        target=str(fix_rec.get("target", apr.get("target", ""))),
+                        change_id=fix_rec.get("change_id") or apr.get("change_id"),
+                        status="simulated_applied",
+                        executed_at=str(fix_rec.get("time", "")),
+                        details={"approval_id": apr_id, "proposal_id": prop_id, "recovered_from_ledger": True},
+                    )
+                if apr["status"] == "pending":
+                    apr["status"] = "approved"
+                    self.store.upsert_approval(apr)
+                is_verified_closed = (
+                    st.status == IncidentStatus.CLOSED
+                    and st.verification_result is not None
+                    and st.verification_result.verdict == VerificationVerdict.RECOVERED
+                )
+                if not is_verified_closed and st.status != IncidentStatus.NOT_RECOVERED:
+                    st.status = IncidentStatus.ESCALATED
+                    self.reconciliation_required[inc_id] = True
+                    self._persist_incident(st)
+            elif is_consumed:
+                st.status = IncidentStatus.ESCALATED
+                self.reconciliation_required[inc_id] = True
+                if not st.execution_result:
+                    st.execution_result = RemediationExecutionRecord(
+                        operation_id="",
+                        action=str(apr.get("action", "")),
+                        target=str(apr.get("target", "")),
+                        change_id=apr.get("change_id"),
+                        status="inconsistent_ledger",
+                        executed_at=datetime.now(timezone.utc).isoformat(),
+                        details={"approval_id": apr_id, "proposal_id": prop_id, "reconciliation_required": True},
+                        error="Approval consumed in consumed_approvals.db without matching applied_fixes.jsonl record.",
+                    )
+                self._persist_incident(st)
+            elif apr["status"] == "approved":
+                # Approved before crash, not executed in Actions MCP: never auto-execute apply_fix
+                st.status = IncidentStatus.ESCALATED
+                self.reconciliation_required[inc_id] = True
+                self._persist_incident(st)
+            elif apr["status"] == "pending":
+                st.status = IncidentStatus.AWAITING_HUMAN_APPROVAL
+                self._persist_incident(st)
 
     def _emit(self, event_type: str, payload: Dict[str, Any], dedupe_key: Optional[str] = None) -> None:
         self.bus.publish(event_type, payload, dedupe_key=dedupe_key)
@@ -227,6 +511,7 @@ class GatewayController:
             self.scenario_by_incident[incident_id] = scenario
             self.created_at_by_incident[incident_id] = now
             self.updated_at_by_incident[incident_id] = now
+            self.reconciliation_required[incident_id] = False
 
         self._emit(
             "incident.created",
@@ -239,6 +524,10 @@ class GatewayController:
                 "status": "investigating",
             },
         )
+        log_event(_gw_logger, logging.INFO, "incident.created", incident_id=incident_id, outcome="created", scenario=scenario)
+        self._record_timeline(incident_id, "incident.created", outcome="created", details={"scenario": scenario})
+        log_event(_gw_logger, logging.INFO, "investigation.started", incident_id=incident_id, outcome="started", execution_mode=get_execution_mode())
+        self._record_timeline(incident_id, "investigation.started", outcome="started", details={"execution_mode": get_execution_mode()})
 
         def approval_cb(proposal: RemediationProposal, st: IncidentState):
             apr_id = f"APR-{st.incident_id}-{proposal.action_id}"
@@ -259,7 +548,26 @@ class GatewayController:
                     "created_at": datetime.now(timezone.utc).isoformat(),
                     "evidence_summary": [e.description for e in st.all_evidence[:4]],
                 }
+                self._persist_incident_and_approval(
+                    st,
+                    self.approvals[apr_id],
+                    audit_events=[
+                        (
+                            "approval.requested",
+                            {"approval_id": apr_id, "proposal_id": proposal.action_id, "action": proposal.action, "target": proposal.target},
+                        )
+                    ],
+                )
             self._emit("evidence.collected", {"incident_id": st.incident_id, "count": len(st.all_evidence)})
+            log_event(_gw_logger, logging.INFO, "evidence.collection.completed", incident_id=st.incident_id, outcome="completed", count=len(st.all_evidence))
+            self._record_timeline(
+                st.incident_id,
+                "evidence.collection.completed",
+                event_id=f"{st.incident_id}:evidence.collection.completed:{proposal.action_id}",
+                proposal_id=proposal.action_id,
+                outcome="completed",
+                details={"count": len(st.all_evidence)},
+            )
             self._emit(
                 "analysis.completed",
                 {
@@ -267,6 +575,15 @@ class GatewayController:
                     "leading_cause": st.selected_root_cause.label if st.selected_root_cause else None,
                     "confidence": st.confidence,
                 },
+            )
+            log_event(_gw_logger, logging.INFO, "analysis.completed", incident_id=st.incident_id, outcome="completed")
+            self._record_timeline(
+                st.incident_id,
+                "analysis.completed",
+                event_id=f"{st.incident_id}:analysis.completed:{proposal.action_id}",
+                proposal_id=proposal.action_id,
+                outcome="completed",
+                details={"leading_cause": st.selected_root_cause.label if st.selected_root_cause else None},
             )
             self._emit(
                 "remediation.proposed",
@@ -278,6 +595,15 @@ class GatewayController:
                     "validation_status": st.sandbox_results.status if st.sandbox_results else "unknown",
                 },
             )
+            log_event(_gw_logger, logging.INFO, "remediation.proposed", incident_id=st.incident_id, proposal_id=proposal.action_id, outcome="proposed")
+            self._record_timeline(
+                st.incident_id,
+                "remediation.proposed",
+                event_id=f"{st.incident_id}:remediation.proposed:{proposal.action_id}",
+                proposal_id=proposal.action_id,
+                outcome="proposed",
+                details={"action": proposal.action, "target": proposal.target},
+            )
             self._emit(
                 "approval.requested",
                 {
@@ -288,6 +614,16 @@ class GatewayController:
                     "target": proposal.target,
                     "status": "pending",
                 },
+            )
+            log_event(_gw_logger, logging.INFO, "approval.requested", incident_id=st.incident_id, approval_id=apr_id, proposal_id=proposal.action_id, outcome="pending")
+            self._record_timeline(
+                st.incident_id,
+                "approval.requested",
+                event_id=f"{st.incident_id}:approval.requested:{apr_id}",
+                approval_id=apr_id,
+                proposal_id=proposal.action_id,
+                outcome="pending",
+                details={"action": proposal.action, "target": proposal.target},
             )
             ready_ev.set()
             if not dec_ev.wait(timeout=600):
@@ -311,6 +647,21 @@ class GatewayController:
                 with self._lock:
                     self.sessions[final_st.incident_id] = final_st
                     self._update_timestamp(final_st.incident_id)
+                    final_audit: List[tuple[str, Dict[str, Any]]] = []
+                    op_id_final = final_st.execution_result.operation_id if final_st.execution_result else None
+                    prop_id_final = final_st.proposed_remediation.action_id if final_st.proposed_remediation else None
+                    if final_st.verification_result:
+                        final_audit.append(
+                            (
+                                "verification.result",
+                                {"operation_id": op_id_final, "verdict": final_st.verification_result.verdict.value},
+                            )
+                        )
+                    if final_st.status == IncidentStatus.CLOSED:
+                        final_audit.append(("incident.resolved", {"proposal_id": prop_id_final, "operation_id": op_id_final}))
+                    elif final_st.status in (IncidentStatus.ESCALATED, IncidentStatus.NOT_RECOVERED):
+                        final_audit.append(("incident.escalated", {"proposal_id": prop_id_final, "operation_id": op_id_final, "status": final_st.status.value}))
+                    self._persist_incident(final_st, audit_events=final_audit or None)
                 status_str, phase_str = _map_status_and_phase(final_st.status)
                 if final_st.verification_result:
                     ev_name = (
@@ -327,6 +678,32 @@ class GatewayController:
                             "threshold": final_st.verification_result.threshold,
                         },
                     )
+                    self._record_timeline(
+                        final_st.incident_id,
+                        ev_name,
+                        event_id=f"{final_st.incident_id}:{ev_name}:{op_id_final or prop_id_final or 'stdio'}",
+                        proposal_id=prop_id_final,
+                        operation_id=op_id_final,
+                        outcome=final_st.verification_result.verdict.value,
+                    )
+                if final_st.status == IncidentStatus.CLOSED:
+                    self._record_timeline(
+                        final_st.incident_id,
+                        "incident.resolved",
+                        event_id=f"{final_st.incident_id}:incident.resolved:{op_id_final or prop_id_final or 'stdio'}",
+                        proposal_id=prop_id_final,
+                        operation_id=op_id_final,
+                        outcome="resolved",
+                    )
+                elif final_st.status in (IncidentStatus.ESCALATED, IncidentStatus.NOT_RECOVERED):
+                    self._record_timeline(
+                        final_st.incident_id,
+                        "incident.escalated",
+                        event_id=f"{final_st.incident_id}:incident.escalated:{op_id_final or prop_id_final or 'stdio'}",
+                        proposal_id=prop_id_final,
+                        operation_id=op_id_final,
+                        outcome=final_st.status.value,
+                    )
                 self._emit(
                     "incident.updated",
                     {
@@ -337,16 +714,587 @@ class GatewayController:
                     },
                 )
             except Exception as exc:
-                self._emit("incident.updated", {"incident_id": incident_id, "status": "escalated", "error": str(exc)})
+                with self._lock:
+                    if incident_id in self.sessions:
+                        self.sessions[incident_id].status = IncidentStatus.ESCALATED
+                        self._update_timestamp(incident_id)
+                        self._persist_incident(
+                            self.sessions[incident_id],
+                            audit_events=[("incident.escalated", {"reason": str(exc)})],
+                        )
+                self._record_timeline(incident_id, "incident.escalated", outcome="error", details={"reason": str(exc)})
+                self._emit("incident.updated", {"incident_id": incident_id, "status": "escalated", "error": sanitize_log_text(exc)})
+                log_event(_gw_logger, logging.ERROR, "incident.escalated", incident_id=incident_id, outcome="error", error=str(exc))
             finally:
                 ready_ev.set()
                 done_ev.set()
 
-        t = threading.Thread(target=worker, daemon=True, name=f"GatewayOrch-{incident_id}")
+        def worker_trueforge():
+            try:
+                adapter = TrueForgeAdapter(metrics=self.metrics)
+                st = IncidentState(
+                    incident_id=incident_id,
+                    alert=alert,
+                    severity=alert.severity,
+                    status=IncidentStatus.PARALLEL_INVESTIGATION,
+                )
+                with self._lock:
+                    self.sessions[incident_id] = st
+                    self._update_timestamp(incident_id)
+
+                alert_dict = {
+                    "incident_id": alert.incident_id,
+                    "alert_name": alert.alert_name,
+                    "service": alert.service,
+                    "severity": alert.severity,
+                    "triggered_at": alert.triggered_at,
+                    "metric": alert.metric,
+                    "value": alert.value,
+                    "threshold": alert.threshold,
+                    "description": alert.description,
+                }
+                paused = adapter.start_incident_turn(alert_dict)
+                proposal = RemediationProposal(
+                    action_id=paused.proposal_id or f"PROP-{incident_id}-1",
+                    action=paused.action,
+                    target=paused.target,
+                    change_id=paused.change_id,
+                    description=paused.reason,
+                    reason=paused.reason,
+                    risk="medium",
+                    requires_approval=True,
+                )
+                apr_id = f"APR-{st.incident_id}-{proposal.action_id}"
+                with self._lock:
+                    st.status = IncidentStatus.AWAITING_HUMAN_APPROVAL
+                    st.proposed_remediation = proposal
+                    self.sessions[st.incident_id] = st
+                    self._update_timestamp(st.incident_id)
+                    gate["mode"] = "trueforge"
+                    gate["paused"] = paused
+                    self.approvals[apr_id] = {
+                        "approval_id": apr_id,
+                        "incident_id": st.incident_id,
+                        "proposal_id": proposal.action_id,
+                        "action": proposal.action,
+                        "target": proposal.target,
+                        "change_id": proposal.change_id,
+                        "risk": proposal.risk,
+                        "blast_radius": [proposal.target],
+                        "status": "pending",
+                        "execution_mode": "trueforge",
+                        "trueforge_session_id": paused.session_id,
+                        "trueforge_turn_id": paused.turn_id,
+                        "trueforge_tool_call_id": paused.tool_call_id,
+                        "trueforge_thread_id": paused.thread_id,
+                        "executed_tools": paused.executed_tools,
+                        "created_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                    self._persist_incident_and_approval(
+                        st,
+                        self.approvals[apr_id],
+                        audit_events=[
+                            (
+                                "approval.requested",
+                                {"approval_id": apr_id, "proposal_id": proposal.action_id, "action": proposal.action, "target": proposal.target, "mode": "trueforge"},
+                            )
+                        ],
+                    )
+
+                self._record_timeline(
+                    st.incident_id,
+                    "evidence.collection.completed",
+                    event_id=f"{st.incident_id}:evidence.collection.completed:{proposal.action_id}",
+                    proposal_id=proposal.action_id,
+                    outcome="completed",
+                    details={"count": len(paused.executed_tools), "execution_mode": "trueforge"},
+                )
+                self._record_timeline(
+                    st.incident_id,
+                    "analysis.completed",
+                    event_id=f"{st.incident_id}:analysis.completed:{proposal.action_id}",
+                    proposal_id=proposal.action_id,
+                    outcome="completed",
+                    details={"execution_mode": "trueforge"},
+                )
+                self._emit(
+                    "remediation.proposed",
+                    {
+                        "incident_id": st.incident_id,
+                        "proposal_id": proposal.action_id,
+                        "action": proposal.action,
+                        "target": proposal.target,
+                        "execution_mode": "trueforge",
+                    },
+                )
+                self._record_timeline(
+                    st.incident_id,
+                    "remediation.proposed",
+                    event_id=f"{st.incident_id}:remediation.proposed:{proposal.action_id}",
+                    proposal_id=proposal.action_id,
+                    outcome="proposed",
+                    details={"action": proposal.action, "target": proposal.target, "execution_mode": "trueforge"},
+                )
+                self._emit(
+                    "approval.requested",
+                    {
+                        "approval_id": apr_id,
+                        "incident_id": st.incident_id,
+                        "proposal_id": proposal.action_id,
+                        "action": proposal.action,
+                        "target": proposal.target,
+                        "status": "pending",
+                        "execution_mode": "trueforge",
+                    },
+                )
+                self._record_timeline(
+                    st.incident_id,
+                    "approval.requested",
+                    event_id=f"{st.incident_id}:approval.requested:{apr_id}",
+                    approval_id=apr_id,
+                    proposal_id=proposal.action_id,
+                    outcome="pending",
+                    details={"action": proposal.action, "target": proposal.target, "execution_mode": "trueforge"},
+                )
+                ready_ev.set()
+
+                if not dec_ev.wait(timeout=600):
+                    adapter.submit_tool_approval(
+                        paused.session_id, paused.turn_id, paused.tool_call_id, paused.thread_id,
+                        allow=False, reason="Gateway approval timed out",
+                    )
+                    with self._lock:
+                        st.status = IncidentStatus.ESCALATED
+                        self._update_timestamp(st.incident_id)
+                        self._persist_incident(
+                            st,
+                            audit_events=[("incident.escalated", {"approval_id": apr_id, "proposal_id": proposal.action_id, "reason": "approval_timeout"})],
+                        )
+                    self._record_timeline(
+                        st.incident_id,
+                        "incident.escalated",
+                        event_id=f"{st.incident_id}:incident.escalated:timeout:{apr_id}",
+                        approval_id=apr_id,
+                        proposal_id=proposal.action_id,
+                        outcome="timeout",
+                    )
+                    return
+
+                with self._lock:
+                    res = gate["decision"] or (ApprovalDecision.REJECTED, "Operator", "No decision", None)
+                    dec_ev.clear()
+                enum_dec, dec_approver, dec_reason, _ = res
+                self._execute_trueforge_decision(
+                    adapter=adapter,
+                    st=st,
+                    proposal=proposal,
+                    paused=paused,
+                    apr_id=apr_id,
+                    enum_dec=enum_dec,
+                    dec_approver=dec_approver,
+                    dec_reason=dec_reason or "",
+                )
+            except Exception as exc:
+                with self._lock:
+                    if incident_id in self.sessions:
+                        self.sessions[incident_id].status = IncidentStatus.ESCALATED
+                        self._update_timestamp(incident_id)
+                        self._persist_incident(
+                            self.sessions[incident_id],
+                            audit_events=[("incident.escalated", {"reason": str(exc)})],
+                        )
+                self._record_timeline(incident_id, "incident.escalated", outcome="error", details={"reason": str(exc)})
+                self._emit("incident.updated", {"incident_id": incident_id, "status": "escalated", "error": sanitize_log_text(exc)})
+                log_event(_gw_logger, logging.ERROR, "incident.escalated", incident_id=incident_id, outcome="error", error=str(exc))
+            finally:
+                ready_ev.set()
+                done_ev.set()
+
+        exec_mode = get_execution_mode()
+        target_fn = worker_trueforge if exec_mode == "trueforge" else worker
+        t = threading.Thread(
+            target=run_with_current_context(target_fn),
+            daemon=True,
+            name=f"GatewayOrch-{exec_mode}-{incident_id}",
+        )
         gate["worker"] = t
         t.start()
-        ready_ev.wait(timeout=10.0)
+        ready_ev.wait(timeout=30.0 if exec_mode == "trueforge" else 10.0)
         return self.get_incident_detail(incident_id)
+
+    def _execute_trueforge_decision(
+        self,
+        adapter: TrueForgeAdapter,
+        st: IncidentState,
+        proposal: RemediationProposal,
+        paused: TrueForgePausedProposal,
+        apr_id: str,
+        enum_dec: ApprovalDecision,
+        dec_approver: str,
+        dec_reason: str,
+    ) -> None:
+        alert = st.alert
+        if enum_dec != ApprovalDecision.APPROVED:
+            try:
+                adapter.submit_tool_approval(
+                    paused.session_id, paused.turn_id, paused.tool_call_id, paused.thread_id,
+                    allow=False, reason=f"Rejected by {dec_approver}: {dec_reason}",
+                )
+            except Exception:
+                pass
+            with self._lock:
+                st.approval_status = HumanApprovalRecord(
+                    decision=ApprovalDecision.REJECTED,
+                    approver=dec_approver,
+                    decision_reason=dec_reason or "",
+                    incident_id=st.incident_id,
+                    original_action_id=proposal.action_id,
+                    approval_id=apr_id,
+                )
+                st.status = IncidentStatus.ESCALATED
+                self._update_timestamp(st.incident_id)
+                self._persist_incident(
+                    st,
+                    audit_events=[("incident.escalated", {"approval_id": apr_id, "proposal_id": proposal.action_id, "reason": "rejected"})],
+                )
+            self._record_timeline(
+                st.incident_id,
+                "incident.escalated",
+                event_id=f"{st.incident_id}:incident.escalated:{apr_id}",
+                approval_id=apr_id,
+                proposal_id=proposal.action_id,
+                outcome="rejected",
+            )
+            self._emit("incident.updated", {"incident_id": st.incident_id, "status": "escalated", "raw_status": st.status.value})
+            return
+
+        hmac_tok = issue_approval_token(
+            incident_id=paused.incident_id or st.incident_id,
+            proposal_id=proposal.action_id,
+            action=proposal.action,
+            target_service=proposal.target,
+            change_id=proposal.change_id,
+            approver=dec_approver,
+            approval_id=apr_id,
+        )
+        try:
+            exec_res = adapter.execute_approved_fix_via_mcp(paused, hmac_tok)
+        except TrueForgeAdapterError as exc:
+            try:
+                adapter.submit_tool_approval(
+                    paused.session_id, paused.turn_id, paused.tool_call_id, paused.thread_id,
+                    allow=False, reason=f"Actions MCP outcome ambiguous/failed: {exc}",
+                )
+            except Exception:
+                pass
+            with self._lock:
+                st.approval_status = HumanApprovalRecord(
+                    decision=ApprovalDecision.APPROVED,
+                    approver=dec_approver,
+                    decision_reason=dec_reason or "",
+                    incident_id=st.incident_id,
+                    original_action_id=proposal.action_id,
+                    approved_action=proposal.action,
+                    approved_target=proposal.target,
+                    approved_change_id=proposal.change_id,
+                    used=False,
+                    approval_id=apr_id,
+                )
+                st.execution_result = RemediationExecutionRecord(
+                    operation_id="",
+                    action=proposal.action,
+                    target=proposal.target,
+                    change_id=proposal.change_id,
+                    status="ambiguous_or_failed",
+                    executed_at=datetime.now(timezone.utc).isoformat(),
+                    details={
+                        "approval_id": apr_id,
+                        "proposal_id": proposal.action_id,
+                        "reconciliation_required": True,
+                    },
+                    error=(
+                        f"Remediation outcome unverified (reconcile against Actions MCP "
+                        f"applied_fixes.jsonl and consumed_approvals.db before any retry): {exc}"
+                    ),
+                )
+                st.status = IncidentStatus.ESCALATED
+                self.reconciliation_required[st.incident_id] = True
+                self._update_timestamp(st.incident_id)
+                self._persist_incident(
+                    st,
+                    audit_events=[("incident.escalated", {"approval_id": apr_id, "proposal_id": proposal.action_id, "reason": "actions_mcp_ambiguous_or_failed"})],
+                )
+            self._record_timeline(
+                st.incident_id,
+                "incident.escalated",
+                event_id=f"{st.incident_id}:incident.escalated:mcp:{apr_id}",
+                approval_id=apr_id,
+                proposal_id=proposal.action_id,
+                outcome="ambiguous_or_failed",
+            )
+            self._emit(
+                "incident.updated",
+                {
+                    "incident_id": st.incident_id,
+                    "status": "escalated",
+                    "raw_status": st.status.value,
+                    "reconciliation_required": True,
+                    "approval_id": apr_id,
+                    "proposal_id": proposal.action_id,
+                },
+            )
+            return
+
+        if exec_res.get("status") != "simulated_applied":
+            try:
+                adapter.submit_tool_approval(
+                    paused.session_id, paused.turn_id, paused.tool_call_id, paused.thread_id,
+                    allow=False, reason=f"Actions MCP rejected: {exec_res.get('reason', 'unknown')}",
+                )
+            except Exception:
+                pass
+            with self._lock:
+                st.execution_result = RemediationExecutionRecord(
+                    operation_id="",
+                    action=proposal.action,
+                    target=proposal.target,
+                    change_id=proposal.change_id,
+                    status="rejected",
+                    executed_at=datetime.now(timezone.utc).isoformat(),
+                    details={"approval_id": apr_id, "proposal_id": proposal.action_id},
+                    error=str(exec_res.get("reason", "Actions MCP rejected")),
+                )
+                st.status = IncidentStatus.ESCALATED
+                self._update_timestamp(st.incident_id)
+                self._persist_incident(
+                    st,
+                    audit_events=[("incident.escalated", {"approval_id": apr_id, "proposal_id": proposal.action_id, "reason": "rejected"})],
+                )
+            self._record_timeline(
+                st.incident_id,
+                "incident.escalated",
+                event_id=f"{st.incident_id}:incident.escalated:{apr_id}",
+                approval_id=apr_id,
+                proposal_id=proposal.action_id,
+                outcome="rejected",
+            )
+            self._emit("incident.updated", {"incident_id": st.incident_id, "status": "escalated", "raw_status": st.status.value})
+            return
+
+        op_id = str(exec_res.get("operation_id", ""))
+        with self._lock:
+            st.approval_status = HumanApprovalRecord(
+                decision=ApprovalDecision.APPROVED,
+                approver=dec_approver,
+                decision_reason=dec_reason or "",
+                incident_id=st.incident_id,
+                original_action_id=proposal.action_id,
+                approved_action=proposal.action,
+                approved_target=proposal.target,
+                approved_change_id=proposal.change_id,
+                used=True,
+                approval_id=apr_id,
+            )
+            st.execution_result = RemediationExecutionRecord(
+                operation_id=op_id,
+                action=proposal.action,
+                target=proposal.target,
+                change_id=proposal.change_id,
+                status="simulated_applied",
+                executed_at=str(exec_res.get("host_clock_recorded_at", "")),
+                details={"approval_id": apr_id, "proposal_id": proposal.action_id},
+            )
+            self.reconciliation_required[st.incident_id] = True
+            self._update_timestamp(st.incident_id)
+            self._persist_incident(
+                st,
+                audit_events=[
+                    (
+                        "remediation.executed",
+                        {"approval_id": apr_id, "proposal_id": proposal.action_id, "operation_id": op_id, "status": "simulated_applied"},
+                    )
+                ],
+            )
+
+        try:
+            adapter.submit_tool_approval(
+                paused.session_id, paused.turn_id, paused.tool_call_id, paused.thread_id,
+                allow=False, reason=f"Executed via Gateway-authorized Actions MCP operation_id={op_id}",
+            )
+        except TrueForgeAdapterError as exc:
+            with self._lock:
+                st.verification_result = VerificationResult(
+                    verdict=VerificationVerdict.VERIFICATION_FAILED,
+                    metric_checked=alert.metric,
+                    post_fix_value=0.0,
+                    threshold=alert.threshold,
+                    details=f"Remediation applied (operation_id={op_id}) but TrueForge pause closure failed: {exc}",
+                    timestamp=datetime.now(timezone.utc).isoformat(),
+                )
+                st.status = IncidentStatus.ESCALATED
+                self.reconciliation_required[st.incident_id] = True
+                self._update_timestamp(st.incident_id)
+                self._persist_incident(
+                    st,
+                    audit_events=[
+                        ("verification.result", {"operation_id": op_id, "verdict": "verification_failed", "reason": "pause_closure_failed"}),
+                        ("incident.escalated", {"approval_id": apr_id, "proposal_id": proposal.action_id, "operation_id": op_id, "reason": "pause_closure_failed"}),
+                    ],
+                )
+            self._emit(
+                "verification.failed",
+                {"incident_id": st.incident_id, "operation_id": op_id, "reconciliation_required": True},
+            )
+            self._record_timeline(
+                st.incident_id,
+                "verification.failed",
+                event_id=f"{st.incident_id}:verification.failed:{op_id}",
+                approval_id=apr_id,
+                proposal_id=proposal.action_id,
+                operation_id=op_id,
+                outcome="verification_failed",
+            )
+            self._emit("incident.updated", {"incident_id": st.incident_id, "status": "escalated", "raw_status": st.status.value})
+            self._record_timeline(
+                st.incident_id,
+                "incident.escalated",
+                event_id=f"{st.incident_id}:incident.escalated:{op_id}",
+                approval_id=apr_id,
+                proposal_id=proposal.action_id,
+                operation_id=op_id,
+                outcome="escalated",
+            )
+            return
+
+        v_res = adapter.run_verification_followup_turn(paused.session_id, st.incident_id, op_id)
+        self._apply_verification_result(st, v_res, op_id, apr_id, proposal.action_id)
+
+    def _apply_verification_result(
+        self,
+        st: IncidentState,
+        v_res: TrueForgeVerificationResult,
+        op_id: str,
+        apr_id: str,
+        proposal_id: str,
+    ) -> None:
+        alert = st.alert
+        now_iso = datetime.now(timezone.utc).isoformat()
+        if v_res.outcome == VerificationOutcome.VERIFIED_RECOVERED:
+            with self._lock:
+                st.verification_result = VerificationResult(
+                    verdict=VerificationVerdict.RECOVERED,
+                    metric_checked=v_res.metric_checked or alert.metric,
+                    post_fix_value=v_res.post_fix_value if v_res.post_fix_value is not None else alert.threshold,
+                    threshold=v_res.threshold if v_res.threshold is not None else alert.threshold,
+                    details=v_res.reasoning or f"Verified via TrueForge turn {v_res.turn_id}",
+                    timestamp=now_iso,
+                )
+                st.status = IncidentStatus.CLOSED
+                self.reconciliation_required[st.incident_id] = False
+                self._update_timestamp(st.incident_id)
+                self._persist_incident(
+                    st,
+                    audit_events=[
+                        ("verification.result", {"operation_id": op_id, "verdict": "recovered", "outcome": v_res.outcome.value}),
+                        ("incident.resolved", {"approval_id": apr_id, "proposal_id": proposal_id, "operation_id": op_id}),
+                    ],
+                )
+            self._emit(
+                "verification.completed",
+                {
+                    "incident_id": st.incident_id,
+                    "verdict": "recovered",
+                    "operation_id": op_id,
+                    "trueforge_turn_id": v_res.turn_id,
+                },
+            )
+            log_event(_gw_logger, logging.INFO, "verification.completed", incident_id=st.incident_id, approval_id=apr_id, proposal_id=proposal_id, operation_id=op_id, outcome="recovered")
+            self._record_timeline(st.incident_id, "verification.completed", event_id=f"{st.incident_id}:verification.completed:{op_id}", approval_id=apr_id, proposal_id=proposal_id, operation_id=op_id, outcome="recovered")
+            self._emit("incident.updated", {"incident_id": st.incident_id, "status": "resolved", "raw_status": st.status.value})
+            log_event(_gw_logger, logging.INFO, "incident.resolved", incident_id=st.incident_id, approval_id=apr_id, proposal_id=proposal_id, operation_id=op_id, outcome="resolved")
+            self._record_timeline(st.incident_id, "incident.resolved", event_id=f"{st.incident_id}:incident.resolved:{op_id}", approval_id=apr_id, proposal_id=proposal_id, operation_id=op_id, outcome="resolved")
+        elif v_res.outcome == VerificationOutcome.VERIFIED_FAILED:
+            verdict_enum = (
+                VerificationVerdict.PARTIALLY_RECOVERED
+                if v_res.verdict == "partially_recovered"
+                else VerificationVerdict.STILL_FAILING
+            )
+            with self._lock:
+                st.verification_result = VerificationResult(
+                    verdict=verdict_enum,
+                    metric_checked=v_res.metric_checked or alert.metric,
+                    post_fix_value=v_res.post_fix_value if v_res.post_fix_value is not None else alert.value,
+                    threshold=v_res.threshold if v_res.threshold is not None else alert.threshold,
+                    details=v_res.reasoning or f"Verification reported {verdict_enum.value} (operation_id={op_id})",
+                    timestamp=now_iso,
+                )
+                st.status = IncidentStatus.NOT_RECOVERED
+                self.reconciliation_required[st.incident_id] = False
+                self._update_timestamp(st.incident_id)
+                self._persist_incident(
+                    st,
+                    audit_events=[
+                        ("verification.result", {"operation_id": op_id, "verdict": verdict_enum.value, "outcome": v_res.outcome.value}),
+                        ("incident.escalated", {"approval_id": apr_id, "proposal_id": proposal_id, "operation_id": op_id, "reason": verdict_enum.value}),
+                    ],
+                )
+            self.metrics.record_verification_failure(verdict_enum.value)
+            self.metrics.record_escalation("verification_failed")
+            self._emit(
+                "verification.failed",
+                {
+                    "incident_id": st.incident_id,
+                    "verdict": verdict_enum.value,
+                    "operation_id": op_id,
+                    "trueforge_turn_id": v_res.turn_id,
+                },
+            )
+            log_event(_gw_logger, logging.WARNING, "verification.failed", incident_id=st.incident_id, approval_id=apr_id, proposal_id=proposal_id, operation_id=op_id, outcome=verdict_enum.value)
+            self._record_timeline(st.incident_id, "verification.failed", event_id=f"{st.incident_id}:verification.failed:{op_id}", approval_id=apr_id, proposal_id=proposal_id, operation_id=op_id, outcome=verdict_enum.value)
+            self._emit("incident.updated", {"incident_id": st.incident_id, "status": "escalated", "raw_status": st.status.value})
+            log_event(_gw_logger, logging.WARNING, "incident.escalated", incident_id=st.incident_id, approval_id=apr_id, proposal_id=proposal_id, operation_id=op_id, outcome="not_recovered")
+            self._record_timeline(st.incident_id, "incident.escalated", event_id=f"{st.incident_id}:incident.escalated:{op_id}", approval_id=apr_id, proposal_id=proposal_id, operation_id=op_id, outcome="not_recovered")
+        else:
+            with self._lock:
+                st.verification_result = VerificationResult(
+                    verdict=VerificationVerdict.VERIFICATION_FAILED,
+                    metric_checked=v_res.metric_checked or alert.metric,
+                    post_fix_value=v_res.post_fix_value if v_res.post_fix_value is not None else 0.0,
+                    threshold=v_res.threshold if v_res.threshold is not None else alert.threshold,
+                    details=(
+                        f"[{v_res.outcome.value}] {v_res.error or v_res.reasoning} "
+                        f"(remediation executed operation_id={op_id}, approval_id={apr_id}, proposal_id={proposal_id}; recovery unverified)"
+                    ),
+                    timestamp=now_iso,
+                )
+                st.status = IncidentStatus.ESCALATED
+                self.reconciliation_required[st.incident_id] = True
+                self._update_timestamp(st.incident_id)
+                self._persist_incident(
+                    st,
+                    audit_events=[
+                        ("verification.result", {"operation_id": op_id, "verdict": "verification_failed", "outcome": v_res.outcome.value}),
+                        ("incident.escalated", {"approval_id": apr_id, "proposal_id": proposal_id, "operation_id": op_id, "reason": v_res.outcome.value}),
+                    ],
+                )
+            self.metrics.record_verification_failure("inconclusive" if v_res.outcome == VerificationOutcome.VERIFICATION_INCONCLUSIVE else "error")
+            self.metrics.record_escalation("verification_failed")
+            self._emit(
+                "verification.failed",
+                {
+                    "incident_id": st.incident_id,
+                    "verdict": "verification_failed",
+                    "outcome": v_res.outcome.value,
+                    "operation_id": op_id,
+                    "approval_id": apr_id,
+                    "proposal_id": proposal_id,
+                    "reconciliation_required": True,
+                    "trueforge_turn_id": v_res.turn_id,
+                },
+            )
+            self._record_timeline(st.incident_id, "verification.failed", event_id=f"{st.incident_id}:verification.failed:{op_id}", approval_id=apr_id, proposal_id=proposal_id, operation_id=op_id, outcome=v_res.outcome.value)
+            self._emit("incident.updated", {"incident_id": st.incident_id, "status": "escalated", "raw_status": st.status.value})
+            self._record_timeline(st.incident_id, "incident.escalated", event_id=f"{st.incident_id}:incident.escalated:{op_id}", approval_id=apr_id, proposal_id=proposal_id, operation_id=op_id, outcome="escalated")
 
     def decide_approval(
         self,
@@ -358,6 +1306,10 @@ class GatewayController:
         dec_norm = (decision or "").strip().lower()
         if dec_norm not in ("approve", "reject"):
             raise HTTPException(status_code=400, detail="decision must be 'approve' or 'reject'")
+
+        new_status = "approved" if dec_norm == "approve" else "rejected"
+        decided_at = datetime.now(timezone.utc).isoformat()
+        enum_dec = ApprovalDecision.APPROVED if dec_norm == "approve" else ApprovalDecision.REJECTED
 
         with self._lock:
             apr = self.approvals.get(approval_id)
@@ -372,7 +1324,13 @@ class GatewayController:
             inc_id = apr["incident_id"]
             st = self.sessions.get(inc_id)
             gate = self._approval_gates.get(inc_id)
-            if not st or st.status != IncidentStatus.AWAITING_HUMAN_APPROVAL or not gate:
+            is_recovered_trueforge = (
+                gate is None
+                and apr.get("execution_mode") == "trueforge"
+                and bool(apr.get("trueforge_session_id"))
+                and bool(apr.get("trueforge_tool_call_id"))
+            )
+            if not st or st.status != IncidentStatus.AWAITING_HUMAN_APPROVAL or (gate is None and not is_recovered_trueforge and apr.get("execution_mode") == "trueforge"):
                 raise HTTPException(
                     status_code=409,
                     detail=f"Incident '{inc_id}' is not awaiting approval (current state: {st.status.value if st else 'none'}).",
@@ -383,15 +1341,82 @@ class GatewayController:
                     detail=f"Stale proposal conflict: approval targets '{apr['proposal_id']}', active proposal is '{st.proposed_remediation.action_id if st.proposed_remediation else 'none'}'.",
                 )
 
-            apr["status"] = "approved" if dec_norm == "approve" else "rejected"
+            ok_db, db_reason, updated_apr = self.store.decide_approval_atomic(
+                approval_id=approval_id,
+                decision_status=new_status,
+                approver=approver,
+                reason=reason,
+                decided_at=decided_at,
+                audit_event=(
+                    "approval.decided",
+                    {"approval_id": approval_id, "proposal_id": apr["proposal_id"], "decision": new_status, "approver": approver},
+                ),
+            )
+            if not ok_db:
+                if updated_apr is not None:
+                    self.approvals[approval_id] = updated_apr
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Approval '{approval_id}' is already decided ({db_reason}) and cannot be decided again.",
+                )
+
+            apr["status"] = new_status
             apr["decided_by"] = approver
             apr["decision_reason"] = reason
-            apr["decided_at"] = datetime.now(timezone.utc).isoformat()
+            apr["decided_at"] = decided_at
 
-            enum_dec = ApprovalDecision.APPROVED if dec_norm == "approve" else ApprovalDecision.REJECTED
-            gate["decision"] = (enum_dec, approver, reason or f"{dec_norm} via Gateway", None)
-            gate["done_event"].clear()
-            gate["decision_event"].set()
+            if gate is not None:
+                gate["decision"] = (enum_dec, approver, reason or f"{dec_norm} via Gateway", None)
+                gate["done_event"].clear()
+                gate["decision_event"].set()
+                done_ev = gate["done_event"]
+            elif is_recovered_trueforge:
+                done_ev = threading.Event()
+                paused = TrueForgePausedProposal(
+                    session_id=str(apr["trueforge_session_id"]),
+                    turn_id=str(apr.get("trueforge_turn_id") or ""),
+                    agent_id="",
+                    tool_call_id=str(apr["trueforge_tool_call_id"]),
+                    thread_id=str(apr.get("trueforge_thread_id") or "main"),
+                    tool_name="apply_fix",
+                    proposal_id=str(apr["proposal_id"]),
+                    incident_id=inc_id,
+                    action=str(apr["action"]),
+                    target=str(apr["target"]),
+                    change_id=str(apr.get("change_id") or ""),
+                    reason=str(st.proposed_remediation.reason or ""),
+                    executed_tools=list(apr.get("executed_tools") or []),
+                )
+                adapter = TrueForgeAdapter(metrics=self.metrics)
+
+                def _recovered_worker() -> None:
+                    try:
+                        self._execute_trueforge_decision(
+                            adapter=adapter,
+                            st=st,
+                            proposal=st.proposed_remediation,  # type: ignore[arg-type]
+                            paused=paused,
+                            apr_id=approval_id,
+                            enum_dec=enum_dec,
+                            dec_approver=approver,
+                            dec_reason=reason or "",
+                        )
+                    finally:
+                        done_ev.set()
+
+                threading.Thread(
+                    target=run_with_current_context(_recovered_worker),
+                    daemon=True,
+                    name=f"GatewayRecover-{inc_id}",
+                ).start()
+            else:
+                # Persisted stdio pending approval after Gateway restart: worker thread died, escalate safely
+                done_ev = threading.Event()
+                st.status = IncidentStatus.ESCALATED
+                self.reconciliation_required[inc_id] = True
+                self._update_timestamp(inc_id)
+                self._persist_incident(st)
+                done_ev.set()
 
         self._emit(
             "approval.updated",
@@ -403,10 +1428,31 @@ class GatewayController:
                 "approver": approver,
             },
         )
+        log_event(
+            _gw_logger,
+            logging.INFO,
+            "approval.decided",
+            incident_id=inc_id,
+            approval_id=approval_id,
+            proposal_id=apr["proposal_id"],
+            outcome=apr["status"],
+            approver=approver,
+        )
+        self._record_timeline(
+            inc_id,
+            "approval.decided",
+            event_id=f"{inc_id}:approval.decided:{approval_id}",
+            approval_id=approval_id,
+            proposal_id=apr["proposal_id"],
+            outcome=apr["status"],
+            details={"approver": approver},
+        )
         if dec_norm == "approve":
             self._emit("remediation.started", {"incident_id": inc_id, "proposal_id": apr["proposal_id"], "execution_mode": "simulated"})
+            log_event(_gw_logger, logging.INFO, "remediation.started", incident_id=inc_id, approval_id=approval_id, proposal_id=apr["proposal_id"], outcome="started")
+            self._record_timeline(inc_id, "remediation.started", event_id=f"{inc_id}:remediation.started:{approval_id}", approval_id=approval_id, proposal_id=apr["proposal_id"], outcome="started")
 
-        gate["done_event"].wait(timeout=15.0)
+        done_ev.wait(timeout=15.0)
         detail = self.get_incident_detail(inc_id)
         if dec_norm == "approve" and detail.get("execution"):
             self._emit(
@@ -418,7 +1464,208 @@ class GatewayController:
                     "execution_mode": "simulated",
                 },
             )
+            log_event(
+                _gw_logger,
+                logging.INFO,
+                "remediation.completed",
+                incident_id=inc_id,
+                approval_id=approval_id,
+                proposal_id=apr["proposal_id"],
+                operation_id=detail["execution"].get("operation_id"),
+                outcome=detail["execution"].get("status"),
+            )
+            self._record_timeline(
+                inc_id,
+                "remediation.completed",
+                event_id=f"{inc_id}:remediation.completed:{approval_id}",
+                approval_id=approval_id,
+                proposal_id=apr["proposal_id"],
+                operation_id=detail["execution"].get("operation_id"),
+                outcome=detail["execution"].get("status"),
+            )
         return {"approval": apr, "incident": detail}
+
+    def reconcile_incident(self, incident_id: str, operator: str) -> Dict[str, Any]:
+        """Authenticated, auditable verification recovery for an already-executed remediation (never calls apply_fix)."""
+        t0 = time.monotonic()
+        log_event(_gw_logger, logging.INFO, "reconciliation.started", incident_id=incident_id, outcome="started", operator=operator)
+        with self._lock:
+            st = self.sessions.get(incident_id)
+            if not st:
+                raise HTTPException(status_code=404, detail=f"Incident '{incident_id}' not found")
+            already_closed = st.status == IncidentStatus.CLOSED and not self.reconciliation_required.get(incident_id, False)
+            inc_apprs = [a for a in self.approvals.values() if a["incident_id"] == incident_id]
+            apr = inc_apprs[-1] if inc_apprs else None
+
+        if already_closed:
+            history = self.store.load_reconciliations(incident_id)
+            if history:
+                return {
+                    "incident": self.get_incident_detail(incident_id),
+                    "reconciliation": history[-1],
+                    "history": history,
+                    "idempotent_replay": True,
+                }
+
+        apr_id = apr["approval_id"] if apr else None
+        prop_id = (
+            apr["proposal_id"]
+            if apr
+            else (st.proposed_remediation.action_id if st.proposed_remediation else None)
+        )
+        by_appr, by_prop, consumed_apprs, consumed_props = self._load_actions_ledgers()
+        fix_rec = (by_appr.get(apr_id) if apr_id else None) or (by_prop.get(prop_id) if prop_id else None)
+        if fix_rec and (
+            (fix_rec.get("incident_id") and str(fix_rec.get("incident_id")) != incident_id)
+            or (apr_id and fix_rec.get("approval_id") and str(fix_rec.get("approval_id")) != apr_id)
+        ):
+            fix_rec = None
+
+        op_id = ""
+        if st.execution_result and st.execution_result.operation_id:
+            op_id = st.execution_result.operation_id
+        elif fix_rec and fix_rec.get("operation_id"):
+            op_id = str(fix_rec["operation_id"])
+            with self._lock:
+                st.execution_result = RemediationExecutionRecord(
+                    operation_id=op_id,
+                    action=str(fix_rec.get("action", st.proposed_remediation.action if st.proposed_remediation else "")),
+                    target=str(fix_rec.get("target", st.proposed_remediation.target if st.proposed_remediation else "")),
+                    change_id=fix_rec.get("change_id"),
+                    status="simulated_applied",
+                    executed_at=str(fix_rec.get("time", "")),
+                    details={"approval_id": apr_id, "proposal_id": prop_id, "reconciled_from_ledger": True},
+                )
+                self._update_timestamp(incident_id)
+                self._persist_incident(st)
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        if not op_id:
+            is_consumed = bool((apr_id and apr_id in consumed_apprs) or (prop_id and prop_id in consumed_props))
+            outcome_label = "INCONSISTENT_LEDGER_NO_OPERATION_ID" if is_consumed else "NO_APPLIED_FIX_FOUND"
+            with self._lock:
+                st.status = IncidentStatus.ESCALATED
+                self.reconciliation_required[incident_id] = True
+                self._update_timestamp(incident_id)
+                self._persist_incident(st)
+            self.store.record_reconciliation(
+                incident_id=incident_id,
+                approval_id=apr_id,
+                proposal_id=prop_id,
+                operation_id=None,
+                operator=operator,
+                outcome=outcome_label,
+                details={"consumed": is_consumed, "reason": "No operation_id found in Gateway state or applied_fixes.jsonl"},
+                reconciled_at=now_iso,
+                audit_event=(
+                    "reconciliation.recorded",
+                    {"approval_id": apr_id, "proposal_id": prop_id, "operation_id": None, "operator": operator, "outcome": outcome_label},
+                ),
+            )
+            self.metrics.record_reconciliation(False)
+            self.metrics.observe_latency("reconciliation", (time.monotonic() - t0) * 1000.0)
+            log_event(
+                _gw_logger,
+                logging.WARNING,
+                "reconciliation.failed",
+                incident_id=incident_id,
+                approval_id=apr_id,
+                proposal_id=prop_id,
+                outcome=outcome_label,
+                duration_ms=(time.monotonic() - t0) * 1000.0,
+            )
+            self._record_timeline(
+                incident_id,
+                "reconciliation.failed",
+                approval_id=apr_id,
+                proposal_id=prop_id,
+                outcome=outcome_label,
+                details={"consumed": is_consumed},
+            )
+            return {
+                "incident": self.get_incident_detail(incident_id),
+                "reconciliation": {"outcome": outcome_label, "operator": operator, "operation_id": None, "reconciled_at": now_iso},
+                "history": self.store.load_reconciliations(incident_id),
+            }
+
+        tf_session_id = str(apr.get("trueforge_session_id") or "") if apr else ""
+        if tf_session_id:
+            v_res = TrueForgeAdapter(metrics=self.metrics).run_verification_followup_turn(tf_session_id, incident_id, op_id)
+        else:
+            import incident_intel_server
+
+            raw_vf = incident_intel_server.verify_fix(incident_id=incident_id, operation_id=op_id)
+            if not raw_vf.get("success"):
+                v_res = TrueForgeVerificationResult(
+                    outcome=VerificationOutcome.VERIFICATION_ERROR,
+                    turn_id="reconcile-direct",
+                    turn_status="error",
+                    error=str(raw_vf.get("error") or "verify_fix failed"),
+                )
+            else:
+                verdict_str = str(raw_vf.get("verdict") or "").strip().lower()
+                if verdict_str == "recovered":
+                    out_enum = VerificationOutcome.VERIFIED_RECOVERED
+                elif verdict_str in ("still_failing", "partially_recovered", "not_recovered", "failed"):
+                    out_enum = VerificationOutcome.VERIFIED_FAILED
+                else:
+                    out_enum = VerificationOutcome.VERIFICATION_INCONCLUSIVE
+                v_res = TrueForgeVerificationResult(
+                    outcome=out_enum,
+                    turn_id="reconcile-direct",
+                    turn_status="done",
+                    executed_tools=["verify_fix"],
+                    verdict=verdict_str or None,
+                    metric_checked=raw_vf.get("metric_checked"),
+                    post_fix_value=raw_vf.get("post_fix_value"),
+                    threshold=raw_vf.get("threshold"),
+                    reasoning=str(raw_vf.get("reasoning") or ""),
+                    raw_output=raw_vf,
+                )
+
+        self._apply_verification_result(st, v_res, op_id, apr_id or "", prop_id or "")
+        self.store.record_reconciliation(
+            incident_id=incident_id,
+            approval_id=apr_id,
+            proposal_id=prop_id,
+            operation_id=op_id,
+            operator=operator,
+            outcome=v_res.outcome.value,
+            details={"verdict": v_res.verdict, "reasoning": v_res.reasoning, "error": v_res.error},
+            reconciled_at=now_iso,
+            audit_event=(
+                "reconciliation.recorded",
+                {"approval_id": apr_id, "proposal_id": prop_id, "operation_id": op_id, "operator": operator, "outcome": v_res.outcome.value},
+            ),
+        )
+        self.metrics.record_reconciliation(v_res.outcome == VerificationOutcome.VERIFIED_RECOVERED)
+        self.metrics.observe_latency("reconciliation", (time.monotonic() - t0) * 1000.0)
+        rec_ev = "reconciliation.completed" if v_res.outcome == VerificationOutcome.VERIFIED_RECOVERED else "reconciliation.failed"
+        log_event(
+            _gw_logger,
+            logging.INFO if v_res.outcome == VerificationOutcome.VERIFIED_RECOVERED else logging.WARNING,
+            rec_ev,
+            incident_id=incident_id,
+            approval_id=apr_id,
+            proposal_id=prop_id,
+            operation_id=op_id,
+            outcome=v_res.outcome.value,
+            duration_ms=(time.monotonic() - t0) * 1000.0,
+            error=v_res.error,
+        )
+        self._record_timeline(
+            incident_id,
+            rec_ev,
+            approval_id=apr_id,
+            proposal_id=prop_id,
+            operation_id=op_id,
+            outcome=v_res.outcome.value,
+        )
+        return {
+            "incident": self.get_incident_detail(incident_id),
+            "reconciliation": {"outcome": v_res.outcome.value, "operator": operator, "operation_id": op_id, "reconciled_at": now_iso},
+            "history": self.store.load_reconciliations(incident_id),
+        }
 
     def list_incidents(self) -> Dict[str, Any]:
         now = datetime.now(timezone.utc).isoformat()
@@ -620,13 +1867,27 @@ class GatewayController:
             if st.verification_result
             else None,
             "historical_references": [st.memory_context] if st.memory_context else [],
-            "timeline": [
-                {"timestamp": t.timestamp, "status": t.status.value, "actor": t.actor, "description": t.event_description}
-                for t in st.timeline
-            ],
+            "timeline": (
+                [
+                    {"timestamp": t.timestamp, "status": t.status.value, "actor": t.actor, "description": t.event_description}
+                    for t in st.timeline
+                ]
+                if st.timeline
+                else [
+                    {
+                        "timestamp": ev["timestamp"],
+                        "status": ev.get("outcome") or ev["event_type"],
+                        "actor": ev.get("request_id") or "gateway",
+                        "description": ev["event_type"],
+                        "event_id": ev["event_id"],
+                    }
+                    for ev in self.store.load_incident_timeline(st.incident_id)
+                ]
+            ),
             "telemetry": get_scenario_telemetry(scen) if scen else [],
             "logs": get_scenario_logs(scen, max_lines=30) if scen else [],
             "report_text": report_text,
+            "reconciliation_required": self.reconciliation_required.get(st.incident_id, False),
             "updated_at": self.updated_at_by_incident.get(st.incident_id, now),
         }
 
@@ -637,6 +1898,25 @@ class GatewayController:
 
     def get_health(self) -> Dict[str, Any]:
         return self.health_service.get_health()
+
+    def get_metrics(self) -> Dict[str, Any]:
+        snap = self.metrics.snapshot()
+        snap["durable_summary"] = self.store.get_durable_counts()
+        return snap
+
+    def verify_audit_chain(self) -> Dict[str, Any]:
+        try:
+            return self.store.verify_audit_chain()
+        except AuditIntegrityError as exc:
+            return {"valid": False, "error": str(exc)}
+
+    def get_incident_timeline(self, incident_id: str) -> Dict[str, Any]:
+        items = self.store.load_incident_timeline(incident_id)
+        with self._lock:
+            exists = incident_id in self.sessions or bool(items)
+        if not exists:
+            raise HTTPException(status_code=404, detail=f"Incident '{incident_id}' not found")
+        return {"incident_id": incident_id, "items": items, "count": len(items)}
 
 
 def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
@@ -650,6 +1930,40 @@ def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
     ctrl = controller or GatewayController()
     app = FastAPI(title="AEGIS Operations Command Center Gateway", version="2.1.0")
     app.state.controller = ctrl
+
+    @app.middleware("http")
+    async def request_correlation_middleware(request: Request, call_next):
+        req_id = validate_or_generate_request_id(request.headers.get("x-request-id"))
+        tokens = set_correlation_context(req_id, req_id)
+        t0 = time.monotonic()
+        log_event(_gw_logger, logging.INFO, "request.received", method=request.method, path=request.url.path)
+        try:
+            response = await call_next(request)
+            response.headers["X-Request-ID"] = req_id
+            log_event(
+                _gw_logger,
+                logging.INFO,
+                "request.completed",
+                outcome=str(response.status_code),
+                duration_ms=(time.monotonic() - t0) * 1000.0,
+                method=request.method,
+                path=request.url.path,
+            )
+            return response
+        except Exception as exc:
+            log_event(
+                _gw_logger,
+                logging.ERROR,
+                "request.failed",
+                outcome="error",
+                duration_ms=(time.monotonic() - t0) * 1000.0,
+                error=str(exc),
+                method=request.method,
+                path=request.url.path,
+            )
+            raise
+        finally:
+            reset_correlation_context(tokens)
     operator_auth = OperatorAuth()
     if os.environ.get("AEGIS_ENV", "development").strip().lower() == "production" and not operator_auth.configured:
         raise RuntimeError("Production gateway startup requires AEGIS_OPERATOR_USERNAME and AEGIS_OPERATOR_PASSWORD.")
@@ -701,6 +2015,14 @@ def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
     def api_health():
         return ctrl.get_health()
 
+    @app.get("/api/metrics", dependencies=[Depends(require_operator)])
+    def api_metrics():
+        return ctrl.get_metrics()
+
+    @app.get("/api/audit/verify", dependencies=[Depends(require_operator)])
+    def api_audit_verify():
+        return ctrl.verify_audit_chain()
+
     @app.get("/api/topology", dependencies=[Depends(require_operator)])
     def api_topology():
         return ctrl.get_topology()
@@ -713,9 +2035,20 @@ def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
     def api_incident_detail(incident_id: str):
         return ctrl.get_incident_detail(incident_id)
 
+    @app.get("/api/incidents/{incident_id}/timeline", dependencies=[Depends(require_operator)])
+    def api_incident_timeline(incident_id: str):
+        return ctrl.get_incident_timeline(incident_id)
+
     @app.post("/api/incidents/trigger", dependencies=[Depends(require_operator_csrf)])
     def api_trigger_incident(req: TriggerRequest):
         return ctrl.trigger_scenario(req.scenario)
+
+    @app.post("/api/incidents/{incident_id}/reconcile")
+    def api_reconcile_incident(
+        incident_id: str,
+        operator: Operator = Depends(require_operator_csrf),
+    ):
+        return ctrl.reconcile_incident(incident_id, operator.username)
 
     @app.get("/api/approvals", dependencies=[Depends(require_operator)])
     def api_approvals():

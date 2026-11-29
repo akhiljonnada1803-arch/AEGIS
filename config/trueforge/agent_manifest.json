@@ -4,7 +4,7 @@
   "description": "Incident response orchestrator with approval gate, intel guardrails, and MCP tools",
   "manifest": {
     "model": {
-      "name": "google-gemini/gemini-3-1-flash-lite",
+      "name": "google-gemini/gemini-3-6-flash",
       "params": {
         "reasoning_effort": "medium"
       }
@@ -68,8 +68,8 @@
     "config": {
       "iteration_limit": 512,
       "sandbox": {
-        "enabled": true,
-        "file_downloads": true
+        "enabled": false,
+        "file_downloads": false
       },
       "dynamic_sub_agents": {
         "enabled": true

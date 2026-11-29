@@ -36,15 +36,18 @@ Remove-Item Env:AEGIS_OPERATOR_USERNAME, Env:AEGIS_OPERATOR_PASSWORD, Env:AEGIS_
 
 
 if (-not $Stop -and -not $Status) {
+    $evidenceToken = [System.Environment]::GetEnvironmentVariable("EVIDENCE_MCP_TOKEN", "Process")
     $actionsToken = [System.Environment]::GetEnvironmentVariable("ACTIONS_MCP_TOKEN", "Process")
     $intelToken = [System.Environment]::GetEnvironmentVariable("INTEL_MCP_TOKEN", "Process")
+    $placeholderEvidence = "your_evidence_mcp_token_here"
     $placeholderActions = "your_actions_mcp_token_here"
     $placeholderIntel = "your_intel_mcp_token_here"
 
-    if ([string]::IsNullOrWhiteSpace($actionsToken) -or $actionsToken -eq $placeholderActions -or
+    if ([string]::IsNullOrWhiteSpace($evidenceToken) -or $evidenceToken -eq $placeholderEvidence -or
+        [string]::IsNullOrWhiteSpace($actionsToken) -or $actionsToken -eq $placeholderActions -or
         [string]::IsNullOrWhiteSpace($intelToken) -or $intelToken -eq $placeholderIntel) {
         Write-Host "`n[SECURITY ERROR] Cannot start MCP servers:" -ForegroundColor Red
-        Write-Host "  ACTIONS_MCP_TOKEN or INTEL_MCP_TOKEN is unset, empty, or still set to the placeholder in .env.example." -ForegroundColor Red
+        Write-Host "  EVIDENCE_MCP_TOKEN, ACTIONS_MCP_TOKEN, or INTEL_MCP_TOKEN is unset, empty, or still set to the placeholder in .env.example." -ForegroundColor Red
         Write-Host "  Please set genuine secret tokens in your .env file or environment before starting servers.`n" -ForegroundColor Yellow
         exit 1
     }
@@ -100,11 +103,6 @@ Write-Host "[START] Launching Incident Evidence Server (SSE on 127.0.0.1:8791)..
 Write-Host "[START] Launching Incident Actions Server (SSE on 127.0.0.1:8792)..." -ForegroundColor Cyan
 Write-Host "[START] Launching Incident Intel Server (SSE on 127.0.0.1:8793)..." -ForegroundColor Cyan
 
-# Launch using setsid in WSL to ensure direct loopback binding and daemon persistence for TrueForge
-$actionsToken = $env:ACTIONS_MCP_TOKEN
-$intelToken = $env:INTEL_MCP_TOKEN
-$approvalSecret = $env:APPROVAL_SIGNING_SECRET
-
 $env:ENFORCE_VALIDATION = "1"
 $env:ENFORCE_APPROVAL = "1"
 $env:PRODUCTION_MODE = "1"
@@ -115,23 +113,47 @@ if (-not $env:APPLIED_FIXES_PATH) {
     $env:APPLIED_FIXES_PATH = Join-Path $RootDir "applied_fixes.jsonl"
 }
 
-if ($actionsToken) {
-    wsl --cd "$RootDir" bash -c "export ACTIONS_MCP_TOKEN='$actionsToken'; export INTEL_MCP_TOKEN='$intelToken'; export APPROVAL_SIGNING_SECRET='$approvalSecret'; export ENFORCE_VALIDATION='1'; export ENFORCE_APPROVAL='1'; export PRODUCTION_MODE='1'; export VALIDATIONS_PATH='validations.jsonl'; export APPLIED_FIXES_PATH='applied_fixes.jsonl'; bash start_mcp.sh"
-} else {
-    wsl --cd "$RootDir" bash -c "export ENFORCE_VALIDATION='1'; export ENFORCE_APPROVAL='1'; export PRODUCTION_MODE='1'; export VALIDATIONS_PATH='validations.jsonl'; export APPLIED_FIXES_PATH='applied_fixes.jsonl'; bash start_mcp.sh"
+$LogsDir = Join-Path $RootDir "logs"
+if (-not (Test-Path $LogsDir)) {
+    New-Item -ItemType Directory -Path $LogsDir -Force | Out-Null
 }
 
-Start-Sleep -Seconds 2
+$savedEvidence = $env:EVIDENCE_MCP_TOKEN
+$savedActions = $env:ACTIONS_MCP_TOKEN
+$savedIntel = $env:INTEL_MCP_TOKEN
+$savedApproval = $env:APPROVAL_SIGNING_SECRET
 
-# Verify processes
-$wslProcs = wsl bash -c "ps -ef | grep -E 'evidence_mcp_server|apply_fix_server|incident_intel_server' | grep -v grep"
+# Launch each MCP server with only the credentials it actually requires
+Remove-Item Env:ACTIONS_MCP_TOKEN, Env:INTEL_MCP_TOKEN, Env:APPROVAL_SIGNING_SECRET -ErrorAction SilentlyContinue
+$env:EVIDENCE_MCP_TOKEN = $savedEvidence
+Start-Process -FilePath "python" -ArgumentList @("evidence_mcp_server.py", "sse", "8791") -WorkingDirectory $RootDir -WindowStyle Hidden -RedirectStandardOutput (Join-Path $LogsDir "evidence_mcp.out.log") -RedirectStandardError (Join-Path $LogsDir "evidence_mcp.err.log")
 
-if ($wslProcs) {
-    Write-Host "`n✅ MCP Servers started successfully!" -ForegroundColor Green
-    Write-Host "  - evidence_mcp_server on http://127.0.0.1:8791/sse"
-    Write-Host "  - apply_fix_server    on http://127.0.0.1:8792/sse"
+Remove-Item Env:EVIDENCE_MCP_TOKEN, Env:INTEL_MCP_TOKEN -ErrorAction SilentlyContinue
+$env:ACTIONS_MCP_TOKEN = $savedActions
+$env:APPROVAL_SIGNING_SECRET = $savedApproval
+Start-Process -FilePath "python" -ArgumentList @("apply_fix_server.py", "sse", "8792") -WorkingDirectory $RootDir -WindowStyle Hidden -RedirectStandardOutput (Join-Path $LogsDir "actions_mcp.out.log") -RedirectStandardError (Join-Path $LogsDir "actions_mcp.err.log")
+
+Remove-Item Env:EVIDENCE_MCP_TOKEN, Env:ACTIONS_MCP_TOKEN, Env:APPROVAL_SIGNING_SECRET -ErrorAction SilentlyContinue
+$env:INTEL_MCP_TOKEN = $savedIntel
+Start-Process -FilePath "python" -ArgumentList @("incident_intel_server.py", "sse", "8793") -WorkingDirectory $RootDir -WindowStyle Hidden -RedirectStandardOutput (Join-Path $LogsDir "intel_mcp.out.log") -RedirectStandardError (Join-Path $LogsDir "intel_mcp.err.log")
+
+$env:EVIDENCE_MCP_TOKEN = $savedEvidence
+$env:ACTIONS_MCP_TOKEN = $savedActions
+$env:INTEL_MCP_TOKEN = $savedIntel
+$env:APPROVAL_SIGNING_SECRET = $savedApproval
+
+Start-Sleep -Seconds 3
+
+$procs = Get-CimInstance Win32_Process | Where-Object {
+    $_.Name -like "*python*" -and ($_.CommandLine -match "evidence_mcp_server\.py" -or $_.CommandLine -match "apply_fix_server\.py" -or $_.CommandLine -match "incident_intel_server\.py")
+}
+
+if ($procs -and ($procs | Measure-Object).Count -ge 3) {
+    Write-Host "`n[OK] MCP Servers started successfully!" -ForegroundColor Green
+    Write-Host "  - evidence_mcp_server   on http://127.0.0.1:8791/sse"
+    Write-Host "  - apply_fix_server      on http://127.0.0.1:8792/sse"
     Write-Host "  - incident_intel_server on http://127.0.0.1:8793/sse"
-    Write-Host $wslProcs
+    $procs | Select-Object ProcessId, CommandLine | Format-Table -AutoSize
 } else {
-    Write-Error "Failed to start one or more MCP servers."
+    Write-Error "Failed to start one or more MCP servers. Check logs/ for details."
 }

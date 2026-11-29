@@ -38,11 +38,18 @@ class TestGatewayAPI(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self._old_env = {key: os.environ.get(key) for key in (
-            "AEGIS_OPERATOR_USERNAME", "AEGIS_OPERATOR_PASSWORD", "AEGIS_AUTH_DB_PATH", "AEGIS_ENV"
+            "AEGIS_OPERATOR_USERNAME",
+            "AEGIS_OPERATOR_PASSWORD",
+            "AEGIS_AUTH_DB_PATH",
+            "GATEWAY_DB_PATH",
+            "AEGIS_CONSUMED_APPROVALS_DB",
+            "AEGIS_ENV",
         )}
         os.environ["AEGIS_OPERATOR_USERNAME"] = "security-tester"
         os.environ["AEGIS_OPERATOR_PASSWORD"] = "a-unique-test-password-2026"
         os.environ["AEGIS_AUTH_DB_PATH"] = os.path.join(self.tmp.name, "auth.sqlite3")
+        os.environ["GATEWAY_DB_PATH"] = os.path.join(self.tmp.name, "gateway_state.db")
+        os.environ["AEGIS_CONSUMED_APPROVALS_DB"] = os.path.join(self.tmp.name, "consumed_approvals.db")
         os.environ["AEGIS_ENV"] = "development"
         self.app = create_app()
         self.client = TestClient(self.app)

@@ -106,7 +106,8 @@ flowchart TB
 | --- | --- | --- | --- |
 | **Presentation** | React SPA | Interactive Command Center, Investigation, Approval Queue (with accessible confirmation modal), 2D/3D Topology, SSE Event Stream | `frontend/src/App.tsx`, `frontend/src/store/useAegisStore.ts` |
 | **Presentation** | Marketing Landing | Static/bundled HTML entry page at `GET /` with Oxblood palette | `web/index.html` |
-| **API** | `GatewayController` | Owns in-memory `sessions`, `approvals`, `_approval_gates`, spawns `IncidentOrchestrator` threads, enforces HTTP `409` on duplicate/stale approval decisions | `gateway/app.py` |
+| **API** | `GatewayController` | Owns in-memory `sessions`, `approvals`, `_approval_gates`, routes `AEGIS_EXECUTION_MODE` (`stdio` default via `IncidentOrchestrator` or `trueforge` via `TrueForgeAdapter`), enforces HTTP `409` on duplicate/stale approval decisions | `gateway/app.py` |
+| **API** | `TrueForgeAdapter` | Connects Gateway to TrueForge (`:8790`) REST sessions/turns, extracts `tool.approval_required` proposals, executes HMAC-signed `apply_fix` via Actions MCP (`:8792/sse`) on operator approval, and runs `verify_fix` follow-up turns | `gateway/services/trueforge_adapter.py` |
 | **API** | `EventBus` | Thread-safe monotonic SSE publisher (500-event `deque`), `Last-Event-ID` replay, `snapshot.required` gap signal | `gateway/event_bus.py` |
 | **API** | `TopologyProvider` | Maps static 14-node/16-edge service graph + live `sessions` + TCP `8791` check into node statuses (`healthy`, `degraded`, `critical`, `unknown`) | `gateway/services/topology_provider.py` |
 | **API** | `DependencyHealthService` | Checks TCP `8791`, `8792`, `8793`, HTTP `8790`, `MemoryStore` path, and security env status | `gateway/services/health_service.py` |
@@ -123,5 +124,5 @@ flowchart TB
 ## 4. Evidence and Confidence
 
 - **Directly verified from source code:** All component names, ports (`8088`, `8790`, `8791`, `8792`, `8793`), class names, and boundaries were inspected directly in `gateway/`, `agents/`, `security/`, `storage/`, `frontend/src/`, and `apply_fix_server.py`.
-- **Verified through tests:** `tests/test_gateway_api.py`, `tests/test_frontend_gateway_integration.py`, `tests/test_approval_bridge.py`, `tests/security_tests/*`, and `frontend/src/test/dashboard.test.tsx`.
+- **Verified through tests:** `tests/test_gateway_api.py`, `tests/test_frontend_gateway_integration.py`, `tests/test_approval_bridge.py`, `tests/test_trueforge_bridge.py`, `tests/security_tests/*`, and `frontend/src/test/dashboard.test.tsx`.
 - **Inferred from implementation:** `intel_mcp` (port `8793`) and TrueForge (`8790`) are optional external/sibling processes probed by `DependencyHealthService` rather than required in-process dependencies of `IncidentOrchestrator`.

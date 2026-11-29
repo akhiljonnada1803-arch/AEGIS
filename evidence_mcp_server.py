@@ -12,16 +12,20 @@ from __future__ import annotations
 import csv
 import hmac
 import json
+import logging
 import os
 import re
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from security.privacy_gateway import PrivacyGateway
+from security.structured_logging import get_structured_logger, log_event
 
 _EVIDENCE_PRIVACY_GATEWAY = PrivacyGateway()
+_ev_logger = get_structured_logger("evidence-mcp", "aegis.evidence_mcp")
 
 from state import DEFAULT_INVESTIGATION_WINDOW_MINUTES, sanitize_evidence_text
 
@@ -339,8 +343,33 @@ def get_deploy_history(
     return _EVIDENCE_PRIVACY_GATEWAY.prepare_for_llm(payload).sanitized_payload
 
 
+def validate_evidence_mcp_startup(transport: str, token: str, env: Optional[Dict[str, str]] = None) -> None:
+    """Fail closed when Evidence MCP HTTP/SSE transport has no EVIDENCE_MCP_TOKEN.
+
+    Unauthenticated network startup is permitted ONLY outside production when
+    ALLOW_INSECURE_MCP_DEV=1 is explicitly set. Production never allows this override.
+    """
+    e = env if env is not None else os.environ
+    is_network = transport in ("sse", "--sse", "streamable-http", "--streamable-http")
+    is_prod = (
+        str(e.get("PRODUCTION_MODE", "")).strip() == "1"
+        or str(e.get("AEGIS_ENV", "")).strip().lower() == "production"
+    )
+    if not is_network or (token or "").strip():
+        return
+    if is_prod:
+        raise RuntimeError(
+            "Security startup failure: EVIDENCE_MCP_TOKEN is required for Evidence MCP network transport in production."
+        )
+    if str(e.get("ALLOW_INSECURE_MCP_DEV", "")).strip() != "1":
+        raise RuntimeError(
+            "Security startup failure: EVIDENCE_MCP_TOKEN is required for Evidence MCP network transport "
+            "(set ALLOW_INSECURE_MCP_DEV=1 only for explicit unauthenticated local development)."
+        )
+
+
 class BearerAuthMiddleware:
-    """Optional ASGI middleware enforcing Authorization: Bearer <token> when EVIDENCE_MCP_TOKEN is configured."""
+    """ASGI middleware enforcing Authorization: Bearer <token> when EVIDENCE_MCP_TOKEN is configured."""
     def __init__(self, app: Any, token: str):
         self.app = app
         self.token = token.strip()
@@ -352,6 +381,7 @@ class BearerAuthMiddleware:
             expected = f"Bearer {self.token}" if self.token else ""
             is_valid = bool(self.token and hmac.compare_digest(auth_header, expected))
             if not is_valid:
+                log_event(_ev_logger, logging.WARNING, "mcp.auth.failed", outcome="unauthorized", path=scope.get("path"))
                 body = json.dumps({"error": "Unauthorized: invalid or missing bearer token"}).encode("utf-8")
                 await send({
                     "type": "http.response.start",
@@ -372,12 +402,13 @@ class BearerAuthMiddleware:
 if __name__ == "__main__":
     transport = sys.argv[1] if len(sys.argv) > 1 else "stdio"
     token = os.environ.get("EVIDENCE_MCP_TOKEN", "").strip()
+    validate_evidence_mcp_startup(transport, token)
     if transport in ("sse", "--sse"):
         port = int(sys.argv[2]) if len(sys.argv) > 2 else 8791
         host = "127.0.0.1"
-        print(f"Starting evidence_mcp_server on {host}:{port} via SSE...", flush=True)
+        log_event(_ev_logger, logging.INFO, "mcp.server.starting", outcome="starting", transport="sse", port=port)
         if token:
-            print("[AUTH] Bearer token protection enabled for incident-evidence SSE transport.", flush=True)
+            log_event(_ev_logger, logging.INFO, "mcp.auth.enabled", outcome="enabled", transport="sse", port=port)
             import anyio
             import uvicorn
 
@@ -391,8 +422,19 @@ if __name__ == "__main__":
     elif transport in ("streamable-http", "--streamable-http"):
         port = int(sys.argv[2]) if len(sys.argv) > 2 else 8791
         host = "127.0.0.1"
-        print(f"Starting evidence_mcp_server on {host}:{port} via streamable-http...", flush=True)
-        mcp.run(transport="streamable-http", host=host, port=port)
+        log_event(_ev_logger, logging.INFO, "mcp.server.starting", outcome="starting", transport="streamable-http", port=port)
+        if token:
+            log_event(_ev_logger, logging.INFO, "mcp.auth.enabled", outcome="enabled", transport="streamable-http", port=port)
+            import anyio
+            import uvicorn
+
+            starlette_app = mcp.streamable_http_app()
+            authed_app = BearerAuthMiddleware(starlette_app, token)
+            config = uvicorn.Config(authed_app, host=host, port=port, log_level="info")
+            server = uvicorn.Server(config)
+            anyio.run(server.serve)
+        else:
+            mcp.run(transport="streamable-http", host=host, port=port)
     else:
         mcp.run(transport="stdio")
 

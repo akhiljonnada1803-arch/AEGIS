@@ -9,6 +9,8 @@ mcp_audit.jsonl
 consumed_approvals.db*
 *.approvals.db*
 *.budget.db*
+data/gateway_state.db*
+*.sqlite3*
 .last_live_turn
 memory/memory.json
 data/auth/

@@ -5,11 +5,61 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import threading
+import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
 from security.encryption_manager import EncryptionError, EncryptionManager
 from security.key_manager import KeyManager
+
+_THREAD_APPEND_LOCK = threading.Lock()
+
+
+@contextmanager
+def _cross_process_jsonl_lock(target: Path, timeout_s: float = 10.0) -> Iterator[None]:
+    """Acquire an intra-process thread lock and an OS advisory/range lock on a sidecar .lock file."""
+    lock_path = Path(f"{target}.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with _THREAD_APPEND_LOCK:
+        fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+        locked = False
+        try:
+            deadline = time.monotonic() + timeout_s
+            while True:
+                try:
+                    if os.name == "nt":
+                        import msvcrt
+
+                        os.lseek(fd, 0, os.SEEK_SET)
+                        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl
+
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    locked = True
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"Timed out waiting for JSONL append lock on {target.name}")
+                    time.sleep(0.01)
+            yield
+        finally:
+            if locked:
+                try:
+                    if os.name == "nt":
+                        import msvcrt
+
+                        os.lseek(fd, 0, os.SEEK_SET)
+                        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+
+                        fcntl.flock(fd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+            os.close(fd)
 
 
 def encryption_at_rest_enabled() -> bool:
@@ -34,10 +84,13 @@ class EncryptedRecordStore:
         self.encryption_manager = encryption_manager
 
     def append(self, payload: Dict[str, Any], aad: str = "aegis-jsonl") -> Dict[str, Any]:
-        envelope = self.encryption_manager.encrypt_record(payload, aad=aad)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(envelope, separators=(",", ":")) + "\n")
+        with _cross_process_jsonl_lock(self.path):
+            envelope = self.encryption_manager.encrypt_record(payload, aad=aad)
+            with self.path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(envelope, separators=(",", ":")) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
         return envelope
 
     def write_record(self, record: Dict[str, Any], aad: str = "aegis-jsonl") -> Dict[str, Any]:
@@ -82,8 +135,11 @@ def append_jsonl_record(path: Path | str, record: Dict[str, Any], aad: str = "ae
         EncryptedRecordStore(target, em).append(record, aad=aad)
         return
     target.parent.mkdir(parents=True, exist_ok=True)
-    with target.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record) + "\n")
+    with _cross_process_jsonl_lock(target):
+        with target.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
 
 
 def read_jsonl_records(path: Path | str) -> List[Dict[str, Any]]:

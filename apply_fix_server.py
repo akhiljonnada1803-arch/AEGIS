@@ -8,9 +8,13 @@ import time
 import uuid
 from pathlib import Path
 
+import logging
 from state import verify_approval_token
+from security.structured_logging import get_structured_logger, log_event
 from storage.approval_store import SQLiteApprovalStore
 from storage.encrypted_records import append_jsonl_record, read_jsonl_records
+
+_act_logger = get_structured_logger("actions-mcp", "aegis.actions_mcp")
 
 try:
     from mcp.server import MCPServer
@@ -328,7 +332,43 @@ def apply_fix(
     resp = dict(record)
     host_time = resp.pop("time", "")
     resp["host_clock_recorded_at"] = host_time
+    log_event(
+        _act_logger,
+        logging.INFO,
+        "mcp.tool.completed",
+        incident_id=inc_s,
+        proposal_id=prop_s,
+        approval_id=appr_id,
+        operation_id=record["operation_id"],
+        outcome="simulated_applied",
+        tool="apply_fix",
+    )
     return {"status": "simulated_applied", **resp}
+
+
+def validate_actions_mcp_startup(transport: str, token: str, env: Optional[Dict[str, str]] = None) -> None:
+    """Fail closed when Actions MCP HTTP/SSE transport has no ACTIONS_MCP_TOKEN.
+
+    Unauthenticated network startup is permitted ONLY outside production when
+    ALLOW_INSECURE_MCP_DEV=1 is explicitly set. Production never allows this override.
+    """
+    e = env if env is not None else os.environ
+    is_network = transport in ("sse", "--sse", "streamable-http", "--streamable-http")
+    is_prod = (
+        str(e.get("PRODUCTION_MODE", "")).strip() == "1"
+        or str(e.get("AEGIS_ENV", "")).strip().lower() == "production"
+    )
+    if not is_network or (token or "").strip():
+        return
+    if is_prod:
+        raise RuntimeError(
+            "Security startup failure: ACTIONS_MCP_TOKEN is required for Actions MCP network transport in production."
+        )
+    if str(e.get("ALLOW_INSECURE_MCP_DEV", "")).strip() != "1":
+        raise RuntimeError(
+            "Security startup failure: ACTIONS_MCP_TOKEN is required for Actions MCP network transport "
+            "(set ALLOW_INSECURE_MCP_DEV=1 only for explicit unauthenticated local development)."
+        )
 
 
 class BearerAuthMiddleware:
@@ -344,6 +384,7 @@ class BearerAuthMiddleware:
             expected = f"Bearer {self.token}" if self.token else ""
             is_valid = bool(self.token and hmac.compare_digest(auth_header, expected))
             if not is_valid:
+                log_event(_act_logger, logging.WARNING, "mcp.auth.failed", outcome="unauthorized", path=scope.get("path"))
                 body = json.dumps({"error": "Unauthorized: invalid or missing bearer token"}).encode("utf-8")
                 await send({
                     "type": "http.response.start",
@@ -364,13 +405,14 @@ class BearerAuthMiddleware:
 if __name__ == "__main__":
     transport = sys.argv[1] if len(sys.argv) > 1 else "stdio"
     token = os.environ.get("ACTIONS_MCP_TOKEN", "").strip()
+    validate_actions_mcp_startup(transport, token)
 
     if transport in ("sse", "--sse"):
         port = int(sys.argv[2]) if len(sys.argv) > 2 else 8792
         host = "127.0.0.1"
-        print(f"Starting apply_fix_server on {host}:{port} via SSE...", flush=True)
+        log_event(_act_logger, logging.INFO, "mcp.server.starting", outcome="starting", transport="sse", port=port)
         if token:
-            print("[AUTH] Bearer token protection enabled for incident-actions SSE transport.", flush=True)
+            log_event(_act_logger, logging.INFO, "mcp.auth.enabled", outcome="enabled", transport="sse", port=port)
             import anyio
             import uvicorn
 
@@ -381,5 +423,21 @@ if __name__ == "__main__":
             anyio.run(server.serve)
         else:
             mcp.run(transport="sse", host=host, port=port)
+    elif transport in ("streamable-http", "--streamable-http"):
+        port = int(sys.argv[2]) if len(sys.argv) > 2 else 8792
+        host = "127.0.0.1"
+        log_event(_act_logger, logging.INFO, "mcp.server.starting", outcome="starting", transport="streamable-http", port=port)
+        if token:
+            log_event(_act_logger, logging.INFO, "mcp.auth.enabled", outcome="enabled", transport="streamable-http", port=port)
+            import anyio
+            import uvicorn
+
+            starlette_app = mcp.streamable_http_app()
+            authed_app = BearerAuthMiddleware(starlette_app, token)
+            config = uvicorn.Config(authed_app, host=host, port=port, log_level="info")
+            server = uvicorn.Server(config)
+            anyio.run(server.serve)
+        else:
+            mcp.run(transport="streamable-http", host=host, port=port)
     else:
         mcp.run(transport="stdio")
