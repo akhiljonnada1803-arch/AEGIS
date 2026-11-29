@@ -143,6 +143,7 @@ class TestSlice4AdversarialReview(unittest.TestCase):
                 "AEGIS_OPERATOR_USERNAME": "slice4-dashboard-operator",
                 "AEGIS_OPERATOR_PASSWORD": "a-unique-dashboard-test-password-2026",
                 "AEGIS_AUTH_DB_PATH": str(Path(tempfile.gettempdir()) / f"slice4-auth-{os.getpid()}.sqlite3"),
+                "GATEWAY_DB_PATH": str(Path(tempfile.gettempdir()) / f"slice4-gw-{os.getpid()}.db"),
                 "AEGIS_ENV": "development",
             },
             clear=False,
