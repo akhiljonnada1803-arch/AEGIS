@@ -7,6 +7,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from typing import Dict, Optional
 
 import logging
 from state import verify_approval_token
