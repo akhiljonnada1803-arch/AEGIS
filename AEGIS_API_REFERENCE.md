@@ -76,3 +76,16 @@ Mounted on FastAPI for backward compatibility with `web/index.html` / `web/dashb
 - `GET /api/health` and all other operational `/api/*` routes: require a valid operator session.
 - State-changing routes (incident trigger, approval decision, legacy action, logout): also require `X-CSRF-Token` matching the `aegis_csrf` cookie and a trusted request origin.
 - Approval identity is derived exclusively from the authenticated session. Legacy `X-Operator-Id` and request-body `approver` values are not authentication credentials. `approval_id` is required explicitly for decisions.
+
+---
+
+## Execution Modes & TrueForge Human Approval Bridge
+
+- `AEGIS_EXECUTION_MODE` (`stdio` default | `trueforge`) selects the orchestration path in `GatewayController.trigger_scenario` (`gateway/app.py`):
+  - `stdio`: Runs `IncidentOrchestrator` (`agents/orchestrator.py`) against local stdio MCP servers.
+  - `trueforge`: Runs `TrueForgeAdapter` (`gateway/services/trueforge_adapter.py`) against the TrueForge runtime (`TRUEFORGE_URL`, default `http://127.0.0.1:8790`) and agent `incident-orchestrator`.
+- **Approval Bridge (`trueforge` mode):**
+  - TrueForge pauses at `apply_fix` (`state.required_actions` with `type == "tool.approval_required"`). Gateway maps the pending tool call into a `PendingApproval` record (`execution_mode="trueforge"`).
+  - Operator decisions via `POST /api/approvals/{approval_id}/decision` require an authenticated session, `X-CSRF-Token`, and trusted origin:
+    - `reject`: Submits `user.tool_approval` (`allow=False`) to TrueForge and marks the incident `escalated`.
+    - `approve`: Mints a single-use HMAC-SHA256 `approval_token` bound to `(approval_id, proposal_id, incident_id, action, target, change_id, approver)` (`state.issue_approval_token`), executes `apply_fix` against Actions MCP (`ACTIONS_MCP_URL`, default `http://127.0.0.1:8792/sse`) with `ENFORCE_VALIDATION=1` and `ENFORCE_APPROVAL=1`, closes the paused TrueForge tool call (`allow=False` with explanation since `UserToolApprovalInputEvent` cannot inject `approval_token` into MCP tool arguments), and runs a TrueForge follow-up turn (`verify_fix` via Intel MCP `:8793`).

@@ -1,0 +1,2 @@
+# Enforce LF line endings for shell scripts so WSL/Linux execution never fails on CRLF
+*.sh text eol=lf

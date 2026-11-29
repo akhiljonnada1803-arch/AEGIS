@@ -31,7 +31,13 @@ from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
 from cost_intelligence import CostTracker
-from gateway.services import DependencyHealthService, TopologyProvider
+from gateway.services import (
+    DependencyHealthService,
+    TopologyProvider,
+    TrueForgeAdapter,
+    TrueForgeAdapterError,
+    VerificationOutcome,
+)
 from security.transport_policy import validate_transport_config
 from security.operator_auth import Operator, OperatorAuth, require_operator, require_operator_csrf
 
@@ -45,10 +51,14 @@ from gateway.event_bus import EventBus
 from memory.memory_store import MemoryStore
 from state import (
     ApprovalDecision,
+    HumanApprovalRecord,
     IncidentState,
     IncidentStatus,
+    RemediationExecutionRecord,
     RemediationProposal,
+    VerificationResult,
     VerificationVerdict,
+    issue_approval_token,
 )
 from web.server import get_applied_fixes, get_memory_data, get_scenario_logs, get_scenario_telemetry
 
@@ -91,6 +101,12 @@ INFRASTRUCTURE_EDGES = [
     {"source": "kafka-event-bus", "target": "search-indexer"},
     {"source": "search-indexer", "target": "primary-postgres"},
 ]
+
+
+def get_execution_mode() -> str:
+    """Returns 'trueforge' when AEGIS_EXECUTION_MODE=trueforge, else 'stdio' (default)."""
+    mode = os.environ.get("AEGIS_EXECUTION_MODE", "stdio").strip().lower()
+    return "trueforge" if mode == "trueforge" else "stdio"
 
 
 def _check_tcp(port: int, host: str = "127.0.0.1", timeout: float = 0.15) -> bool:
@@ -337,15 +353,368 @@ class GatewayController:
                     },
                 )
             except Exception as exc:
+                with self._lock:
+                    if incident_id in self.sessions:
+                        self.sessions[incident_id].status = IncidentStatus.ESCALATED
+                        self._update_timestamp(incident_id)
                 self._emit("incident.updated", {"incident_id": incident_id, "status": "escalated", "error": str(exc)})
             finally:
                 ready_ev.set()
                 done_ev.set()
 
-        t = threading.Thread(target=worker, daemon=True, name=f"GatewayOrch-{incident_id}")
+        def worker_trueforge():
+            try:
+                adapter = TrueForgeAdapter()
+                st = IncidentState(
+                    incident_id=incident_id,
+                    alert=alert,
+                    severity=alert.severity,
+                    status=IncidentStatus.PARALLEL_INVESTIGATION,
+                )
+                with self._lock:
+                    self.sessions[incident_id] = st
+                    self._update_timestamp(incident_id)
+
+                alert_dict = {
+                    "incident_id": alert.incident_id,
+                    "alert_name": alert.alert_name,
+                    "service": alert.service,
+                    "severity": alert.severity,
+                    "triggered_at": alert.triggered_at,
+                    "metric": alert.metric,
+                    "value": alert.value,
+                    "threshold": alert.threshold,
+                    "description": alert.description,
+                }
+                paused = adapter.start_incident_turn(alert_dict)
+                proposal = RemediationProposal(
+                    action_id=paused.proposal_id or f"PROP-{incident_id}-1",
+                    action=paused.action,
+                    target=paused.target,
+                    change_id=paused.change_id,
+                    description=paused.reason,
+                    reason=paused.reason,
+                    risk="medium",
+                    requires_approval=True,
+                )
+                apr_id = f"APR-{st.incident_id}-{proposal.action_id}"
+                with self._lock:
+                    st.status = IncidentStatus.AWAITING_HUMAN_APPROVAL
+                    st.proposed_remediation = proposal
+                    self.sessions[st.incident_id] = st
+                    self._update_timestamp(st.incident_id)
+                    gate["mode"] = "trueforge"
+                    gate["paused"] = paused
+                    self.approvals[apr_id] = {
+                        "approval_id": apr_id,
+                        "incident_id": st.incident_id,
+                        "proposal_id": proposal.action_id,
+                        "action": proposal.action,
+                        "target": proposal.target,
+                        "change_id": proposal.change_id,
+                        "risk": proposal.risk,
+                        "blast_radius": [proposal.target],
+                        "status": "pending",
+                        "execution_mode": "trueforge",
+                        "trueforge_session_id": paused.session_id,
+                        "trueforge_turn_id": paused.turn_id,
+                        "executed_tools": paused.executed_tools,
+                        "created_at": datetime.now(timezone.utc).isoformat(),
+                    }
+
+                self._emit(
+                    "remediation.proposed",
+                    {
+                        "incident_id": st.incident_id,
+                        "proposal_id": proposal.action_id,
+                        "action": proposal.action,
+                        "target": proposal.target,
+                        "execution_mode": "trueforge",
+                    },
+                )
+                self._emit(
+                    "approval.requested",
+                    {
+                        "approval_id": apr_id,
+                        "incident_id": st.incident_id,
+                        "proposal_id": proposal.action_id,
+                        "action": proposal.action,
+                        "target": proposal.target,
+                        "status": "pending",
+                        "execution_mode": "trueforge",
+                    },
+                )
+                ready_ev.set()
+
+                if not dec_ev.wait(timeout=600):
+                    adapter.submit_tool_approval(
+                        paused.session_id, paused.turn_id, paused.tool_call_id, paused.thread_id,
+                        allow=False, reason="Gateway approval timed out",
+                    )
+                    with self._lock:
+                        st.status = IncidentStatus.ESCALATED
+                    return
+
+                with self._lock:
+                    res = gate["decision"] or (ApprovalDecision.REJECTED, "Operator", "No decision", None)
+                    dec_ev.clear()
+                enum_dec, dec_approver, dec_reason, _ = res
+
+                if enum_dec != ApprovalDecision.APPROVED:
+                    adapter.submit_tool_approval(
+                        paused.session_id, paused.turn_id, paused.tool_call_id, paused.thread_id,
+                        allow=False, reason=f"Rejected by {dec_approver}: {dec_reason}",
+                    )
+                    with self._lock:
+                        st.approval_status = HumanApprovalRecord(
+                            decision=ApprovalDecision.REJECTED,
+                            approver=dec_approver,
+                            decision_reason=dec_reason or "",
+                            incident_id=st.incident_id,
+                            original_action_id=proposal.action_id,
+                            approval_id=apr_id,
+                        )
+                        st.status = IncidentStatus.ESCALATED
+                        self._update_timestamp(st.incident_id)
+                    self._emit("incident.updated", {"incident_id": st.incident_id, "status": "escalated", "raw_status": st.status.value})
+                    return
+
+                # Approved: mint single-use HMAC token bound to operator + proposal, execute via Actions MCP
+                hmac_tok = issue_approval_token(
+                    incident_id=paused.incident_id or st.incident_id,
+                    proposal_id=proposal.action_id,
+                    action=proposal.action,
+                    target_service=proposal.target,
+                    change_id=proposal.change_id,
+                    approver=dec_approver,
+                    approval_id=apr_id,
+                )
+                try:
+                    exec_res = adapter.execute_approved_fix_via_mcp(paused, hmac_tok)
+                except TrueForgeAdapterError as exc:
+                    try:
+                        adapter.submit_tool_approval(
+                            paused.session_id, paused.turn_id, paused.tool_call_id, paused.thread_id,
+                            allow=False, reason=f"Actions MCP outcome ambiguous/failed: {exc}",
+                        )
+                    except Exception:
+                        pass
+                    with self._lock:
+                        st.approval_status = HumanApprovalRecord(
+                            decision=ApprovalDecision.APPROVED,
+                            approver=dec_approver,
+                            decision_reason=dec_reason or "",
+                            incident_id=st.incident_id,
+                            original_action_id=proposal.action_id,
+                            approved_action=proposal.action,
+                            approved_target=proposal.target,
+                            approved_change_id=proposal.change_id,
+                            used=False,
+                            approval_id=apr_id,
+                        )
+                        st.execution_result = RemediationExecutionRecord(
+                            operation_id="",
+                            action=proposal.action,
+                            target=proposal.target,
+                            change_id=proposal.change_id,
+                            status="ambiguous_or_failed",
+                            executed_at=datetime.now(timezone.utc).isoformat(),
+                            details={
+                                "approval_id": apr_id,
+                                "proposal_id": proposal.action_id,
+                                "reconciliation_required": True,
+                            },
+                            error=(
+                                f"Remediation outcome unverified (reconcile against Actions MCP "
+                                f"applied_fixes.jsonl and consumed_approvals.db before any retry): {exc}"
+                            ),
+                        )
+                        st.status = IncidentStatus.ESCALATED
+                        self._update_timestamp(st.incident_id)
+                    self._emit(
+                        "incident.updated",
+                        {
+                            "incident_id": st.incident_id,
+                            "status": "escalated",
+                            "raw_status": st.status.value,
+                            "reconciliation_required": True,
+                            "approval_id": apr_id,
+                            "proposal_id": proposal.action_id,
+                        },
+                    )
+                    return
+
+                if exec_res.get("status") != "simulated_applied":
+                    try:
+                        adapter.submit_tool_approval(
+                            paused.session_id, paused.turn_id, paused.tool_call_id, paused.thread_id,
+                            allow=False, reason=f"Actions MCP rejected: {exec_res.get('reason', 'unknown')}",
+                        )
+                    except Exception:
+                        pass
+                    with self._lock:
+                        st.execution_result = RemediationExecutionRecord(
+                            operation_id="",
+                            action=proposal.action,
+                            target=proposal.target,
+                            change_id=proposal.change_id,
+                            status="rejected",
+                            executed_at=datetime.now(timezone.utc).isoformat(),
+                            details={"approval_id": apr_id, "proposal_id": proposal.action_id},
+                            error=str(exec_res.get("reason", "Actions MCP rejected")),
+                        )
+                        st.status = IncidentStatus.ESCALATED
+                        self._update_timestamp(st.incident_id)
+                    self._emit("incident.updated", {"incident_id": st.incident_id, "status": "escalated", "raw_status": st.status.value})
+                    return
+
+                op_id = str(exec_res.get("operation_id", ""))
+                # Persist execution & consumed approval immediately before verification so op_id is never lost
+                with self._lock:
+                    st.approval_status = HumanApprovalRecord(
+                        decision=ApprovalDecision.APPROVED,
+                        approver=dec_approver,
+                        decision_reason=dec_reason or "",
+                        incident_id=st.incident_id,
+                        original_action_id=proposal.action_id,
+                        approved_action=proposal.action,
+                        approved_target=proposal.target,
+                        approved_change_id=proposal.change_id,
+                        used=True,
+                        approval_id=apr_id,
+                    )
+                    st.execution_result = RemediationExecutionRecord(
+                        operation_id=op_id,
+                        action=proposal.action,
+                        target=proposal.target,
+                        change_id=proposal.change_id,
+                        status="simulated_applied",
+                        executed_at=str(exec_res.get("host_clock_recorded_at", "")),
+                        details={"approval_id": apr_id, "proposal_id": proposal.action_id},
+                    )
+                    self._update_timestamp(st.incident_id)
+
+                # Close paused tool call cleanly and run TrueForge verify_fix follow-up turn
+                try:
+                    adapter.submit_tool_approval(
+                        paused.session_id, paused.turn_id, paused.tool_call_id, paused.thread_id,
+                        allow=False, reason=f"Executed via Gateway-authorized Actions MCP operation_id={op_id}",
+                    )
+                except TrueForgeAdapterError as exc:
+                    with self._lock:
+                        st.verification_result = VerificationResult(
+                            verdict=VerificationVerdict.VERIFICATION_FAILED,
+                            metric_checked=alert.metric,
+                            post_fix_value=0.0,
+                            threshold=alert.threshold,
+                            details=f"Remediation applied (operation_id={op_id}) but TrueForge pause closure failed: {exc}",
+                            timestamp=datetime.now(timezone.utc).isoformat(),
+                        )
+                        st.status = IncidentStatus.ESCALATED
+                        self._update_timestamp(st.incident_id)
+                    self._emit(
+                        "verification.failed",
+                        {"incident_id": st.incident_id, "operation_id": op_id, "reconciliation_required": True},
+                    )
+                    self._emit("incident.updated", {"incident_id": st.incident_id, "status": "escalated", "raw_status": st.status.value})
+                    return
+
+                v_res = adapter.run_verification_followup_turn(paused.session_id, st.incident_id, op_id)
+                now_iso = datetime.now(timezone.utc).isoformat()
+                if v_res.outcome == VerificationOutcome.VERIFIED_RECOVERED:
+                    with self._lock:
+                        st.verification_result = VerificationResult(
+                            verdict=VerificationVerdict.RECOVERED,
+                            metric_checked=v_res.metric_checked or alert.metric,
+                            post_fix_value=v_res.post_fix_value if v_res.post_fix_value is not None else alert.threshold,
+                            threshold=v_res.threshold if v_res.threshold is not None else alert.threshold,
+                            details=v_res.reasoning or f"Verified via TrueForge turn {v_res.turn_id}",
+                            timestamp=now_iso,
+                        )
+                        st.status = IncidentStatus.CLOSED
+                        self._update_timestamp(st.incident_id)
+                    self._emit(
+                        "verification.completed",
+                        {
+                            "incident_id": st.incident_id,
+                            "verdict": "recovered",
+                            "operation_id": op_id,
+                            "trueforge_turn_id": v_res.turn_id,
+                        },
+                    )
+                    self._emit("incident.updated", {"incident_id": st.incident_id, "status": "resolved", "raw_status": st.status.value})
+                elif v_res.outcome == VerificationOutcome.VERIFIED_FAILED:
+                    verdict_enum = (
+                        VerificationVerdict.PARTIALLY_RECOVERED
+                        if v_res.verdict == "partially_recovered"
+                        else VerificationVerdict.STILL_FAILING
+                    )
+                    with self._lock:
+                        st.verification_result = VerificationResult(
+                            verdict=verdict_enum,
+                            metric_checked=v_res.metric_checked or alert.metric,
+                            post_fix_value=v_res.post_fix_value if v_res.post_fix_value is not None else alert.value,
+                            threshold=v_res.threshold if v_res.threshold is not None else alert.threshold,
+                            details=v_res.reasoning or f"Verification reported {verdict_enum.value} (operation_id={op_id})",
+                            timestamp=now_iso,
+                        )
+                        st.status = IncidentStatus.NOT_RECOVERED
+                        self._update_timestamp(st.incident_id)
+                    self._emit(
+                        "verification.failed",
+                        {
+                            "incident_id": st.incident_id,
+                            "verdict": verdict_enum.value,
+                            "operation_id": op_id,
+                            "trueforge_turn_id": v_res.turn_id,
+                        },
+                    )
+                    self._emit("incident.updated", {"incident_id": st.incident_id, "status": "escalated", "raw_status": st.status.value})
+                else:
+                    with self._lock:
+                        st.verification_result = VerificationResult(
+                            verdict=VerificationVerdict.VERIFICATION_FAILED,
+                            metric_checked=v_res.metric_checked or alert.metric,
+                            post_fix_value=v_res.post_fix_value if v_res.post_fix_value is not None else 0.0,
+                            threshold=v_res.threshold if v_res.threshold is not None else alert.threshold,
+                            details=(
+                                f"[{v_res.outcome.value}] {v_res.error or v_res.reasoning} "
+                                f"(remediation executed operation_id={op_id}, approval_id={apr_id}, proposal_id={proposal.action_id}; recovery unverified)"
+                            ),
+                            timestamp=now_iso,
+                        )
+                        st.status = IncidentStatus.ESCALATED
+                        self._update_timestamp(st.incident_id)
+                    self._emit(
+                        "verification.failed",
+                        {
+                            "incident_id": st.incident_id,
+                            "verdict": "verification_failed",
+                            "outcome": v_res.outcome.value,
+                            "operation_id": op_id,
+                            "approval_id": apr_id,
+                            "proposal_id": proposal.action_id,
+                            "reconciliation_required": True,
+                            "trueforge_turn_id": v_res.turn_id,
+                        },
+                    )
+                    self._emit("incident.updated", {"incident_id": st.incident_id, "status": "escalated", "raw_status": st.status.value})
+            except Exception as exc:
+                with self._lock:
+                    if incident_id in self.sessions:
+                        self.sessions[incident_id].status = IncidentStatus.ESCALATED
+                        self._update_timestamp(incident_id)
+                self._emit("incident.updated", {"incident_id": incident_id, "status": "escalated", "error": str(exc)})
+            finally:
+                ready_ev.set()
+                done_ev.set()
+
+        exec_mode = get_execution_mode()
+        target_fn = worker_trueforge if exec_mode == "trueforge" else worker
+        t = threading.Thread(target=target_fn, daemon=True, name=f"GatewayOrch-{exec_mode}-{incident_id}")
         gate["worker"] = t
         t.start()
-        ready_ev.wait(timeout=10.0)
+        ready_ev.wait(timeout=30.0 if exec_mode == "trueforge" else 10.0)
         return self.get_incident_detail(incident_id)
 
     def decide_approval(
