@@ -1,0 +1,235 @@
+{
+  "manifest_version": "1.0.0",
+  "schema_version": "1.1.0",
+  "extractor_version": "ml-v1.0",
+  "extraction_mode": "alert_time",
+  "generated_at": "2026-12-01T00:00:00+00:00",
+  "record_count": 9,
+  "dataset_jsonl_path": "data/ml/curated_incidents.jsonl",
+  "dataset_jsonl_sha256": "e3c23baaaac7431dd671e99e3bc34536222b8f5e44411ca1c66f144235d3782c",
+  "scenarios": [
+    {
+      "scenario_name": "Apache",
+      "incident_id": "IR-007",
+      "lineage_id": "apache_dirindex_cfg301",
+      "split_group": "lineage:apache_dirindex_cfg301",
+      "grouping_rationale": "Unique Apache HTTP 403 DirectoryIndex misconfiguration fixture lineage.",
+      "files_sha256": {
+        "alert.json": "aba51b6846a3048734620e04682f702087847d6b914748c3b0232019f56c6a37",
+        "app.log": "a94ae8f79addefb3cfcebabd8d4af22c6dda67eb2c71c95136561a0fc064d921",
+        "metrics.csv": "95374415167a72493637210d51b1bceed6fa8259923d0dc7b623bb8ed5fee9d1",
+        "deploys.json": "2398faa3ac275579a88a83a86e2dfa3d537c1f44004fac23913cca739193b107",
+        "outcomes.json": "d8b39b47edc7fb9c2109438690f1c2c654994497aedfa984c2ce1932a575e90f"
+      },
+      "excluded_artifacts_present": [
+        "escalation_summary.md",
+        "report.md"
+      ],
+      "missing_optional_files": []
+    },
+    {
+      "scenario_name": "SSH",
+      "incident_id": "IR-008",
+      "lineage_id": "ssh_auth_cfg302",
+      "split_group": "lineage:ssh_auth_cfg302",
+      "grouping_rationale": "Unique SSH auth failure burst fixture lineage.",
+      "files_sha256": {
+        "alert.json": "f36f85d517e791938f998032754f60e038a659ee7937e1ca66b5a5613457e34d",
+        "app.log": "901f951133e98c0f69b730c7a6b3b7ce86d930ac01c9ca2ed2615942b2c25402",
+        "metrics.csv": "3509b973788070ac69f759a2c068f8da15081a33f387a8a04f0cd5df2d2c4de6",
+        "deploys.json": "ffaa97f6fec736e9a354e324404df597f62fafc8645989b35f3074d6058ea77a",
+        "outcomes.json": "bc554479b000bfc41b835bec37fc59c8ea30a72ce76f9e9af8826567ddf60fd8"
+      },
+      "excluded_artifacts_present": [
+        "report.md"
+      ],
+      "missing_optional_files": []
+    },
+    {
+      "scenario_name": "bad_deploy",
+      "incident_id": "IR-003",
+      "lineage_id": "checkout_npe_deploy_087",
+      "split_group": "lineage:checkout_npe_deploy_087",
+      "grouping_rationale": "Curated deployment NPE fixture; kept distinct from decoy_deploy and stress_test_10k despite sharing checkout-api and 5xx_rate_pct.",
+      "files_sha256": {
+        "alert.json": "01955b00afa5b9f29f7e77ee8e0ca3f48f60acbe2e77888d0f17331f3be9da92",
+        "app.log": "1c44647c090c46c9408c7e917a8d445408cf76589934b41c6e05310cbc1a95aa",
+        "metrics.csv": "b97bb1698ecea85fb3bbb5b2e3476da5b9e397515391a70f9bf8cc9bd84e6dfa",
+        "deploys.json": "680ecaf1553ba610b6f7acf2d3495e53364d439be01f179e4d4e10b48c66a539",
+        "outcomes.json": "1d1953afcd8683b4c6ae3c660648b2770ba3d6f2aaf4a206733e85ec19a8cbc4"
+      },
+      "excluded_artifacts_present": [
+        "escalation_summary.md",
+        "report.md"
+      ],
+      "missing_optional_files": []
+    },
+    {
+      "scenario_name": "db_conn_leak",
+      "incident_id": "IR-001",
+      "lineage_id": "db_conn_pool_fixture_v1",
+      "split_group": "lineage:db_conn_pool_fixture_v1",
+      "grouping_rationale": "Grouped with db_conn_leak_repeat due to shared pool-exhaustion fixture lineage.",
+      "files_sha256": {
+        "alert.json": "5b27b9b74d42f4eb3c1aa0daac9dbd3197aa59b3fb7404e0ade9ace6c7bfbd7b",
+        "app.log": "0dea5142aa2233d3a6bd5761b8747e39232440ff3b7a8e9cf908d32122a26446",
+        "metrics.csv": "5acc0a283c7fdaa0674caa895666412958fd7677cedae16c23e826c9960d3a51",
+        "deploys.json": "44835c622f0537b0069b7d590baa2fb425ad8fc1979078a955e279096e7e383f",
+        "outcomes.json": "43f8fefcd59e59e99d6a5519eda8c5251020af5fce7050f1e3d37bbe15265ebb"
+      },
+      "excluded_artifacts_present": [
+        "escalation_summary.md",
+        "report.md"
+      ],
+      "missing_optional_files": []
+    },
+    {
+      "scenario_name": "db_conn_leak_repeat",
+      "incident_id": "IR-002",
+      "lineage_id": "db_conn_pool_fixture_v1",
+      "split_group": "lineage:db_conn_pool_fixture_v1",
+      "grouping_rationale": "Grouped with db_conn_leak due to explicit repeat lineage of connection-pool fixture.",
+      "files_sha256": {
+        "alert.json": "5c89261b39cde512aad7fd2f7d20784f329a39b006e1aeb3a038753fa57a8a2d",
+        "app.log": "a864dc525b3650d3024a8cd4385c360fa2700c15bda63b10748ef6fa0d8d4506",
+        "metrics.csv": "91bfae33ef9545ad9be216c0965af5b9d5af189261ae03985f8cbea8804d9189",
+        "deploys.json": "c6f208dc7a57b1e721c58f055e37ec883e7e9fb1d1cbce1e960ec6ee5bdc5c11",
+        "outcomes.json": "2d10e80e7e561dff1793d7aa689dbfdd3bf0e5c6917b378ae3b2a4a3e6225a3a"
+      },
+      "excluded_artifacts_present": [],
+      "missing_optional_files": []
+    },
+    {
+      "scenario_name": "decoy_deploy",
+      "incident_id": "IR-005",
+      "lineage_id": "decoy_payment_validation",
+      "split_group": "lineage:decoy_payment_validation",
+      "grouping_rationale": "Unique decoy scenario designed to test escalation; kept separate from bad_deploy and stress_test_10k despite sharing checkout-api and 5xx_rate_pct.",
+      "files_sha256": {
+        "alert.json": "c2bc329e36a52d9c90ba240fd739c5d426734b99583518c18988b9b6e3d9e73b",
+        "app.log": "9e087da5123644c973c187138c5009846e23923e0eb474e73b89f64d6e55e3ef",
+        "metrics.csv": "6ea4d91412500622d3caa632362564ea93d7e29fd6bca424cadd0c527f51738c",
+        "deploys.json": "4627de14cf087dc6914e2f66fbe7376e213c397d5c65c1098358fd9d0b81ef2f",
+        "outcomes.json": "186280f6e9acb43fc6ff224607adc00eb15e3154bad14bfa5dc244b078fff694"
+      },
+      "excluded_artifacts_present": [
+        "escalation_summary.md"
+      ],
+      "missing_optional_files": []
+    },
+    {
+      "scenario_name": "memory_leak",
+      "incident_id": "IR-004",
+      "lineage_id": "notification_heap_oom_v1",
+      "split_group": "lineage:notification_heap_oom_v1",
+      "grouping_rationale": "Unique memory-leak OOM fixture lineage.",
+      "files_sha256": {
+        "alert.json": "20cf6e27c58b5b9bd6b32bd8fa9bbecc5aae9cd05924738452594521e93a4090",
+        "app.log": "454852a66bfa9bb3cace86cd5eb52237fbeee45e8a701f0133eb9b4d49ae6070",
+        "metrics.csv": "96c2b7f5a4252d9057f16867e74bedeabe1bfdef01f6f1abdc4ce21121430b55",
+        "deploys.json": "09e63e44aa66b106787ebbb9895ee1865bcac36c10f0cca69bcfc4d222b7f0b4",
+        "outcomes.json": "a95d4e747a7c6863fe0bfe5a11f8e704d8c989661535f3ad7568b2a936557fa6"
+      },
+      "excluded_artifacts_present": [],
+      "missing_optional_files": []
+    },
+    {
+      "scenario_name": "retry_path",
+      "incident_id": "IR-006",
+      "lineage_id": "retry_path_enrolment_v1",
+      "split_group": "lineage:retry_path_enrolment_v1",
+      "grouping_rationale": "Unique retry-path fixture (13 log lines); NOT grouped with db_conn_leak merely for sharing registration-api and error_rate_pct.",
+      "files_sha256": {
+        "alert.json": "1ca230a48b5dc79b48964b83a5628ff760dae9158bdbce4a130e10104037919d",
+        "app.log": "6f4a7389d199d1dfedbf678715188036c73b738222e50c173052450cb404f5e7",
+        "metrics.csv": "acaaa255f668a3a15c75af04fba6832b7d542941311f29250ca32c3aa519e2ea",
+        "deploys.json": "57e30dcd61fbbfcf6025bdc04ca175bffa5620e6c5abc9b2712c75949e325964",
+        "outcomes.json": "e8835d6a6fbd79d8c900409a44c31d89ff7c2c851466f1c1a753e504da3c02a2"
+      },
+      "excluded_artifacts_present": [
+        "escalation_summary.md",
+        "report.md"
+      ],
+      "missing_optional_files": []
+    },
+    {
+      "scenario_name": "stress_test_10k",
+      "incident_id": "STRESS-10K-001",
+      "lineage_id": "synthetic_stress_10k_v1",
+      "split_group": "generator:stress_10k_template_v1",
+      "grouping_rationale": "Generated 10k stress-test template lineage; isolated from bad_deploy and decoy_deploy despite shared checkout-api service and 5xx_rate_pct.",
+      "files_sha256": {
+        "alert.json": "14518d0ee3bdd9d0a44d9ec1312f61d27ccb980025fcc869a9a4634a8c72ad50",
+        "app.log": "91e53ce0748c3cb6dcf622f95edcd07933437000d8c3f3f709dbdba2eff66ad4",
+        "metrics.csv": "7b92900c218033f131405dbb02f79f46e7b6fb8154105876c67fba77b69e69d4",
+        "deploys.json": "0269f3839ea16095dd38a3aa3c616b48dd958c60d103798b18fdfe8fdcab3003"
+      },
+      "excluded_artifacts_present": [],
+      "missing_optional_files": [
+        "outcomes.json"
+      ]
+    }
+  ],
+  "lineage_groups": {
+    "generator:stress_10k_template_v1": [
+      "stress_test_10k"
+    ],
+    "lineage:apache_dirindex_cfg301": [
+      "Apache"
+    ],
+    "lineage:checkout_npe_deploy_087": [
+      "bad_deploy"
+    ],
+    "lineage:db_conn_pool_fixture_v1": [
+      "db_conn_leak",
+      "db_conn_leak_repeat"
+    ],
+    "lineage:decoy_payment_validation": [
+      "decoy_deploy"
+    ],
+    "lineage:notification_heap_oom_v1": [
+      "memory_leak"
+    ],
+    "lineage:retry_path_enrolment_v1": [
+      "retry_path"
+    ],
+    "lineage:ssh_auth_cfg302": [
+      "SSH"
+    ]
+  },
+  "root_cause_distribution": {
+    "bad_code_deployment": 1,
+    "configuration_regression": 0,
+    "database_connection_exhaustion": 2,
+    "memory_exhaustion": 1,
+    "cpu_resource_exhaustion": 0,
+    "network_failure": 0,
+    "application_server_failure": 0,
+    "authentication_abuse": 1,
+    "access_control_misconfiguration": 1,
+    "disk_storage_exhaustion": 0,
+    "unknown_insufficient_evidence": 2,
+    "ambiguous_decoy_incident": 1
+  },
+  "recommended_action_distribution": {
+    "rollback_deploy": 1,
+    "revert_config": 4,
+    "restart_service": 1,
+    "scale_down": 0,
+    "escalate": 1,
+    "unlabeled": 2
+  },
+  "label_tier_distribution": {
+    "curated_fixture": 7,
+    "weak_heuristic": 0,
+    "human_verified": 0,
+    "unlabeled": 2
+  },
+  "zero_example_root_cause_classes": [
+    "configuration_regression",
+    "cpu_resource_exhaustion",
+    "network_failure",
+    "application_server_failure",
+    "disk_storage_exhaustion"
+  ]
+}
