@@ -43,7 +43,7 @@ class TestGatewayCrashRecovery(unittest.TestCase):
             "ENFORCE_APPROVAL": "1",
         }
 
-    def _paused_proposal(self, prop_id: str = "PROP-IR-001-REC") -> TrueForgePausedProposal:
+    def _paused_proposal(self, prop_id: str = "PROP-IR-001-REC", incident_id: str = "IR-001") -> TrueForgePausedProposal:
         return TrueForgePausedProposal(
             session_id="sess-rec-1",
             turn_id="turn-rec-1",
@@ -52,13 +52,19 @@ class TestGatewayCrashRecovery(unittest.TestCase):
             thread_id="main",
             tool_name="apply_fix",
             proposal_id=prop_id,
-            incident_id="IR-001",
+            incident_id=incident_id,
             action="revert_config",
             target="registration-api",
             change_id="CFG-204",
             reason="Config regression",
             executed_tools=["search_logs", "validate_proposal", "apply_fix"],
         )
+
+    def _paused_factory(self, prop_suffix: str):
+        def _mk(alert_dict):
+            inc_id = alert_dict["incident_id"]
+            return self._paused_proposal(prop_id=f"PROP-{inc_id}-{prop_suffix}", incident_id=inc_id)
+        return _mk
 
     def _login(self, client: TestClient) -> dict[str, str]:
         res = client.post(
@@ -75,13 +81,12 @@ class TestGatewayCrashRecovery(unittest.TestCase):
     def test_01_restart_preserves_pending_approval_and_allows_decision(self):
         tmp = tempfile.TemporaryDirectory()
         env = self._make_env(tmp.name)
-        paused = self._paused_proposal("PROP-IR-001-PEND")
         try:
             with mock.patch.dict(os.environ, env):
                 app1 = create_app()
                 c1 = TestClient(app1)
                 csrf1 = self._login(c1)
-                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", return_value=paused):
+                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", side_effect=self._paused_factory("PEND")):
                     trig = c1.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf1)
                     self.assertEqual(trig.status_code, 200)
 
@@ -131,53 +136,56 @@ class TestGatewayCrashRecovery(unittest.TestCase):
     def test_02_restart_after_approval_before_mcp_execution_escalates_no_autoretry(self):
         tmp = tempfile.TemporaryDirectory()
         env = self._make_env(tmp.name)
-        paused = self._paused_proposal("PROP-IR-001-PREMCP")
         try:
             with mock.patch.dict(os.environ, env):
                 app1 = create_app()
                 c1 = TestClient(app1)
                 csrf1 = self._login(c1)
-                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", return_value=paused):
-                    self.assertEqual(c1.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf1).status_code, 200)
-                apr_id = f"APR-IR-001-{paused.proposal_id}"
+                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", side_effect=self._paused_factory("PREMCP")):
+                    trig = c1.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf1)
+                    self.assertEqual(trig.status_code, 200)
+                run_id = trig.json()["id"]
+                apr_id = trig.json()["approval"]["approval_id"]
                 app1.state.controller.store.decide_approval_atomic(apr_id, "approved", "recovery-op", "Crash before MCP", "2026-11-29T00:00:00Z")
 
                 with mock.patch.object(TrueForgeAdapter, "execute_approved_fix_via_mcp") as mock_exec:
                     app2 = create_app()
                     mock_exec.assert_not_called()
-                    st = app2.state.controller.sessions["IR-001"]
+                    st = app2.state.controller.sessions[run_id]
                     self.assertEqual(st.status.value, "ESCALATED")
-                    self.assertTrue(app2.state.controller.reconciliation_required["IR-001"])
+                    self.assertTrue(app2.state.controller.reconciliation_required[run_id])
         finally:
             tmp.cleanup()
 
     def test_03_04_05_06_crash_after_mcp_and_verification_recovery_never_replays_apply_fix(self):
         tmp = tempfile.TemporaryDirectory()
         env = self._make_env(tmp.name)
-        paused = self._paused_proposal("PROP-IR-001-LEDGER")
-        apr_id = f"APR-IR-001-{paused.proposal_id}"
         try:
             with mock.patch.dict(os.environ, env):
-                # Trigger incident so Gateway DB has IR-001 + pending approval
+                # Trigger incident so Gateway DB has run_id + pending approval
                 app1 = create_app()
                 c1 = TestClient(app1)
                 csrf1 = self._login(c1)
-                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", return_value=paused):
-                    self.assertEqual(c1.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf1).status_code, 200)
+                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", side_effect=self._paused_factory("LEDGER")):
+                    trig = c1.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf1)
+                    self.assertEqual(trig.status_code, 200)
+                run_id = trig.json()["id"]
+                prop_id = trig.json()["proposal"]["proposal_id"]
+                apr_id = trig.json()["approval"]["approval_id"]
 
                 # Simulate Actions MCP having succeeded & committed while Gateway crashed before receiving response
                 incident_intel_server.validate_proposal(
                     action="revert_config",
                     target="registration-api",
                     change_id="CFG-204",
-                    incident_id="IR-001",
-                    proposal_id=paused.proposal_id,
+                    incident_id=run_id,
+                    proposal_id=prop_id,
                 )
                 from state import issue_approval_token
 
                 tok = issue_approval_token(
-                    incident_id="IR-001",
-                    proposal_id=paused.proposal_id,
+                    incident_id=run_id,
+                    proposal_id=prop_id,
                     action="revert_config",
                     target_service="registration-api",
                     change_id="CFG-204",
@@ -188,8 +196,8 @@ class TestGatewayCrashRecovery(unittest.TestCase):
                     action="revert_config",
                     target="registration-api",
                     change_id="CFG-204",
-                    incident_id="IR-001",
-                    proposal_id=paused.proposal_id,
+                    incident_id=run_id,
+                    proposal_id=prop_id,
                     approval_token=tok,
                 )
                 self.assertEqual(mcp_res["status"], "simulated_applied")
@@ -198,7 +206,7 @@ class TestGatewayCrashRecovery(unittest.TestCase):
                 # Restart Gateway: startup reconciliation restores operation_id and marks ESCALATED + reconciliation_required=True
                 c2 = self._restart_client(env, c1.cookies)
                 csrf2 = csrf1
-                inc2 = c2.get("/api/incidents/IR-001").json()
+                inc2 = c2.get(f"/api/incidents/{run_id}").json()
                 self.assertEqual(inc2["status"], "escalated")
                 self.assertTrue(inc2["reconciliation_required"])
                 self.assertEqual(inc2["execution"]["operation_id"], op_id)
@@ -221,7 +229,7 @@ class TestGatewayCrashRecovery(unittest.TestCase):
                              reasoning="Verified post-restart",
                          ),
                      ):
-                    rec = c2.post("/api/incidents/IR-001/reconcile", headers=csrf2)
+                    rec = c2.post(f"/api/incidents/{run_id}/reconcile", headers=csrf2)
                     self.assertEqual(rec.status_code, 200)
                     mock_exec.assert_not_called()
                     mock_apply.assert_not_called()
@@ -326,24 +334,26 @@ class TestGatewayCrashRecovery(unittest.TestCase):
     def test_11_inconsistent_actions_ledger_escalates_on_startup(self):
         tmp = tempfile.TemporaryDirectory()
         env = self._make_env(tmp.name)
-        paused = self._paused_proposal("PROP-IR-001-INCON")
-        apr_id = f"APR-IR-001-{paused.proposal_id}"
         try:
             with mock.patch.dict(os.environ, env):
                 app1 = create_app()
                 c1 = TestClient(app1)
                 csrf1 = self._login(c1)
-                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", return_value=paused):
-                    self.assertEqual(c1.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf1).status_code, 200)
+                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", side_effect=self._paused_factory("INCON")):
+                    trig = c1.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf1)
+                    self.assertEqual(trig.status_code, 200)
+                run_id = trig.json()["id"]
+                prop_id = trig.json()["proposal"]["proposal_id"]
+                apr_id = trig.json()["approval"]["approval_id"]
 
                 # Consume approval in consumed_approvals.db WITHOUT writing applied_fixes.jsonl
-                ok, _ = SQLiteApprovalStore(env["APPROVAL_STORE_PATH"]).consume_approval(apr_id, paused.proposal_id, "IR-001")
+                ok, _ = SQLiteApprovalStore(env["APPROVAL_STORE_PATH"]).consume_approval(apr_id, prop_id, run_id)
                 self.assertTrue(ok)
 
                 app2 = create_app()
-                st = app2.state.controller.sessions["IR-001"]
+                st = app2.state.controller.sessions[run_id]
                 self.assertEqual(st.status.value, "ESCALATED")
-                self.assertTrue(app2.state.controller.reconciliation_required["IR-001"])
+                self.assertTrue(app2.state.controller.reconciliation_required[run_id])
                 self.assertEqual(st.execution_result.status, "inconsistent_ledger")
         finally:
             tmp.cleanup()
@@ -351,15 +361,17 @@ class TestGatewayCrashRecovery(unittest.TestCase):
     def test_12_failed_and_inconclusive_verification_after_recovery_remain_non_resolved(self):
         tmp = tempfile.TemporaryDirectory()
         env = self._make_env(tmp.name)
-        paused = self._paused_proposal("PROP-IR-001-POSTREC")
-        apr_id = f"APR-IR-001-{paused.proposal_id}"
         try:
             with mock.patch.dict(os.environ, env):
                 app1 = create_app()
                 c1 = TestClient(app1)
                 csrf1 = self._login(c1)
-                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", return_value=paused):
-                    self.assertEqual(c1.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf1).status_code, 200)
+                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", side_effect=self._paused_factory("POSTREC")):
+                    trig = c1.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf1)
+                    self.assertEqual(trig.status_code, 200)
+                run_id = trig.json()["id"]
+                prop_id = trig.json()["proposal"]["proposal_id"]
+                apr_id = trig.json()["approval"]["approval_id"]
 
                 # Write ledger record directly for op-post-1
                 Path(env["APPLIED_FIXES_PATH"]).write_text(
@@ -367,8 +379,8 @@ class TestGatewayCrashRecovery(unittest.TestCase):
                         {
                             "operation_id": "op-post-1",
                             "time": "2026-11-29T00:00:00Z",
-                            "incident_id": "IR-001",
-                            "proposal_id": paused.proposal_id,
+                            "incident_id": run_id,
+                            "proposal_id": prop_id,
                             "approval_id": apr_id,
                             "action": "revert_config",
                             "target": "registration-api",
@@ -394,7 +406,7 @@ class TestGatewayCrashRecovery(unittest.TestCase):
                         reasoning="Still unhealthy",
                     ),
                 ):
-                    r_fail = c2.post("/api/incidents/IR-001/reconcile", headers=csrf2)
+                    r_fail = c2.post(f"/api/incidents/{run_id}/reconcile", headers=csrf2)
                     self.assertEqual(r_fail.status_code, 200)
                     self.assertNotEqual(r_fail.json()["incident"]["status"], "resolved")
                     self.assertEqual(r_fail.json()["incident"]["raw_status"], "NOT_RECOVERED")
@@ -410,7 +422,7 @@ class TestGatewayCrashRecovery(unittest.TestCase):
                         reasoning="Missing verify_fix output",
                     ),
                 ):
-                    r_inc = c2.post("/api/incidents/IR-001/reconcile", headers=csrf2)
+                    r_inc = c2.post(f"/api/incidents/{run_id}/reconcile", headers=csrf2)
                     self.assertEqual(r_inc.status_code, 200)
                     self.assertEqual(r_inc.json()["incident"]["status"], "escalated")
                     self.assertTrue(r_inc.json()["incident"]["reconciliation_required"])
@@ -454,22 +466,24 @@ class TestGatewayCrashRecovery(unittest.TestCase):
     def test_14_startup_reconciliation_idempotency_and_partial_reconcile_restart(self):
         tmp = tempfile.TemporaryDirectory()
         env = self._make_env(tmp.name)
-        paused = self._paused_proposal("PROP-IR-001-IDEMP")
-        apr_id = f"APR-IR-001-{paused.proposal_id}"
         try:
             with mock.patch.dict(os.environ, env):
                 app1 = create_app()
                 c1 = TestClient(app1)
                 csrf1 = self._login(c1)
-                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", return_value=paused):
-                    self.assertEqual(c1.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf1).status_code, 200)
+                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", side_effect=self._paused_factory("IDEMP")):
+                    trig = c1.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf1)
+                    self.assertEqual(trig.status_code, 200)
+                run_id = trig.json()["id"]
+                prop_id = trig.json()["proposal"]["proposal_id"]
+                apr_id = trig.json()["approval"]["approval_id"]
                 Path(env["APPLIED_FIXES_PATH"]).write_text(
                     json.dumps(
                         {
                             "operation_id": "op-idemp-1",
                             "time": "2026-11-29T00:00:00Z",
-                            "incident_id": "IR-001",
-                            "proposal_id": paused.proposal_id,
+                            "incident_id": run_id,
+                            "proposal_id": prop_id,
                             "approval_id": apr_id,
                             "action": "revert_config",
                             "target": "registration-api",
@@ -483,8 +497,8 @@ class TestGatewayCrashRecovery(unittest.TestCase):
                 for _ in range(3):
                     os.environ["AEGIS_OPERATOR_PASSWORD"] = env["AEGIS_OPERATOR_PASSWORD"]
                     app_r = create_app()
-                    self.assertEqual(app_r.state.controller.sessions["IR-001"].execution_result.operation_id, "op-idemp-1")
-                    self.assertEqual(len(app_r.state.controller.store.load_reconciliations("IR-001")), 0)
+                    self.assertEqual(app_r.state.controller.sessions[run_id].execution_result.operation_id, "op-idemp-1")
+                    self.assertEqual(len(app_r.state.controller.store.load_reconciliations(run_id)), 0)
 
                 # Partial reconciliation (inconclusive) followed by restart preserves operation_id and allows retry without apply_fix
                 c2 = self._restart_client(env, c1.cookies)
@@ -498,7 +512,7 @@ class TestGatewayCrashRecovery(unittest.TestCase):
                         reasoning="Partial",
                     ),
                 ):
-                    r1 = c2.post("/api/incidents/IR-001/reconcile", headers=csrf1)
+                    r1 = c2.post(f"/api/incidents/{run_id}/reconcile", headers=csrf1)
                     self.assertEqual(r1.status_code, 200)
                     self.assertEqual(r1.json()["incident"]["status"], "escalated")
 
@@ -516,7 +530,7 @@ class TestGatewayCrashRecovery(unittest.TestCase):
                              reasoning="Recovered",
                          ),
                      ):
-                    r2 = c3.post("/api/incidents/IR-001/reconcile", headers=csrf1)
+                    r2 = c3.post(f"/api/incidents/{run_id}/reconcile", headers=csrf1)
                     self.assertEqual(r2.status_code, 200)
                     mock_exec.assert_not_called()
                     self.assertEqual(r2.json()["incident"]["status"], "resolved")
@@ -527,22 +541,24 @@ class TestGatewayCrashRecovery(unittest.TestCase):
     def test_15_cross_incident_operation_id_substitution_blocked(self):
         tmp = tempfile.TemporaryDirectory()
         env = self._make_env(tmp.name)
-        paused = self._paused_proposal("PROP-IR-001-CROSS")
         try:
             with mock.patch.dict(os.environ, env):
                 app1 = create_app()
                 c1 = TestClient(app1)
                 csrf1 = self._login(c1)
-                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", return_value=paused):
-                    self.assertEqual(c1.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf1).status_code, 200)
-                # Ledger record belongs to IR-999, NOT IR-001
+                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", side_effect=self._paused_factory("CROSS")):
+                    trig = c1.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf1)
+                    self.assertEqual(trig.status_code, 200)
+                run_id = trig.json()["id"]
+                prop_id = trig.json()["proposal"]["proposal_id"]
+                # Ledger record belongs to IR-999, NOT run_id
                 Path(env["APPLIED_FIXES_PATH"]).write_text(
                     json.dumps(
                         {
                             "operation_id": "op-foreign-999",
                             "time": "2026-11-29T00:00:00Z",
                             "incident_id": "IR-999",
-                            "proposal_id": paused.proposal_id,
+                            "proposal_id": prop_id,
                             "approval_id": "APR-IR-999-PROP",
                             "action": "revert_config",
                             "target": "registration-api",
@@ -553,7 +569,7 @@ class TestGatewayCrashRecovery(unittest.TestCase):
                     encoding="utf-8",
                 )
                 c2 = self._restart_client(env, c1.cookies)
-                rec = c2.post("/api/incidents/IR-001/reconcile", headers=csrf1)
+                rec = c2.post(f"/api/incidents/{run_id}/reconcile", headers=csrf1)
                 self.assertEqual(rec.status_code, 200)
                 self.assertEqual(rec.json()["reconciliation"]["outcome"], "NO_APPLIED_FIX_FOUND")
                 self.assertEqual(rec.json()["incident"]["status"], "escalated")
@@ -563,17 +579,18 @@ class TestGatewayCrashRecovery(unittest.TestCase):
     def test_16_persistence_write_failure_fails_closed_and_secrets_sanitized(self):
         tmp = tempfile.TemporaryDirectory()
         env = self._make_env(tmp.name)
-        paused = self._paused_proposal("PROP-IR-001-PRIV")
         try:
             with mock.patch.dict(os.environ, env):
                 app = create_app()
                 c = TestClient(app)
                 csrf = self._login(c)
-                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", return_value=paused):
-                    self.assertEqual(c.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf).status_code, 200)
+                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", side_effect=self._paused_factory("PRIV")):
+                    trig = c.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf)
+                    self.assertEqual(trig.status_code, 200)
+                run_id = trig.json()["id"]
 
                 # Simulate secret in error/description before persisting
-                st = app.state.controller.sessions["IR-001"]
+                st = app.state.controller.sessions[run_id]
                 st.alert.description = "Error with Authorization: Bearer supersecret_bearer_token_12345"
                 app.state.controller._persist_incident(st)
                 raw_db = Path(env["GATEWAY_DB_PATH"]).read_bytes()

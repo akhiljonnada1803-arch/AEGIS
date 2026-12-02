@@ -20,6 +20,21 @@ class GatewayStoreError(RuntimeError):
 class GatewayStateStoreProtocol(Protocol):
     def get_schema_version(self) -> int: ...
 
+    def incident_exists(self, incident_id: str) -> bool: ...
+
+    def proposal_exists(self, proposal_id: str) -> bool: ...
+
+    def reserve_incident_id(
+        self,
+        incident_id: str,
+        scenario: str,
+        alert_json: str,
+        created_at: str,
+        updated_at: str,
+    ) -> bool: ...
+
+    def release_reserved_incident(self, incident_id: str) -> bool: ...
+
     def save_incident(
         self,
         incident_id: str,
@@ -33,6 +48,10 @@ class GatewayStateStoreProtocol(Protocol):
         created_at: str,
         updated_at: str,
         audit_events: Optional[List[Tuple[str, Dict[str, Any]]]] = None,
+        report_text: Optional[str] = None,
+        investigation_json: Optional[str] = None,
+        selected_root_cause_json: Optional[str] = None,
+        confidence: Optional[float] = None,
     ) -> None: ...
 
     def upsert_approval(self, approval: Dict[str, Any]) -> None: ...
@@ -99,7 +118,7 @@ class GatewayStateStoreProtocol(Protocol):
 class SQLiteGatewayStore:
     """Durable SQLite WAL repository for Gateway incidents, approvals, and reconciliations."""
 
-    LATEST_VERSION = 4
+    LATEST_VERSION = 5
 
     def __init__(self, db_path: Path | str) -> None:
         self.db_path = Path(db_path)
@@ -265,6 +284,24 @@ class SQLiteGatewayStore:
                     (now,),
                 )
 
+            if current_version < 5:
+                existing_cols = {
+                    r["name"]
+                    for r in conn.execute("PRAGMA table_info(incidents);").fetchall()
+                }
+                for col_name, col_def in (
+                    ("report_text", "TEXT"),
+                    ("investigation_json", "TEXT"),
+                    ("selected_root_cause_json", "TEXT"),
+                    ("confidence", "REAL"),
+                ):
+                    if col_name not in existing_cols:
+                        conn.execute(f"ALTER TABLE incidents ADD COLUMN {col_name} {col_def};")
+                conn.execute(
+                    "INSERT INTO schema_migrations (version, applied_at, description) VALUES (5, ?, 'Persist incident reports and structured investigation state');",
+                    (now,),
+                )
+
             conn.execute("COMMIT;")
         except Exception as exc:
             try:
@@ -285,6 +322,129 @@ class SQLiteGatewayStore:
         finally:
             conn.close()
 
+    def incident_exists(self, incident_id: str) -> bool:
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                """
+                SELECT 1 FROM incidents WHERE incident_id = ?
+                UNION ALL
+                SELECT 1 FROM approvals WHERE incident_id = ?
+                LIMIT 1;
+                """,
+                (incident_id, incident_id),
+            ).fetchone()
+            return row is not None
+        except Exception as exc:
+            raise GatewayStoreError(f"Failed checking incident existence for '{incident_id}': {exc}") from exc
+        finally:
+            conn.close()
+
+    def proposal_exists(self, proposal_id: str) -> bool:
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT 1 FROM approvals WHERE proposal_id = ? LIMIT 1;",
+                (proposal_id,),
+            ).fetchone()
+            return row is not None
+        except Exception as exc:
+            raise GatewayStoreError(f"Failed checking proposal existence for '{proposal_id}': {exc}") from exc
+        finally:
+            conn.close()
+
+    def reserve_incident_id(
+        self,
+        incident_id: str,
+        scenario: str,
+        alert_json: str,
+        created_at: str,
+        updated_at: str,
+    ) -> bool:
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            existing = conn.execute(
+                """
+                SELECT 1 FROM incidents WHERE incident_id = ?
+                UNION ALL
+                SELECT 1 FROM approvals WHERE incident_id = ?
+                LIMIT 1;
+                """,
+                (incident_id, incident_id),
+            ).fetchone()
+            if existing is not None:
+                conn.execute("ROLLBACK;")
+                return False
+            conn.execute(
+                """
+                INSERT INTO incidents (
+                    incident_id, scenario, status, alert_json,
+                    reconciliation_required, created_at, updated_at
+                )
+                VALUES (?, ?, 'INITIALIZE_INCIDENT', ?, 0, ?, ?);
+                """,
+                (incident_id, scenario, alert_json, created_at, updated_at),
+            )
+            conn.execute("COMMIT;")
+            return True
+        except sqlite3.IntegrityError:
+            try:
+                conn.execute("ROLLBACK;")
+            except Exception:
+                pass
+            return False
+        except Exception as exc:
+            try:
+                conn.execute("ROLLBACK;")
+            except Exception:
+                pass
+            raise GatewayStoreError(f"Failed reserving incident_id '{incident_id}': {exc}") from exc
+        finally:
+            conn.close()
+
+    def release_reserved_incident(self, incident_id: str) -> bool:
+        """Roll back an unstarted INITIALIZE_INCIDENT reservation without touching prior incidents."""
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            row = conn.execute(
+                "SELECT status FROM incidents WHERE incident_id = ?;",
+                (incident_id,),
+            ).fetchone()
+            if not row or row["status"] != "INITIALIZE_INCIDENT":
+                conn.execute("ROLLBACK;")
+                return False
+            has_refs = conn.execute(
+                """
+                SELECT 1 FROM approvals WHERE incident_id = ?
+                UNION ALL
+                SELECT 1 FROM audit_chain WHERE incident_id = ?
+                UNION ALL
+                SELECT 1 FROM reconciliations WHERE incident_id = ?
+                LIMIT 1;
+                """,
+                (incident_id, incident_id, incident_id),
+            ).fetchone()
+            if has_refs is not None:
+                conn.execute("ROLLBACK;")
+                return False
+            conn.execute("DELETE FROM incident_timeline WHERE incident_id = ?;", (incident_id,))
+            cur = conn.execute(
+                "DELETE FROM incidents WHERE incident_id = ? AND status = 'INITIALIZE_INCIDENT';",
+                (incident_id,),
+            )
+            conn.execute("COMMIT;")
+            return cur.rowcount == 1
+        except Exception as exc:
+            try:
+                conn.execute("ROLLBACK;")
+            except Exception:
+                pass
+            raise GatewayStoreError(f"Failed releasing reserved incident_id '{incident_id}': {exc}") from exc
+        finally:
+            conn.close()
+
     @staticmethod
     def _upsert_incident_in_tx(
         conn: sqlite3.Connection,
@@ -298,15 +458,20 @@ class SQLiteGatewayStore:
         reconciliation_required: bool,
         created_at: str,
         updated_at: str,
+        report_text: Optional[str] = None,
+        investigation_json: Optional[str] = None,
+        selected_root_cause_json: Optional[str] = None,
+        confidence: Optional[float] = None,
     ) -> None:
         conn.execute(
             """
             INSERT INTO incidents (
                 incident_id, scenario, status, alert_json, proposal_json,
                 execution_json, verification_json, reconciliation_required,
-                created_at, updated_at
+                created_at, updated_at,
+                report_text, investigation_json, selected_root_cause_json, confidence
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(incident_id) DO UPDATE SET
                 scenario = excluded.scenario,
                 status = excluded.status,
@@ -315,7 +480,11 @@ class SQLiteGatewayStore:
                 execution_json = excluded.execution_json,
                 verification_json = excluded.verification_json,
                 reconciliation_required = excluded.reconciliation_required,
-                updated_at = excluded.updated_at;
+                updated_at = excluded.updated_at,
+                report_text = COALESCE(excluded.report_text, incidents.report_text),
+                investigation_json = COALESCE(excluded.investigation_json, incidents.investigation_json),
+                selected_root_cause_json = COALESCE(excluded.selected_root_cause_json, incidents.selected_root_cause_json),
+                confidence = COALESCE(excluded.confidence, incidents.confidence);
             """,
             (
                 incident_id,
@@ -328,6 +497,10 @@ class SQLiteGatewayStore:
                 1 if reconciliation_required else 0,
                 created_at,
                 updated_at,
+                report_text,
+                investigation_json,
+                selected_root_cause_json,
+                confidence,
             ),
         )
 
@@ -344,6 +517,10 @@ class SQLiteGatewayStore:
         created_at: str,
         updated_at: str,
         audit_events: Optional[List[Tuple[str, Dict[str, Any]]]] = None,
+        report_text: Optional[str] = None,
+        investigation_json: Optional[str] = None,
+        selected_root_cause_json: Optional[str] = None,
+        confidence: Optional[float] = None,
     ) -> None:
         conn = self._connect()
         try:
@@ -360,6 +537,10 @@ class SQLiteGatewayStore:
                 reconciliation_required,
                 created_at,
                 updated_at,
+                report_text=report_text,
+                investigation_json=investigation_json,
+                selected_root_cause_json=selected_root_cause_json,
+                confidence=confidence,
             )
             for ev_type, payload in (audit_events or []):
                 self._append_audit_in_tx(conn, incident_id, ev_type, payload)

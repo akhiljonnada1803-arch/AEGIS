@@ -80,6 +80,8 @@ class IncidentOrchestrator:
         memory_store: Optional[MemoryRepositoryProtocol] = None,
         cost_tracker: Optional[CostRecorderProtocol] = None,
         privacy_gateway: Optional[PrivacyGatewayProtocol] = None,
+        incident_id: Optional[str] = None,
+        persist_scenario_reports: bool = True,
     ) -> None:
         self.incident_dir = Path(incident_dir)
         self.incident_type = incident_type
@@ -94,6 +96,14 @@ class IncidentOrchestrator:
         self.memory_store = memory_store
         self.cost_tracker = cost_tracker
         self.privacy_gateway = privacy_gateway
+        self.incident_id = incident_id
+        self.persist_scenario_reports = persist_scenario_reports
+
+    def _record_report(self, state: IncidentState, filename: str, content: str) -> None:
+        """Stores the report on IncidentState and optionally writes to the scenario directory."""
+        state.report_text = content
+        if self.persist_scenario_reports:
+            (self.incident_dir / filename).write_text(content, encoding="utf-8")
 
     def run(self) -> IncidentState:
         # Initialize MCP if enabled
@@ -120,6 +130,8 @@ class IncidentOrchestrator:
         # 1. ALERT_RECEIVED
         alert_file = self.incident_dir / "alert.json"
         alert = load_alert_from_file(alert_file)
+        if self.incident_id:
+            alert.incident_id = self.incident_id
         
         state = IncidentState(
             incident_id=alert.incident_id,
@@ -215,8 +227,7 @@ class IncidentOrchestrator:
             reason = "Insufficient evidence to determine causal root cause safely."
             state.escalation_reason = reason
             state.transition_to(IncidentStatus.ESCALATED, reason=reason)
-            report = write_escalation_summary(state, reason)
-            (self.incident_dir / "escalation_summary.md").write_text(report, encoding="utf-8")
+            self._record_report(state, "escalation_summary.md", write_escalation_summary(state, reason))
             return state
 
         state.transition_to(IncidentStatus.ROOT_CAUSE_ANALYSIS)
@@ -264,8 +275,7 @@ class IncidentOrchestrator:
                 reason = f"Sandbox validation failed: {'; '.join(sandbox_res.failed_checks)}"
                 state.escalation_reason = reason
                 state.transition_to(IncidentStatus.ESCALATED, reason=reason)
-                report = write_escalation_summary(state, reason)
-                (self.incident_dir / "escalation_summary.md").write_text(report, encoding="utf-8")
+                self._record_report(state, "escalation_summary.md", write_escalation_summary(state, reason))
                 return state
 
             # 7. AWAITING_HUMAN_APPROVAL Checkpoint
@@ -274,8 +284,7 @@ class IncidentOrchestrator:
                 # Rejection or aborted approval
                 reason = state.escalation_reason or "Human approver rejected remediation proposal."
                 state.transition_to(IncidentStatus.ESCALATED, reason=reason)
-                report = write_escalation_summary(state, reason)
-                (self.incident_dir / "escalation_summary.md").write_text(report, encoding="utf-8")
+                self._record_report(state, "escalation_summary.md", write_escalation_summary(state, reason))
                 return state
 
             # 8. SIMULATED_EXECUTION
@@ -287,8 +296,7 @@ class IncidentOrchestrator:
                 reason = f"Remediation execution failed: {exec_record.error}"
                 state.escalation_reason = reason
                 state.transition_to(IncidentStatus.ESCALATED, reason=reason)
-                report = write_escalation_summary(state, reason)
-                (self.incident_dir / "escalation_summary.md").write_text(report, encoding="utf-8")
+                self._record_report(state, "escalation_summary.md", write_escalation_summary(state, reason))
                 return state
 
             # 9. VERIFICATION
@@ -318,16 +326,14 @@ class IncidentOrchestrator:
                     reason = f"Post-remediation verification failed ({v_result.verdict.value}) and retry limit ({state.max_retries}) exhausted."
                     state.escalation_reason = reason
                     state.transition_to(IncidentStatus.ESCALATED, reason=reason)
-                    report = write_escalation_summary(state, reason)
-                    (self.incident_dir / "escalation_summary.md").write_text(report, encoding="utf-8")
+                    self._record_report(state, "escalation_summary.md", write_escalation_summary(state, reason))
                     return state
 
         # 11. FINAL_REPORT & MEMORY
         state.transition_to(IncidentStatus.FINAL_REPORT)
         final_report = write_report_from_state(state)
-        report_file = self.incident_dir / "report.md"
-        report_file.write_text(final_report, encoding="utf-8")
-        state.add_timeline_event(f"Final report saved to {report_file.name}")
+        self._record_report(state, "report.md", final_report)
+        state.add_timeline_event("Final report saved to report.md")
 
         # Update memory (deduplicated, fresh data)
         mem_store.save({
@@ -440,8 +446,7 @@ class IncidentOrchestrator:
                         reason = f"Edited proposal failed sandbox validation: {'; '.join(sandbox_res.failed_checks)}"
                         state.escalation_reason = reason
                         state.transition_to(IncidentStatus.ESCALATED, reason=reason)
-                        report = write_escalation_summary(state, reason)
-                        (self.incident_dir / "escalation_summary.md").write_text(report, encoding="utf-8")
+                        self._record_report(state, "escalation_summary.md", write_escalation_summary(state, reason))
                         return None
                 continue
 

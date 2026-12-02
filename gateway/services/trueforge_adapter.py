@@ -58,6 +58,7 @@ class TrueForgePausedProposal:
     change_id: str
     reason: str
     executed_tools: List[str] = field(default_factory=list)
+    investigation_artifacts: Dict[str, Any] = field(default_factory=dict)
 
 
 class TrueForgeAdapter:
@@ -250,7 +251,72 @@ class TrueForgeAdapter:
         return names
 
     @staticmethod
+    def _normalize_tool_name(raw_name: Any) -> str:
+        name = str(raw_name or "").strip()
+        for sep in ("__", "."):
+            if sep in name:
+                name = name.rsplit(sep, 1)[-1]
+        return name
+
+    @staticmethod
+    def _unwrap_tool_response_json(raw_content: Any) -> Optional[Dict[str, Any]]:
+        """Safely parses raw tool.response JSON (and unwraps MCP content envelope) without raising."""
+        if isinstance(raw_content, dict):
+            parsed: Any = raw_content
+        elif isinstance(raw_content, str) and raw_content.strip():
+            try:
+                parsed = json.loads(raw_content)
+            except Exception:
+                return None
+        else:
+            return None
+
+        if isinstance(parsed, dict) and isinstance(parsed.get("content"), list) and "success" not in parsed:
+            first = parsed["content"][0] if parsed["content"] else {}
+            if isinstance(first, dict) and isinstance(first.get("text"), str):
+                try:
+                    parsed = json.loads(first["text"])
+                except Exception:
+                    return None
+
+        return parsed if isinstance(parsed, dict) else None
+
+    @classmethod
+    def _extract_investigation_artifacts(cls, events: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Extracts verified structured tool.response outputs from TrueForge turn events."""
+        target_tools = {
+            "search_logs",
+            "query_metrics",
+            "get_deploy_history",
+            "rank_root_causes",
+            "validate_proposal",
+        }
+        call_id_to_tool: Dict[str, str] = {}
+        for ev in events:
+            for tc in ev.get("tool_calls") or ev.get("toolCalls") or []:
+                tc_id = str(tc.get("id") or "").strip()
+                raw_fn = (tc.get("function") or {}).get("name") or tc.get("name")
+                t_name = cls._normalize_tool_name(raw_fn)
+                if tc_id and t_name in target_tools:
+                    call_id_to_tool[tc_id] = t_name
+
+        artifacts: Dict[str, Any] = {}
+        for ev in events:
+            if ev.get("type") != "tool.response":
+                continue
+            ev_tc_id = str(ev.get("tool_call_id") or ev.get("toolCallId") or "").strip()
+            t_name = call_id_to_tool.get(ev_tc_id)
+            if not t_name:
+                continue
+            parsed = cls._unwrap_tool_response_json(ev.get("content"))
+            if not parsed or parsed.get("success") is not True:
+                continue
+            artifacts[t_name] = parsed
+        return artifacts
+
+    @classmethod
     def _extract_paused_proposal(
+        cls,
         session_id: str,
         turn_id: str,
         agent_id: str,
@@ -286,6 +352,8 @@ class TrueForgeAdapter:
         except Exception as exc:
             raise TrueForgeAdapterError(f"Malformed tool arguments in TrueForge approval event: {exc}") from exc
 
+        artifacts = cls._extract_investigation_artifacts(events)
+
         return TrueForgePausedProposal(
             session_id=session_id,
             turn_id=turn_id,
@@ -300,6 +368,7 @@ class TrueForgeAdapter:
             change_id=str(args.get("change_id") or "").strip(),
             reason=str(args.get("reason") or "").strip(),
             executed_tools=executed_tools,
+            investigation_artifacts=artifacts,
         )
 
     def submit_tool_approval(
@@ -493,8 +562,9 @@ class TrueForgeAdapter:
         )
         return res
 
-    @staticmethod
+    @classmethod
     def _extract_verify_fix_result(
+        cls,
         events: List[Dict[str, Any]],
         turn_id: str,
         turn_status: str,
@@ -503,8 +573,8 @@ class TrueForgeAdapter:
         verify_call_ids: List[str] = []
         for ev in events:
             for tc in ev.get("tool_calls") or ev.get("toolCalls") or []:
-                fn_name = str((tc.get("function") or {}).get("name") or tc.get("name") or "").strip()
-                if fn_name == "verify_fix" or fn_name.endswith("__verify_fix") or fn_name.endswith(".verify_fix"):
+                raw_fn = (tc.get("function") or {}).get("name") or tc.get("name")
+                if cls._normalize_tool_name(raw_fn) == "verify_fix":
                     tc_id = str(tc.get("id") or "").strip()
                     if tc_id:
                         verify_call_ids.append(tc_id)
@@ -518,7 +588,7 @@ class TrueForgeAdapter:
                 reasoning="Follow-up turn completed without invoking verify_fix.",
             )
 
-        raw_content: Optional[str] = None
+        raw_content: Any = None
         for ev in reversed(events):
             if ev.get("type") == "tool.response":
                 ev_tc_id = str(ev.get("tool_call_id") or ev.get("toolCallId") or "").strip()
@@ -526,7 +596,7 @@ class TrueForgeAdapter:
                     raw_content = ev.get("content")
                     break
 
-        if not raw_content or not isinstance(raw_content, str):
+        if raw_content is None or (isinstance(raw_content, str) and not raw_content.strip()):
             return TrueForgeVerificationResult(
                 outcome=VerificationOutcome.VERIFICATION_INCONCLUSIVE,
                 turn_id=turn_id,
@@ -535,39 +605,14 @@ class TrueForgeAdapter:
                 reasoning="verify_fix was invoked but no tool.response content was recorded.",
             )
 
-        try:
-            parsed: Any = json.loads(raw_content)
-        except Exception as exc:
+        parsed = cls._unwrap_tool_response_json(raw_content)
+        if parsed is None:
             return TrueForgeVerificationResult(
                 outcome=VerificationOutcome.VERIFICATION_INCONCLUSIVE,
                 turn_id=turn_id,
                 turn_status=turn_status,
                 executed_tools=executed_tools,
-                reasoning=f"Malformed verify_fix JSON output: {exc}",
-            )
-
-        # Unwrap MCP content envelope if TrueForge serialized {"content": [{"type": "text", "text": "..."}]}
-        if isinstance(parsed, dict) and isinstance(parsed.get("content"), list) and "success" not in parsed:
-            first = parsed["content"][0] if parsed["content"] else {}
-            if isinstance(first, dict) and isinstance(first.get("text"), str):
-                try:
-                    parsed = json.loads(first["text"])
-                except Exception as exc:
-                    return TrueForgeVerificationResult(
-                        outcome=VerificationOutcome.VERIFICATION_INCONCLUSIVE,
-                        turn_id=turn_id,
-                        turn_status=turn_status,
-                        executed_tools=executed_tools,
-                        reasoning=f"Malformed wrapped verify_fix JSON output: {exc}",
-                    )
-
-        if not isinstance(parsed, dict):
-            return TrueForgeVerificationResult(
-                outcome=VerificationOutcome.VERIFICATION_INCONCLUSIVE,
-                turn_id=turn_id,
-                turn_status=turn_status,
-                executed_tools=executed_tools,
-                reasoning="verify_fix output is not a JSON object.",
+                reasoning="Malformed or non-object verify_fix JSON output.",
             )
 
         if parsed.get("success") is False:

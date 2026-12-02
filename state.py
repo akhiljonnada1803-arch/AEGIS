@@ -442,6 +442,7 @@ class IncidentState:
     discovered_mcp_tools: List[str] = field(default_factory=list)
     selected_mcp_tools: List[str] = field(default_factory=list)
     mcp_execution_history: List[Dict[str, Any]] = field(default_factory=list)
+    report_text: str = ""
 
     def add_timeline_event(self, description: str, actor: str = "orchestrator") -> None:
         now_iso = datetime.now(timezone.utc).isoformat()

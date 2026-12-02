@@ -99,7 +99,7 @@ class TestBackupAndRecovery(unittest.TestCase):
                 wal_conn.close()
 
             self.assertEqual(manifest["verification_status"], "verified")
-            self.assertEqual(manifest["databases"]["gateway_db"]["schema_version"], 4)
+            self.assertEqual(manifest["databases"]["gateway_db"]["schema_version"], SQLiteGatewayStore.LATEST_VERSION)
             self.assertTrue(manifest["consistency"]["consistent"])
             manifest_raw = json.dumps(manifest)
             self.assertNotIn(env["AEGIS_OPERATOR_PASSWORD"], manifest_raw)
@@ -213,25 +213,30 @@ class TestBackupAndRecovery(unittest.TestCase):
                 self.assertEqual(c1.post("/api/auth/login", json={"username": env["AEGIS_OPERATOR_USERNAME"], "password": env["AEGIS_OPERATOR_PASSWORD"]}).status_code, 200)
                 csrf = {"X-CSRF-Token": c1.cookies.get("aegis_csrf")}
 
-                paused = TrueForgePausedProposal(
-                    session_id="s-bak",
-                    turn_id="t-bak",
-                    agent_id="ag-bak",
-                    tool_call_id="tc-bak",
-                    thread_id="main",
-                    tool_name="apply_fix",
-                    proposal_id="PROP-IR-001-BAK",
-                    incident_id="IR-001",
-                    action="restart_pod",
-                    target="db-pool",
-                    change_id="CHG-BAK",
-                    reason="Pool leak",
-                )
-                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", return_value=paused):
-                    self.assertEqual(c1.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf).status_code, 200)
+                def _mk_paused(alert_dict):
+                    return TrueForgePausedProposal(
+                        session_id="s-bak",
+                        turn_id="t-bak",
+                        agent_id="ag-bak",
+                        tool_call_id="tc-bak",
+                        thread_id="main",
+                        tool_name="apply_fix",
+                        proposal_id=f"PROP-{alert_dict['incident_id']}-BAK",
+                        incident_id=alert_dict["incident_id"],
+                        action="restart_pod",
+                        target="db-pool",
+                        change_id="CHG-BAK",
+                        reason="Pool leak",
+                    )
+
+                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", side_effect=_mk_paused):
+                    trig = c1.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf)
+                    self.assertEqual(trig.status_code, 200)
+                    run_id = trig.json()["id"]
+                    apr_id = trig.json()["approval"]["approval_id"]
 
                 manifest = create_backup(root / "backups", paths=paths)
-                self.assertIn("APR-IR-001-PROP-IR-001-BAK", manifest["consistency"]["pending_approvals"])
+                self.assertIn(apr_id, manifest["consistency"]["pending_approvals"])
 
                 # Simulate accidental data loss on live files, then restore with explicit cutover
                 paths["gateway_db"].unlink()

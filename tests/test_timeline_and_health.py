@@ -155,7 +155,24 @@ class TestTimelineAndHealth(unittest.TestCase):
                 )
                 csrf = {"X-CSRF-Token": c1.cookies.get("aegis_csrf")}
 
-                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", return_value=paused), \
+                def _mk_paused(alert_dict):
+                    return TrueForgePausedProposal(
+                        session_id="sess-tl-1",
+                        turn_id="turn-tl-1",
+                        agent_id="agent-tl-1",
+                        tool_call_id="tc-tl-1",
+                        thread_id="main",
+                        tool_name="apply_fix",
+                        proposal_id=f"PROP-{alert_dict['incident_id']}-TL",
+                        incident_id=alert_dict["incident_id"],
+                        action="revert_config",
+                        target="registration-api",
+                        change_id="CFG-204",
+                        reason="Config regression",
+                        executed_tools=["search_logs"],
+                    )
+
+                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", side_effect=_mk_paused), \
                      mock.patch.object(TrueForgeAdapter, "submit_tool_approval", return_value="done"), \
                      mock.patch.object(TrueForgeAdapter, "execute_approved_fix_via_mcp", return_value={"status": "simulated_applied", "operation_id": "op-tl-1"}), \
                      mock.patch.object(
@@ -170,9 +187,12 @@ class TestTimelineAndHealth(unittest.TestCase):
                              reasoning="OK",
                          ),
                      ):
-                    self.assertEqual(c1.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf).status_code, 200)
+                    trig = c1.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf)
+                    self.assertEqual(trig.status_code, 200)
+                    run_id = trig.json()["id"]
+                    apr_id = trig.json()["approval"]["approval_id"]
                     self.assertEqual(
-                        c1.post("/api/approvals/APR-IR-001-PROP-IR-001-TL/decision", json={"decision": "approve", "reason": "OK"}, headers=csrf).status_code,
+                        c1.post(f"/api/approvals/{apr_id}/decision", json={"decision": "approve", "reason": "OK"}, headers=csrf).status_code,
                         200,
                     )
 
@@ -180,7 +200,7 @@ class TestTimelineAndHealth(unittest.TestCase):
                 os.environ["AEGIS_OPERATOR_PASSWORD"] = env["AEGIS_OPERATOR_PASSWORD"]
                 app2 = create_app()
                 c2 = TestClient(app2, cookies=c1.cookies)
-                tl_res = c2.get("/api/incidents/IR-001/timeline")
+                tl_res = c2.get(f"/api/incidents/{run_id}/timeline")
                 self.assertEqual(tl_res.status_code, 200)
                 ev_types = [e["event_type"] for e in tl_res.json()["items"]]
                 for expected_ev in (

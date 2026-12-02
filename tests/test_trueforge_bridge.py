@@ -91,7 +91,24 @@ class TestTrueForgeBridge(unittest.TestCase):
                 self.assertEqual(client.post("/api/auth/login", json={"username": "bridge-tester", "password": "a-unique-test-password-2026"}).status_code, 200)
                 csrf = {"X-CSRF-Token": client.cookies.get("aegis_csrf")}
 
-                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", return_value=paused), \
+                def _mk_paused_ok(alert_dict):
+                    return TrueForgePausedProposal(
+                        session_id="sess-tf-1",
+                        turn_id="turn-tf-1",
+                        agent_id="agent-tf-1",
+                        tool_call_id="tc-1",
+                        thread_id="main",
+                        tool_name="apply_fix",
+                        proposal_id=f"PROP-{alert_dict['incident_id']}-TF",
+                        incident_id=alert_dict["incident_id"],
+                        action="revert_config",
+                        target="registration-api",
+                        change_id="CFG-204",
+                        reason="Config regression",
+                        executed_tools=["search_logs", "validate_proposal", "apply_fix"],
+                    )
+
+                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", side_effect=_mk_paused_ok), \
                      mock.patch.object(TrueForgeAdapter, "submit_tool_approval", return_value="done") as mock_submit, \
                      mock.patch.object(TrueForgeAdapter, "execute_approved_fix_via_mcp", return_value={"status": "simulated_applied", "operation_id": "op-tf-99"}) as mock_exec, \
                      mock.patch.object(
@@ -112,7 +129,7 @@ class TestTrueForgeBridge(unittest.TestCase):
 
                     trig = client.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf)
                     self.assertEqual(trig.status_code, 200)
-                    apr_id = "APR-IR-001-PROP-IR-001-TF"
+                    apr_id = trig.json()["approval"]["approval_id"]
                     dec = client.post(
                         f"/api/approvals/{apr_id}/decision",
                         json={"decision": "approve", "reason": "Verified", "approver": "spoofed"},
@@ -217,23 +234,43 @@ class TestTrueForgeBridge(unittest.TestCase):
                 client = TestClient(app)
                 self.assertEqual(client.post("/api/auth/login", json={"username": "bridge-tester", "password": "a-unique-test-password-2026"}).status_code, 200)
                 csrf = {"X-CSRF-Token": client.cookies.get("aegis_csrf")}
-                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", return_value=paused), \
+
+                def _mk_paused_fail(alert_dict):
+                    return TrueForgePausedProposal(
+                        session_id="sess-tf-fail",
+                        turn_id="turn-tf-fail",
+                        agent_id="agent-tf-1",
+                        tool_call_id="tc-fail",
+                        thread_id="main",
+                        tool_name="apply_fix",
+                        proposal_id=f"PROP-{alert_dict['incident_id']}-FAIL",
+                        incident_id=alert_dict["incident_id"],
+                        action="revert_config",
+                        target="registration-api",
+                        change_id="CFG-204",
+                        reason="Config regression",
+                        executed_tools=["search_logs", "validate_proposal", "apply_fix"],
+                    )
+
+                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", side_effect=_mk_paused_fail), \
                      mock.patch.object(TrueForgeAdapter, "submit_tool_approval", return_value="done"), \
                      mock.patch.object(TrueForgeAdapter, "execute_approved_fix_via_mcp", side_effect=TrueForgeAdapterError("Actions MCP unreachable")):
-                    self.assertEqual(client.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf).status_code, 200)
-                    dec = client.post("/api/approvals/APR-IR-001-PROP-IR-001-FAIL/decision", json={"decision": "approve", "reason": "Go"}, headers=csrf)
+                    trig1 = client.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf)
+                    self.assertEqual(trig1.status_code, 200)
+                    run1 = trig1.json()["id"]
+                    apr1 = trig1.json()["approval"]["approval_id"]
+                    prop1 = trig1.json()["proposal"]["proposal_id"]
+                    dec = client.post(f"/api/approvals/{apr1}/decision", json={"decision": "approve", "reason": "Go"}, headers=csrf)
                     self.assertEqual(dec.status_code, 200)
                     inc_body = dec.json()["incident"]
                     self.assertEqual(inc_body["status"], "escalated")
                     self.assertEqual(inc_body["execution"]["status"], "ambiguous_or_failed")
                     self.assertIn("reconcile against Actions MCP", inc_body["execution"]["error"])
-                    self.assertTrue(app.state.controller.sessions["IR-001"].execution_result.details["reconciliation_required"])
-                    self.assertEqual(app.state.controller.sessions["IR-001"].execution_result.details["proposal_id"], "PROP-IR-001-FAIL")
+                    self.assertTrue(app.state.controller.sessions[run1].execution_result.details["reconciliation_required"])
+                    self.assertEqual(app.state.controller.sessions[run1].execution_result.details["proposal_id"], prop1)
 
                 # 3. Actions MCP succeeds but verification fails -> incident escalates, op_id preserved
-                app.state.controller.sessions.clear()
-                app.state.controller.approvals.clear()
-                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", return_value=paused), \
+                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", side_effect=_mk_paused_fail), \
                      mock.patch.object(TrueForgeAdapter, "execute_approved_fix_via_mcp", return_value={"status": "simulated_applied", "operation_id": "op-tf-100"}), \
                      mock.patch.object(TrueForgeAdapter, "submit_tool_approval", return_value="done"), \
                      mock.patch.object(
@@ -251,8 +288,10 @@ class TestTrueForgeBridge(unittest.TestCase):
                              reasoning="Errors persist after remediation.",
                          ),
                      ):
-                    self.assertEqual(client.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf).status_code, 200)
-                    dec2 = client.post("/api/approvals/APR-IR-001-PROP-IR-001-FAIL/decision", json={"decision": "approve", "reason": "Go"}, headers=csrf)
+                    trig2 = client.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf)
+                    self.assertEqual(trig2.status_code, 200)
+                    apr2 = trig2.json()["approval"]["approval_id"]
+                    dec2 = client.post(f"/api/approvals/{apr2}/decision", json={"decision": "approve", "reason": "Go"}, headers=csrf)
                     self.assertEqual(dec2.status_code, 200)
                     inc2 = dec2.json()["incident"]
                     self.assertNotEqual(inc2["status"], "resolved")
@@ -261,9 +300,7 @@ class TestTrueForgeBridge(unittest.TestCase):
                     self.assertEqual(inc2["verification"]["verdict"], "still_failing")
 
                 # 4. Actions MCP succeeds but follow-up verification errors -> op_id preserved, escalated
-                app.state.controller.sessions.clear()
-                app.state.controller.approvals.clear()
-                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", return_value=paused), \
+                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", side_effect=_mk_paused_fail), \
                      mock.patch.object(TrueForgeAdapter, "execute_approved_fix_via_mcp", return_value={"status": "simulated_applied", "operation_id": "op-tf-101"}), \
                      mock.patch.object(TrueForgeAdapter, "submit_tool_approval", return_value="done"), \
                      mock.patch.object(
@@ -276,8 +313,10 @@ class TestTrueForgeBridge(unittest.TestCase):
                              error="Follow-up turn timeout",
                          ),
                      ):
-                    self.assertEqual(client.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf).status_code, 200)
-                    dec3 = client.post("/api/approvals/APR-IR-001-PROP-IR-001-FAIL/decision", json={"decision": "approve", "reason": "Go"}, headers=csrf)
+                    trig3 = client.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf)
+                    self.assertEqual(trig3.status_code, 200)
+                    apr3 = trig3.json()["approval"]["approval_id"]
+                    dec3 = client.post(f"/api/approvals/{apr3}/decision", json={"decision": "approve", "reason": "Go"}, headers=csrf)
                     self.assertEqual(dec3.status_code, 200)
                     inc3 = dec3.json()["incident"]
                     self.assertEqual(inc3["status"], "escalated")
@@ -285,12 +324,12 @@ class TestTrueForgeBridge(unittest.TestCase):
                     self.assertEqual(inc3["verification"]["verdict"], "verification_failed")
 
                 # 5. Operator reject -> escalated; Unknown / post-restart approval -> 404
-                app.state.controller.sessions.clear()
-                app.state.controller.approvals.clear()
-                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", return_value=paused), \
+                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", side_effect=_mk_paused_fail), \
                      mock.patch.object(TrueForgeAdapter, "submit_tool_approval", return_value="done"):
-                    self.assertEqual(client.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf).status_code, 200)
-                    rej = client.post("/api/approvals/APR-IR-001-PROP-IR-001-FAIL/decision", json={"decision": "reject", "reason": "Unsafe"}, headers=csrf)
+                    trig4 = client.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf)
+                    self.assertEqual(trig4.status_code, 200)
+                    apr4 = trig4.json()["approval"]["approval_id"]
+                    rej = client.post(f"/api/approvals/{apr4}/decision", json={"decision": "reject", "reason": "Unsafe"}, headers=csrf)
                     self.assertEqual(rej.status_code, 200)
                     self.assertEqual(rej.json()["incident"]["status"], "escalated")
 

@@ -76,11 +76,11 @@ Before registering tools with TrueForge, ensure the three MCP servers are runnin
 - **incident-actions** on port 8792 (SSE, Bearer token auth required, `ENFORCE_VALIDATION=1`)
 - **incident-intel** on port 8793 (SSE, Bearer token auth required, `ENFORCE_VALIDATION=1`)
 
-### Server-Side Validation Enforcement (`ENFORCE_VALIDATION`)
-- When `ENFORCE_VALIDATION=1` is set in the environment, `apply_fix` enforces that every remediation proposal has been validated by `validate_proposal` with status `passed` or `warning` within the last 10 minutes.
-- `validate_proposal` on `incident-intel` records successful validations (with SHA-256 hash of `action|target|change_id`, UTC timestamp, and status) to `validations.jsonl` (configurable via `VALIDATIONS_PATH`, gitignored).
-- If `apply_fix` is invoked without a matching validation within 600s, it refuses execution with a structured rejection (`status: "rejected"`, `error: "validation_required"`), leaving `applied_fixes.jsonl` unwritten.
-- When `ENFORCE_VALIDATION` is unset or 0, existing behaviour is preserved (no rejection, no log required).
+### Server-Side Enforcement (`ENFORCE_VALIDATION` & `ENFORCE_APPROVAL`)
+- Both `ENFORCE_VALIDATION` and `ENFORCE_APPROVAL` are **enabled by default (fail-closed)** in `apply_fix_server.py`.
+- `validate_proposal` on `incident-intel` records successful validations (with SHA-256 hash of `incident_id|proposal_id|action|target|change_id`, UTC timestamp, and status) to `validations.jsonl` (configurable via `VALIDATIONS_PATH`, gitignored).
+- If `apply_fix` is invoked without a matching validation within 600s or without a valid, unexpired, unconsumed HMAC `approval_token`, it refuses execution cleanly (`status: "rejected"`).
+- Disabling enforcement is strictly restricted to non-production environments by setting both `ALLOW_UNENFORCED_DEV=1` and `ENFORCE_VALIDATION=0` / `ENFORCE_APPROVAL=0`; in production (`PRODUCTION_MODE=1` or `AEGIS_ENV=production`), opt-out attempts fail closed.
 
 Start all three servers via PowerShell (which automatically configures `ENFORCE_VALIDATION=1`):
 ```powershell
@@ -106,25 +106,29 @@ python incident_intel_server.py sse 8793
 
 ## 5. Registering MCP Servers in TrueForge
 
-Reference configuration: `config/trueforge/mcp_servers.example.json`.
+Reference configuration: `config/trueforge/mcp_servers.example.json` (aligned to `@truefoundry/trueforge-sdk` `RemoteMcpServerManifest` + `McpServerHeaderAuth`: `auth: { "type": "header", "headers": { "Authorization": "Bearer <token>" } }`).
 
-In the TrueForge UI (**MCP Servers** tab $\rightarrow$ **Add Server**), or via API:
+> **Important Provisioning Note:** `start_all.ps1` intentionally strips `EVIDENCE_MCP_TOKEN`, `ACTIONS_MCP_TOKEN`, `INTEL_MCP_TOKEN`, and `APPROVAL_SIGNING_SECRET` from TrueForge's process environment before launching `@truefoundry/trueforge`. TrueForge stores MCP header secrets as literal configured values rather than performing environment-variable interpolation on `<*_MCP_TOKEN>` strings. Therefore, an administrator must supply the genuine token values from `.env` directly inside TrueForge Settings (never commit real tokens to files).
+
+In the TrueForge UI (**MCP Servers** tab $\rightarrow$ **Add Server**), or via API (`POST /api/v1/settings/mcp-servers` / `PUT /api/v1/settings/mcp-servers/{name}`):
 
 1. **`incident-evidence`**:
+   - **Type**: `remote`
    - **URL**: `http://127.0.0.1:8791/sse`
-   - **Auth Type**: None
+   - **Auth (`auth.type`)**: `header`
+   - **Headers (`auth.headers`)**: `Authorization: Bearer <your actual EVIDENCE_MCP_TOKEN from .env>`
 2. **`incident-actions`**:
+   - **Type**: `remote`
    - **URL**: `http://127.0.0.1:8792/sse`
-   - **Auth Type**: Header
-   - **Header Name**: `Authorization`
-   - **Header Value**: `Bearer <your_ACTIONS_MCP_TOKEN_from_env>`
+   - **Auth (`auth.type`)**: `header`
+   - **Headers (`auth.headers`)**: `Authorization: Bearer <your actual ACTIONS_MCP_TOKEN from .env>`
 3. **`incident-intel`**:
+   - **Type**: `remote`
    - **URL**: `http://127.0.0.1:8793/sse`
-   - **Auth Type**: Header
-   - **Header Name**: `Authorization`
-   - **Header Value**: `Bearer <your_INTEL_MCP_TOKEN_from_env>`
+   - **Auth (`auth.type`)**: `header`
+   - **Headers (`auth.headers`)**: `Authorization: Bearer <your actual INTEL_MCP_TOKEN from .env>`
 
-*(Verified: `GET http://127.0.0.1:8790/api/v1/mcp-servers` reports all 3 servers registered and authenticated).*
+*(Status note: TrueForge header injection against live authenticated MCP SSE endpoints requires runtime UI/API secret provisioning and has not been re-verified live in Stage B2.1).*
 
 ---
 

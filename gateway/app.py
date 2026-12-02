@@ -15,11 +15,13 @@ import asyncio
 import json
 import logging
 import os
+import re
 import socket
 import sqlite3
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 import uuid
 from dataclasses import asdict
@@ -66,18 +68,27 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from agents.orchestrator import IncidentOrchestrator, load_alert_from_file
+from agents.orchestrator import (
+    IncidentOrchestrator,
+    load_alert_from_file,
+    write_escalation_summary,
+    write_report_from_state,
+)
 from apply_fix_server import get_fixes_log_path, read_jsonl_records
 from gateway.event_bus import EventBus
 from memory.memory_store import MemoryStore
 from state import (
     AlertDetails,
+    AnalystExecutionResult,
     ApprovalDecision,
+    EvidenceItem,
     HumanApprovalRecord,
     IncidentState,
     IncidentStatus,
     RemediationExecutionRecord,
     RemediationProposal,
+    RootCauseHypothesis,
+    SandboxValidationResult,
     VerificationResult,
     VerificationVerdict,
     issue_approval_token,
@@ -124,6 +135,354 @@ INFRASTRUCTURE_EDGES = [
     {"source": "kafka-event-bus", "target": "search-indexer"},
     {"source": "search-indexer", "target": "primary-postgres"},
 ]
+
+
+_SCENARIO_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+_SAFE_PROPOSAL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$")
+_MAX_REPORT_CHARS = 65536
+_MAX_INVESTIGATION_JSON_BYTES = 131072
+
+
+def _safe_int(val: Any, default: int = 0) -> int:
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_float(val: Any, default: float = 0.0) -> float:
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def _serialize_investigation_state(st: IncidentState) -> tuple[Optional[str], Optional[str], Optional[float]]:
+    """Serialize sanitized, size-bounded investigation state for SQLite persistence."""
+    evidence_list = [
+        {
+            "source": str(e.source),
+            "timestamp": str(e.timestamp),
+            "description": sanitize_log_text(e.description, max_len=1024),
+            "is_corroborating": bool(e.is_corroborating),
+            "confidence_impact": _safe_float(e.confidence_impact, 0.0),
+        }
+        for e in (st.all_evidence or [])[:50]
+    ]
+    hyp_list = [
+        {
+            "id": str(h.id),
+            "label": sanitize_log_text(h.label, max_len=512),
+            "summary": sanitize_log_text(h.summary, max_len=1024),
+            "supporting_evidence": [sanitize_log_text(x, max_len=512) for x in (h.supporting_evidence or [])[:15]],
+            "contradicting_evidence": [sanitize_log_text(x, max_len=512) for x in (h.contradicting_evidence or [])[:15]],
+            "confidence": _safe_float(h.confidence, 0.0),
+            "eliminated": bool(h.eliminated),
+            "elimination_reason": sanitize_log_text(h.elimination_reason, max_len=512),
+            "recommended_action": str(h.recommended_action or ""),
+        }
+        for h in (st.root_cause_hypotheses or [])[:20]
+    ]
+    sandbox_dict: Optional[Dict[str, Any]] = None
+    if st.sandbox_results:
+        sandbox_dict = {
+            "status": str(st.sandbox_results.status),
+            "checks": [
+                {str(k): (sanitize_log_text(v, max_len=512) if isinstance(v, str) else v) for k, v in c.items()}
+                for c in (st.sandbox_results.checks or [])[:20]
+                if isinstance(c, dict)
+            ],
+            "warnings": [sanitize_log_text(w, max_len=512) for w in (st.sandbox_results.warnings or [])[:20]],
+            "failed_checks": [sanitize_log_text(fc, max_len=512) for fc in (st.sandbox_results.failed_checks or [])[:20]],
+        }
+    inv_payload: Dict[str, Any] = {
+        "logs_ok": bool(st.logs_findings and st.logs_findings.success),
+        "metrics_ok": bool(st.metrics_findings and st.metrics_findings.success),
+        "deploys_ok": bool(st.deployment_findings and st.deployment_findings.success),
+        "missing_evidence": [sanitize_log_text(m, max_len=256) for m in (st.missing_evidence or [])[:20]],
+        "errors": [sanitize_log_text(err, max_len=512) for err in (st.errors or [])[:20]],
+        "fusion_decision": str(st.fusion_decision or ""),
+        "escalation_reason": sanitize_log_text(st.escalation_reason, max_len=1024) if st.escalation_reason else "",
+        "all_evidence": evidence_list,
+        "root_cause_hypotheses": hyp_list,
+        "sandbox_results": sandbox_dict,
+    }
+    inv_json = json.dumps(inv_payload)
+    if len(inv_json.encode("utf-8")) > _MAX_INVESTIGATION_JSON_BYTES:
+        if inv_payload.get("sandbox_results"):
+            inv_payload["sandbox_results"]["checks"] = []
+        inv_payload["all_evidence"] = evidence_list[:20]
+        inv_payload["root_cause_hypotheses"] = hyp_list[:10]
+        inv_json = json.dumps(inv_payload)
+
+    sel_json: Optional[str] = None
+    if st.selected_root_cause:
+        sc = st.selected_root_cause
+        sel_json = json.dumps(
+            {
+                "id": str(sc.id),
+                "label": sanitize_log_text(sc.label, max_len=512),
+                "summary": sanitize_log_text(sc.summary, max_len=1024),
+                "supporting_evidence": [sanitize_log_text(x, max_len=512) for x in (sc.supporting_evidence or [])[:15]],
+                "contradicting_evidence": [sanitize_log_text(x, max_len=512) for x in (sc.contradicting_evidence or [])[:15]],
+                "confidence": _safe_float(sc.confidence, 0.0),
+                "eliminated": bool(sc.eliminated),
+                "elimination_reason": sanitize_log_text(sc.elimination_reason, max_len=512),
+                "recommended_action": str(sc.recommended_action or ""),
+            }
+        )
+    conf_val = _safe_float(st.confidence, 0.0) if st.confidence else None
+    has_inv = bool(
+        evidence_list
+        or hyp_list
+        or sandbox_dict
+        or inv_payload["logs_ok"]
+        or inv_payload["metrics_ok"]
+        or inv_payload["deploys_ok"]
+        or inv_payload["missing_evidence"]
+        or inv_payload["errors"]
+        or inv_payload["escalation_reason"]
+    )
+    return (inv_json if has_inv else None), sel_json, conf_val
+
+
+def _restore_investigation_state(st: IncidentState, row: Dict[str, Any]) -> None:
+    """Restore persisted report_text and structured investigation fields onto IncidentState."""
+    if row.get("report_text"):
+        st.report_text = str(row["report_text"])
+    if row.get("confidence") is not None:
+        st.confidence = _safe_float(row["confidence"], 0.0)
+
+    sel_raw = row.get("selected_root_cause_json")
+    if sel_raw:
+        try:
+            sd = json.loads(sel_raw)
+            if isinstance(sd, dict):
+                st.selected_root_cause = RootCauseHypothesis(**sd)
+        except Exception:
+            pass
+
+    inv_raw = row.get("investigation_json")
+    if not inv_raw:
+        return
+    try:
+        inv = json.loads(inv_raw)
+    except Exception:
+        return
+    if not isinstance(inv, dict):
+        return
+
+    if inv.get("logs_ok"):
+        st.logs_findings = AnalystExecutionResult(analyst_name="log_analyst", success=True, duration_ms=0.0, data={})
+    if inv.get("metrics_ok"):
+        st.metrics_findings = AnalystExecutionResult(analyst_name="metrics_analyst", success=True, duration_ms=0.0, data={})
+    if inv.get("deploys_ok"):
+        st.deployment_findings = AnalystExecutionResult(analyst_name="deploy_analyst", success=True, duration_ms=0.0, data={})
+    st.missing_evidence = [str(x) for x in (inv.get("missing_evidence") or [])]
+    st.errors = [str(x) for x in (inv.get("errors") or [])]
+    st.fusion_decision = str(inv.get("fusion_decision") or "")
+    st.escalation_reason = str(inv.get("escalation_reason") or "")
+
+    for item in inv.get("all_evidence") or []:
+        if isinstance(item, dict):
+            try:
+                st.all_evidence.append(EvidenceItem(**item))
+            except Exception:
+                continue
+    for item in inv.get("root_cause_hypotheses") or []:
+        if isinstance(item, dict):
+            try:
+                st.root_cause_hypotheses.append(RootCauseHypothesis(**item))
+            except Exception:
+                continue
+    sr = inv.get("sandbox_results")
+    if isinstance(sr, dict):
+        try:
+            st.sandbox_results = SandboxValidationResult(**sr)
+        except Exception:
+            pass
+
+
+def _resolve_scenario_dir(scenario: str) -> Path:
+    """Safely validate and resolve a scenario folder strictly inside INCIDENTS_DIR."""
+    if not isinstance(scenario, str):
+        raise HTTPException(status_code=400, detail="Invalid scenario identifier.")
+    raw = scenario.strip()
+    decoded = urllib.parse.unquote(urllib.parse.unquote(raw)).strip()
+    if (
+        not raw
+        or not decoded
+        or "\x00" in raw
+        or "\x00" in decoded
+        or ".." in raw
+        or ".." in decoded
+        or any(sep in raw or sep in decoded for sep in ("/", "\\", ":"))
+        or Path(raw).is_absolute()
+        or Path(decoded).is_absolute()
+        or raw != decoded
+        or not _SCENARIO_NAME_RE.fullmatch(decoded)
+    ):
+        raise HTTPException(status_code=400, detail="Invalid scenario identifier.")
+
+    root = INCIDENTS_DIR.resolve()
+    candidate = INCIDENTS_DIR / decoded
+    if candidate.is_symlink():
+        raise HTTPException(status_code=400, detail="Invalid scenario identifier.")
+    try:
+        resolved = candidate.resolve()
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail="Invalid scenario identifier.") from exc
+
+    if resolved == root or resolved.parent != root or not resolved.is_relative_to(root):
+        raise HTTPException(status_code=400, detail="Invalid scenario identifier.")
+    if not resolved.is_dir() or not (resolved / "alert.json").is_file():
+        raise HTTPException(status_code=404, detail=f"Scenario '{decoded}' not found")
+    return resolved
+
+
+def _populate_state_from_trueforge_artifacts(
+    st: IncidentState,
+    proposal: RemediationProposal,
+    artifacts: Dict[str, Any],
+) -> None:
+    """Normalizes structured tool.response outputs from TrueForge onto IncidentState."""
+    if not isinstance(artifacts, dict) or not artifacts:
+        return
+
+    logs_d = artifacts.get("search_logs")
+    if isinstance(logs_d, dict) and logs_d.get("success") is True:
+        st.logs_findings = AnalystExecutionResult(
+            analyst_name="log_analyst",
+            success=True,
+            duration_ms=0.0,
+            data=logs_d,
+        )
+        total_err = _safe_int(logs_d.get("total_errors"), 0)
+        top_err = str(logs_d.get("top_error") or "")
+        patterns = logs_d.get("patterns") if isinstance(logs_d.get("patterns"), list) else []
+        first_seen = (
+            str(patterns[0].get("first_seen") or "")
+            if patterns and isinstance(patterns[0], dict)
+            else ""
+        )
+        st.all_evidence.append(
+            EvidenceItem(
+                source="logs",
+                timestamp=first_seen or st.alert.triggered_at,
+                description=(
+                    f"Log analysis observed {total_err} errors; dominant signature: '{top_err}'"
+                    if total_err > 0
+                    else "No significant error spikes observed in application logs"
+                ),
+                is_corroborating=total_err > 0,
+                confidence_impact=0.15 if total_err > 0 else -0.20,
+            )
+        )
+
+    met_d = artifacts.get("query_metrics")
+    if isinstance(met_d, dict) and met_d.get("success") is True:
+        st.metrics_findings = AnalystExecutionResult(
+            analyst_name="metrics_analyst",
+            success=True,
+            duration_ms=0.0,
+            data=met_d,
+        )
+        anoms = met_d.get("anomalies") if isinstance(met_d.get("anomalies"), list) else []
+        dict_anoms = [a for a in anoms if isinstance(a, dict)]
+        if dict_anoms:
+            summary = ", ".join(
+                f"{a.get('metric', 'unknown')} (peak {a.get('peak_value', '?')})"
+                for a in dict_anoms
+            )
+            st.all_evidence.append(
+                EvidenceItem(
+                    source="metrics",
+                    timestamp=str(dict_anoms[0].get("threshold_crossed_at") or st.alert.triggered_at),
+                    description=f"Metric anomaly detected: {summary}",
+                    is_corroborating=True,
+                    confidence_impact=0.15,
+                )
+            )
+
+    dep_d = artifacts.get("get_deploy_history")
+    if isinstance(dep_d, dict) and dep_d.get("success") is True:
+        st.deployment_findings = AnalystExecutionResult(
+            analyst_name="deploy_analyst",
+            success=True,
+            duration_ms=0.0,
+            data=dep_d,
+        )
+        suspects = dep_d.get("suspect_changes") if isinstance(dep_d.get("suspect_changes"), list) else []
+        for ch in suspects:
+            if not isinstance(ch, dict):
+                continue
+            ch_type = ch.get("event_type") or ch.get("type", "unknown")
+            ch_id = ch.get("event_id") or ch.get("id", "unknown")
+            ch_time = str(ch.get("timestamp") or ch.get("time") or "")
+            st.all_evidence.append(
+                EvidenceItem(
+                    source="deploys",
+                    timestamp=ch_time,
+                    description=f"Suspect change detected: {ch_type} [{ch_id}] at {ch_time} ('{ch.get('description', '')}')",
+                    is_corroborating=True,
+                    confidence_impact=0.20,
+                )
+            )
+
+    rank_d = artifacts.get("rank_root_causes")
+    if isinstance(rank_d, dict) and rank_d.get("success") is True and rank_d.get("templates_available") is True:
+        hyps: List[RootCauseHypothesis] = []
+        for item in rank_d.get("ranked_hypotheses") or []:
+            if not isinstance(item, dict):
+                continue
+            hyps.append(
+                RootCauseHypothesis(
+                    id=str(item.get("id") or f"H{len(hyps) + 1}"),
+                    label=str(item.get("label") or ""),
+                    summary=str(item.get("label") or ""),
+                    supporting_evidence=[str(x) for x in (item.get("supporting_evidence") or [])],
+                    contradicting_evidence=[str(x) for x in (item.get("contradicting_evidence") or [])],
+                    confidence=_safe_float(item.get("confidence"), 0.0),
+                    eliminated=False,
+                    recommended_action=str(item.get("recommended_action") or ""),
+                )
+            )
+        for item in rank_d.get("eliminated_hypotheses") or []:
+            if not isinstance(item, dict):
+                continue
+            hyps.append(
+                RootCauseHypothesis(
+                    id=str(item.get("id") or f"H{len(hyps) + 1}"),
+                    label=str(item.get("label") or ""),
+                    summary=str(item.get("label") or ""),
+                    confidence=_safe_float(item.get("confidence"), 0.0),
+                    eliminated=True,
+                    elimination_reason=str(item.get("elimination_reason") or ""),
+                    recommended_action=str(item.get("recommended_action") or ""),
+                )
+            )
+        st.root_cause_hypotheses = hyps
+        active = [h for h in hyps if not h.eliminated]
+        if active:
+            st.selected_root_cause = active[0]
+            st.confidence = _safe_float(rank_d.get("leading_confidence"), active[0].confidence)
+
+    val_d = artifacts.get("validate_proposal")
+    if isinstance(val_d, dict) and val_d.get("success") is True:
+        st.sandbox_results = SandboxValidationResult(
+            status=str(val_d.get("status") or "unknown"),
+            checks=[c for c in (val_d.get("checks") or []) if isinstance(c, dict)],
+            warnings=[str(w) for w in (val_d.get("warnings") or [])],
+            failed_checks=[str(r) for r in (val_d.get("failed_reasons") or [])],
+        )
+        if val_d.get("risk"):
+            proposal.risk = str(val_d["risk"])
+        if val_d.get("blast_radius"):
+            proposal.blast_radius = str(val_d["blast_radius"])
+        if isinstance(val_d.get("rollback_plan"), list):
+            proposal.rollback_plan = [str(x) for x in val_d["rollback_plan"]]
+        if isinstance(val_d.get("preconditions"), list):
+            proposal.preconditions = [str(x) for x in val_d["preconditions"]]
 
 
 def get_execution_mode() -> str:
@@ -310,6 +669,12 @@ class GatewayController:
             vd["verdict"] = st.verification_result.verdict.value
             vd["details"] = sanitize_evidence_text(str(vd.get("details") or ""))
             ver_json = json.dumps(vd)
+        inv_json, sel_json, conf_val = _serialize_investigation_state(st)
+        rep_text = (
+            sanitize_log_text(st.report_text, max_len=_MAX_REPORT_CHARS)
+            if getattr(st, "report_text", "")
+            else None
+        )
         return {
             "incident_id": inc_id,
             "scenario": self.scenario_by_incident.get(inc_id, ""),
@@ -321,6 +686,10 @@ class GatewayController:
             "reconciliation_required": self.reconciliation_required.get(inc_id, False),
             "created_at": created,
             "updated_at": updated,
+            "report_text": rep_text,
+            "investigation_json": inv_json,
+            "selected_root_cause_json": sel_json,
+            "confidence": conf_val,
         }
 
     def _persist_incident(
@@ -403,6 +772,7 @@ class GatewayController:
                 vd = json.loads(row["verification_json"])
                 vd["verdict"] = VerificationVerdict(vd["verdict"])
                 st.verification_result = VerificationResult(**vd)
+            _restore_investigation_state(st, row)
 
             self.sessions[inc_id] = st
             self.scenario_by_incident[inc_id] = row["scenario"]
@@ -479,33 +849,91 @@ class GatewayController:
         self.updated_at_by_incident[incident_id] = now
         return now
 
-    def trigger_scenario(self, scenario: str) -> Dict[str, Any]:
-        inc_dir = INCIDENTS_DIR / scenario
-        alert_file = inc_dir / "alert.json"
-        if not alert_file.exists():
-            raise HTTPException(status_code=404, detail=f"Scenario '{scenario}' not found")
+    def _is_proposal_id_in_use(self, prop_id: str) -> bool:
+        """Return True if prop_id is already present in memory, Gateway SQLite, or Actions ledgers."""
+        with self._lock:
+            if any(str(a.get("proposal_id") or "") == prop_id for a in self.approvals.values()):
+                return True
+        if hasattr(self.store, "proposal_exists") and self.store.proposal_exists(prop_id):
+            return True
+        try:
+            _, by_prop, _, consumed_props = self._load_actions_ledgers()
+            if prop_id in by_prop or prop_id in consumed_props:
+                return True
+        except LedgerRecoveryError:
+            return True
+        return False
 
-        alert = load_alert_from_file(alert_file)
-        incident_id = alert.incident_id
+    def trigger_scenario(self, scenario: str) -> Dict[str, Any]:
+        inc_dir = _resolve_scenario_dir(scenario)
+        scenario = inc_dir.name
+        alert_file = inc_dir / "alert.json"
+
+        template_alert = load_alert_from_file(alert_file)
+        base_incident_id = template_alert.incident_id
         now = datetime.now(timezone.utc).isoformat()
 
-        with self._lock:
-            existing_gate = self._approval_gates.get(incident_id)
-            if existing_gate and existing_gate.get("worker") and existing_gate["worker"].is_alive():
-                existing_gate["decision"] = (ApprovalDecision.REJECTED, "System", "Superseded by re-trigger", None)
-                existing_gate["decision_event"].set()
-                existing_gate["worker"].join(timeout=2.0)
+        ready_ev = threading.Event()
+        dec_ev = threading.Event()
+        done_ev = threading.Event()
+        gate = {
+            "ready_event": ready_ev,
+            "decision_event": dec_ev,
+            "done_event": done_ev,
+            "decision": None,
+            "worker": None,
+        }
 
-            ready_ev = threading.Event()
-            dec_ev = threading.Event()
-            done_ev = threading.Event()
-            gate = {
-                "ready_event": ready_ev,
-                "decision_event": dec_ev,
-                "done_event": done_ev,
-                "decision": None,
-                "worker": None,
-            }
+        with self._lock:
+            run_id = ""
+            alert: Optional[AlertDetails] = None
+            st_init: Optional[IncidentState] = None
+            for _ in range(16):
+                cand_id = f"{base_incident_id}-{uuid.uuid4().hex[:16]}"
+                if (
+                    cand_id in self.sessions
+                    or cand_id in self._approval_gates
+                    or cand_id in self.scenario_by_incident
+                ):
+                    continue
+                if hasattr(self.store, "incident_exists") and self.store.incident_exists(cand_id):
+                    continue
+                cand_alert = AlertDetails(
+                    incident_id=cand_id,
+                    alert_name=template_alert.alert_name,
+                    service=template_alert.service,
+                    severity=template_alert.severity,
+                    triggered_at=template_alert.triggered_at,
+                    metric=template_alert.metric,
+                    value=template_alert.value,
+                    threshold=template_alert.threshold,
+                    description=template_alert.description,
+                )
+                alert_json = json.dumps(
+                    {
+                        **asdict(cand_alert),
+                        "description": sanitize_evidence_text(str(cand_alert.description or "")),
+                    }
+                )
+                if hasattr(self.store, "reserve_incident_id"):
+                    if not self.store.reserve_incident_id(cand_id, scenario, alert_json, now, now):
+                        continue
+                run_id = cand_id
+                alert = cand_alert
+                st_init = IncidentState(
+                    incident_id=run_id,
+                    alert=alert,
+                    severity=alert.severity,
+                    status=IncidentStatus.INITIALIZE_INCIDENT,
+                )
+                self.sessions[run_id] = st_init
+                break
+
+            if not run_id or alert is None or st_init is None:
+                raise HTTPException(status_code=503, detail="Unable to allocate unique incident run identifier.")
+
+            incident_id = run_id
+            prev_active_id = self.active_incident_id
             self._approval_gates[incident_id] = gate
             self.active_incident_id = incident_id
             self.scenario_by_incident[incident_id] = scenario
@@ -513,21 +941,56 @@ class GatewayController:
             self.updated_at_by_incident[incident_id] = now
             self.reconciliation_required[incident_id] = False
 
-        self._emit(
-            "incident.created",
-            {
-                "incident_id": incident_id,
-                "scenario": scenario,
-                "source": "scenario",
-                "service": alert.service,
-                "severity": _map_severity(alert.severity),
-                "status": "investigating",
-            },
-        )
-        log_event(_gw_logger, logging.INFO, "incident.created", incident_id=incident_id, outcome="created", scenario=scenario)
-        self._record_timeline(incident_id, "incident.created", outcome="created", details={"scenario": scenario})
-        log_event(_gw_logger, logging.INFO, "investigation.started", incident_id=incident_id, outcome="started", execution_mode=get_execution_mode())
-        self._record_timeline(incident_id, "investigation.started", outcome="started", details={"execution_mode": get_execution_mode()})
+        def _rollback_unstarted_reservation(cause: Exception) -> None:
+            with self._lock:
+                self.sessions.pop(incident_id, None)
+                self._approval_gates.pop(incident_id, None)
+                self.scenario_by_incident.pop(incident_id, None)
+                self.created_at_by_incident.pop(incident_id, None)
+                self.updated_at_by_incident.pop(incident_id, None)
+                self.reconciliation_required.pop(incident_id, None)
+                if self.active_incident_id == incident_id:
+                    self.active_incident_id = prev_active_id
+            if hasattr(self.store, "release_reserved_incident"):
+                try:
+                    self.store.release_reserved_incident(incident_id)
+                except Exception as db_exc:
+                    log_event(
+                        _gw_logger,
+                        logging.ERROR,
+                        "trigger.rollback_failed",
+                        incident_id=incident_id,
+                        outcome="error",
+                        error=str(db_exc),
+                    )
+            log_event(
+                _gw_logger,
+                logging.ERROR,
+                "trigger.rolled_back",
+                incident_id=incident_id,
+                outcome="rolled_back",
+                error=str(cause),
+            )
+
+        try:
+            self._emit(
+                "incident.created",
+                {
+                    "incident_id": incident_id,
+                    "scenario": scenario,
+                    "source": "scenario",
+                    "service": alert.service,
+                    "severity": _map_severity(alert.severity),
+                    "status": "investigating",
+                },
+            )
+            log_event(_gw_logger, logging.INFO, "incident.created", incident_id=incident_id, outcome="created", scenario=scenario)
+            self._record_timeline(incident_id, "incident.created", outcome="created", details={"scenario": scenario})
+            log_event(_gw_logger, logging.INFO, "investigation.started", incident_id=incident_id, outcome="started", execution_mode=get_execution_mode())
+            self._record_timeline(incident_id, "investigation.started", outcome="started", details={"execution_mode": get_execution_mode()})
+        except Exception as exc:
+            _rollback_unstarted_reservation(exc)
+            raise HTTPException(status_code=503, detail=f"Failed initializing incident run: {exc}") from exc
 
         def approval_cb(proposal: RemediationProposal, st: IncidentState):
             apr_id = f"APR-{st.incident_id}-{proposal.action_id}"
@@ -642,6 +1105,8 @@ class GatewayController:
                     approval_callback=approval_cb,
                     enable_mcp=True,
                     cost_tracker=self.cost_tracker,
+                    incident_id=incident_id,
+                    persist_scenario_reports=False,
                 )
                 final_st = orch.run()
                 with self._lock:
@@ -744,6 +1209,8 @@ class GatewayController:
 
                 alert_dict = {
                     "incident_id": alert.incident_id,
+                    "template_incident_id": base_incident_id,
+                    "scenario": scenario,
                     "alert_name": alert.alert_name,
                     "service": alert.service,
                     "severity": alert.severity,
@@ -754,8 +1221,80 @@ class GatewayController:
                     "description": alert.description,
                 }
                 paused = adapter.start_incident_turn(alert_dict)
+
+                def _escalate_invalid_paused(reason_msg: str, outcome_label: str, audit_details: Dict[str, Any]) -> None:
+                    try:
+                        adapter.submit_tool_approval(
+                            paused.session_id,
+                            paused.turn_id,
+                            paused.tool_call_id,
+                            paused.thread_id,
+                            allow=False,
+                            reason=reason_msg,
+                        )
+                    except Exception:
+                        pass
+                    with self._lock:
+                        st.status = IncidentStatus.ESCALATED
+                        st.escalation_reason = reason_msg
+                        st.errors.append(reason_msg)
+                        st.report_text = write_escalation_summary(st, reason_msg)
+                        self.sessions[st.incident_id] = st
+                        self._update_timestamp(st.incident_id)
+                        self._persist_incident(
+                            st,
+                            audit_events=[("incident.escalated", audit_details)],
+                        )
+                    self._record_timeline(
+                        st.incident_id,
+                        "incident.escalated",
+                        outcome=outcome_label,
+                        details={"reason": reason_msg},
+                    )
+                    self._emit(
+                        "incident.updated",
+                        {"incident_id": st.incident_id, "status": "escalated", "raw_status": st.status.value},
+                    )
+                    log_event(
+                        _gw_logger,
+                        logging.WARNING,
+                        "incident.escalated",
+                        incident_id=st.incident_id,
+                        outcome=outcome_label,
+                        error=reason_msg,
+                    )
+
+                raw_paused_inc = (paused.incident_id or "").strip()
+                if raw_paused_inc and raw_paused_inc != st.incident_id:
+                    _escalate_invalid_paused(
+                        f"TrueForge incident binding mismatch: expected '{st.incident_id}', received '{raw_paused_inc}'.",
+                        "binding_mismatch",
+                        {"reason": "incident_binding_mismatch", "expected": st.incident_id, "received": raw_paused_inc},
+                    )
+                    return
+
+                paused.incident_id = st.incident_id
+                raw_prop_id = (paused.proposal_id or "").strip()
+                prop_err: Optional[str] = None
+                if not raw_prop_id or not _SAFE_PROPOSAL_ID_RE.fullmatch(raw_prop_id):
+                    prop_err = f"TrueForge returned missing or malformed proposal_id '{raw_prop_id}'."
+                elif st.incident_id not in raw_prop_id:
+                    prop_err = (
+                        f"TrueForge proposal_id '{raw_prop_id}' is not scoped to active incident '{st.incident_id}'."
+                    )
+                elif self._is_proposal_id_in_use(raw_prop_id):
+                    prop_err = f"TrueForge reused already-seen proposal_id '{raw_prop_id}'."
+
+                if prop_err is not None:
+                    _escalate_invalid_paused(
+                        prop_err,
+                        "invalid_proposal_id",
+                        {"reason": "invalid_proposal_id", "proposal_id": raw_prop_id},
+                    )
+                    return
+
                 proposal = RemediationProposal(
-                    action_id=paused.proposal_id or f"PROP-{incident_id}-1",
+                    action_id=raw_prop_id,
                     action=paused.action,
                     target=paused.target,
                     change_id=paused.change_id,
@@ -764,6 +1303,7 @@ class GatewayController:
                     risk="medium",
                     requires_approval=True,
                 )
+                _populate_state_from_trueforge_artifacts(st, proposal, getattr(paused, "investigation_artifacts", {}))
                 apr_id = f"APR-{st.incident_id}-{proposal.action_id}"
                 with self._lock:
                     st.status = IncidentStatus.AWAITING_HUMAN_APPROVAL
@@ -910,15 +1450,19 @@ class GatewayController:
                 ready_ev.set()
                 done_ev.set()
 
-        exec_mode = get_execution_mode()
-        target_fn = worker_trueforge if exec_mode == "trueforge" else worker
-        t = threading.Thread(
-            target=run_with_current_context(target_fn),
-            daemon=True,
-            name=f"GatewayOrch-{exec_mode}-{incident_id}",
-        )
-        gate["worker"] = t
-        t.start()
+        try:
+            exec_mode = get_execution_mode()
+            target_fn = worker_trueforge if exec_mode == "trueforge" else worker
+            t = threading.Thread(
+                target=run_with_current_context(target_fn),
+                daemon=True,
+                name=f"GatewayOrch-{exec_mode}-{incident_id}",
+            )
+            gate["worker"] = t
+            t.start()
+        except Exception as exc:
+            _rollback_unstarted_reservation(exc)
+            raise HTTPException(status_code=503, detail=f"Failed starting incident worker: {exc}") from exc
         ready_ev.wait(timeout=30.0 if exec_mode == "trueforge" else 10.0)
         return self.get_incident_detail(incident_id)
 
@@ -968,8 +1512,18 @@ class GatewayController:
             self._emit("incident.updated", {"incident_id": st.incident_id, "status": "escalated", "raw_status": st.status.value})
             return
 
+        raw_paused_inc = (paused.incident_id or "").strip()
+        if raw_paused_inc and raw_paused_inc != st.incident_id:
+            with self._lock:
+                st.status = IncidentStatus.ESCALATED
+                st.escalation_reason = f"Incident binding mismatch at approval execution ('{raw_paused_inc}' != '{st.incident_id}')."
+                self._update_timestamp(st.incident_id)
+                self._persist_incident(st, audit_events=[("incident.escalated", {"reason": "incident_binding_mismatch"})])
+            return
+        paused.incident_id = st.incident_id
+
         hmac_tok = issue_approval_token(
-            incident_id=paused.incident_id or st.incident_id,
+            incident_id=st.incident_id,
             proposal_id=proposal.action_id,
             action=proposal.action,
             target_service=proposal.target,
@@ -1019,6 +1573,10 @@ class GatewayController:
                 )
                 st.status = IncidentStatus.ESCALATED
                 self.reconciliation_required[st.incident_id] = True
+                err_reason = (st.execution_result.error if st.execution_result else None) or str(exc)
+                st.escalation_reason = err_reason
+                if not st.report_text:
+                    st.report_text = write_escalation_summary(st, err_reason)
                 self._update_timestamp(st.incident_id)
                 self._persist_incident(
                     st,
@@ -1133,6 +1691,8 @@ class GatewayController:
                 )
                 st.status = IncidentStatus.ESCALATED
                 self.reconciliation_required[st.incident_id] = True
+                if not st.report_text:
+                    st.report_text = write_escalation_summary(st, st.verification_result.details)
                 self._update_timestamp(st.incident_id)
                 self._persist_incident(
                     st,
@@ -1191,6 +1751,8 @@ class GatewayController:
                 )
                 st.status = IncidentStatus.CLOSED
                 self.reconciliation_required[st.incident_id] = False
+                if not st.report_text:
+                    st.report_text = write_report_from_state(st)
                 self._update_timestamp(st.incident_id)
                 self._persist_incident(
                     st,
@@ -1230,6 +1792,8 @@ class GatewayController:
                 )
                 st.status = IncidentStatus.NOT_RECOVERED
                 self.reconciliation_required[st.incident_id] = False
+                if not st.report_text:
+                    st.report_text = write_escalation_summary(st, st.verification_result.details)
                 self._update_timestamp(st.incident_id)
                 self._persist_incident(
                     st,
@@ -1269,6 +1833,8 @@ class GatewayController:
                 )
                 st.status = IncidentStatus.ESCALATED
                 self.reconciliation_required[st.incident_id] = True
+                if not st.report_text:
+                    st.report_text = write_escalation_summary(st, st.verification_result.details)
                 self._update_timestamp(st.incident_id)
                 self._persist_incident(
                     st,
@@ -1401,6 +1967,21 @@ class GatewayController:
                             dec_approver=approver,
                             dec_reason=reason or "",
                         )
+                    except Exception as exc:
+                        with self._lock:
+                            st.status = IncidentStatus.ESCALATED
+                            st.escalation_reason = str(exc)
+                            self.reconciliation_required[inc_id] = True
+                            if not st.report_text:
+                                st.report_text = write_escalation_summary(st, str(exc))
+                            self._update_timestamp(inc_id)
+                            self._persist_incident(
+                                st,
+                                audit_events=[("incident.escalated", {"approval_id": approval_id, "reason": str(exc)})],
+                            )
+                        self._record_timeline(inc_id, "incident.escalated", approval_id=approval_id, outcome="error", details={"reason": str(exc)})
+                        self._emit("incident.updated", {"incident_id": inc_id, "status": "escalated", "error": sanitize_log_text(exc)})
+                        log_event(_gw_logger, logging.ERROR, "incident.escalated", incident_id=inc_id, approval_id=approval_id, outcome="error", error=str(exc))
                     finally:
                         done_ev.set()
 
@@ -1760,8 +2341,8 @@ class GatewayController:
             raise HTTPException(status_code=404, detail=f"Incident '{incident_id}' not found")
 
         status_str, phase_str = _map_status_and_phase(st.status)
-        report_text = ""
-        if scen:
+        report_text = getattr(st, "report_text", "") or ""
+        if not report_text and scen and not self.scenario_by_incident.get(st.incident_id):
             inc_dir = INCIDENTS_DIR / scen
             if st.status == IncidentStatus.CLOSED and (inc_dir / "report.md").exists():
                 report_text = (inc_dir / "report.md").read_text(encoding="utf-8")

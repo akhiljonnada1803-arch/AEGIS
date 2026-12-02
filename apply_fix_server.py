@@ -51,6 +51,44 @@ ALLOWED_TARGETS = {
 _APPROVAL_CONSUME_LOCK = threading.Lock()
 
 
+def _is_production_mode(env: Optional[Dict[str, str]] = None) -> bool:
+    """Returns True when PRODUCTION_MODE=1 or AEGIS_ENV=production."""
+    e = env if env is not None else os.environ
+    return (
+        str(e.get("PRODUCTION_MODE", "")).strip() == "1"
+        or str(e.get("AEGIS_ENV", "")).strip().lower() == "production"
+    )
+
+
+def resolve_enforcement_policy(env: Optional[Dict[str, str]] = None) -> tuple[bool, bool, Optional[str]]:
+    """Resolve (enforce_validation, enforce_approval, policy_error) using fail-closed defaults.
+
+    Both controls default to ON even when env variables are unset or malformed.
+    Disabling either control is permitted ONLY outside production when both
+    ALLOW_UNENFORCED_DEV=1 and ENFORCE_<CONTROL>=0 are explicitly configured.
+    Any opt-out attempt in production fails closed.
+    """
+    e = env if env is not None else os.environ
+    is_prod = _is_production_mode(e)
+    dev_opt_out = str(e.get("ALLOW_UNENFORCED_DEV", "")).strip() == "1"
+    raw_val = e.get("ENFORCE_VALIDATION")
+    raw_appr = e.get("ENFORCE_APPROVAL")
+    val_off = raw_val is not None and str(raw_val).strip() == "0"
+    appr_off = raw_appr is not None and str(raw_appr).strip() == "0"
+
+    if is_prod and (dev_opt_out or val_off or appr_off):
+        return (
+            True,
+            True,
+            "Security enforcement failure: disabling validation/approval enforcement or setting "
+            "ALLOW_UNENFORCED_DEV=1 is forbidden in production mode.",
+        )
+
+    enforce_val = not (not is_prod and dev_opt_out and val_off)
+    enforce_appr = not (not is_prod and dev_opt_out and appr_off)
+    return enforce_val, enforce_appr, None
+
+
 def is_rust_ledger_index_enabled() -> bool:
     """Returns True only when AEGIS_USE_RUST_LEDGER_INDEX=1 (default is '0')."""
     return os.environ.get("AEGIS_USE_RUST_LEDGER_INDEX", "0").strip() == "1"
@@ -114,8 +152,12 @@ def apply_fix(
     tgt_s = eff_target
     cid_s = (change_id or "").strip()
 
-    # Server-side validation enforcement (env-gated; default OFF)
-    if os.environ.get("ENFORCE_VALIDATION", "").strip() == "1":
+    enforce_val, enforce_appr, policy_err = resolve_enforcement_policy()
+    if policy_err:
+        return {"status": "rejected", "reason": policy_err}
+
+    # Server-side validation enforcement (fail-closed ON by default)
+    if enforce_val:
         if not inc_s or not prop_s:
             return {
                 "status": "rejected",
@@ -236,12 +278,8 @@ def apply_fix(
                 ),
             }
 
-    # Server-side human approval authorization enforcement (when ENFORCE_APPROVAL=1 or ENFORCE_VALIDATION=1)
+    # Server-side human approval authorization enforcement (fail-closed ON by default)
     approval_payload: dict = {}
-    enforce_appr = (
-        os.environ.get("ENFORCE_APPROVAL", "").strip() == "1"
-        or os.environ.get("ENFORCE_VALIDATION", "").strip() == "1"
-    )
     if enforce_appr:
         ok_appr, approval_payload, appr_err = verify_approval_token(
             token=approval_token,
@@ -348,17 +386,19 @@ def apply_fix(
 
 
 def validate_actions_mcp_startup(transport: str, token: str, env: Optional[Dict[str, str]] = None) -> None:
-    """Fail closed when Actions MCP HTTP/SSE transport has no ACTIONS_MCP_TOKEN.
+    """Fail closed on insecure enforcement overrides or missing ACTIONS_MCP_TOKEN on network transport.
 
     Unauthenticated network startup is permitted ONLY outside production when
-    ALLOW_INSECURE_MCP_DEV=1 is explicitly set. Production never allows this override.
+    ALLOW_INSECURE_MCP_DEV=1 is explicitly set. Production never allows disabling
+    enforcement or unauthenticated network startup.
     """
     e = env if env is not None else os.environ
+    _, _, policy_err = resolve_enforcement_policy(e)
+    if policy_err:
+        raise RuntimeError(policy_err)
+
     is_network = transport in ("sse", "--sse", "streamable-http", "--streamable-http")
-    is_prod = (
-        str(e.get("PRODUCTION_MODE", "")).strip() == "1"
-        or str(e.get("AEGIS_ENV", "")).strip().lower() == "production"
-    )
+    is_prod = _is_production_mode(e)
     if not is_network or (token or "").strip():
         return
     if is_prod:

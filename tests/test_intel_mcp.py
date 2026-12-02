@@ -327,12 +327,16 @@ class TestIncidentIntelServer(unittest.TestCase):
         self.assertEqual(res.get("verdict"), "partially_recovered")
 
     def test_verify_fix_missing_outcomes(self):
-        # Point to a temporary valid scenario directory without outcomes.json
+        import evidence_mcp_server
+        from unittest.mock import patch
+
+        # Point to a temporary contained scenario directory without outcomes.json
         empty_dir = Path(self.temp_dir) / "empty_scenario"
         empty_dir.mkdir(parents=True, exist_ok=True)
         with open(empty_dir / "alert.json", "w", encoding="utf-8") as f:
             json.dump({"incident_id": "TEST-NO-OUTCOMES", "service": "checkout-api"}, f)
-        res = verify_fix(str(empty_dir), "op-correct-deploy")
+        with patch.object(evidence_mcp_server, "DATA_DIR", Path(self.temp_dir)):
+            res = verify_fix("empty_scenario", "op-correct-deploy")
         self.assertFalse(res.get("success"))
         self.assertIn("Outcomes model file missing", res.get("error", ""))
 

@@ -17,6 +17,7 @@ import os
 import re
 import sys
 import time
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -56,53 +57,102 @@ mcp = MCPServer("incident-evidence")
 DATA_DIR = Path(__file__).resolve().parent / "data" / "incidents"
 
 
+_SAFE_INCIDENT_IDENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+
+
+def _is_safe_contained_incident_dir(candidate: Path, resolved_data_dir: Path) -> Optional[Path]:
+    """Validate candidate stays strictly inside DATA_DIR without symlink escape."""
+    if candidate.is_symlink():
+        return None
+    try:
+        resolved = candidate.resolve()
+    except (OSError, ValueError):
+        return None
+    if resolved == resolved_data_dir or resolved.parent != resolved_data_dir or not resolved.is_relative_to(resolved_data_dir):
+        return None
+    if resolved.is_dir() and (resolved / "alert.json").is_file():
+        return resolved
+    return None
+
+
 def _resolve_incident_path(incident_identifier: str) -> Tuple[Optional[Path], Optional[str]]:
     """Finds the directory in data/incidents matching either folder name or alert incident_id.
-    
+
     Returns (path, None) on success, or (None, error_message) on failure/ambiguity.
     """
-    ident = str(incident_identifier).strip()
-    if not ident:
+    if not isinstance(incident_identifier, str):
+        return None, "Security violation: invalid incident identifier."
+    raw = incident_identifier.strip()
+    if not raw:
         return None, "Empty incident identifier provided."
 
-    # Prevent directory traversal
-    if ".." in ident:
-        return None, f"Security violation: path traversal rejected for identifier '{ident}'."
-    try:
-        if not Path(ident).is_absolute():
-            resolved_data_dir = DATA_DIR.resolve()
-            candidate = (DATA_DIR / ident).resolve()
-            if not candidate.is_relative_to(resolved_data_dir):
-                return None, f"Security violation: path traversal rejected for identifier '{ident}'."
-    except (ValueError, Exception):
-        return None, f"Security violation: path traversal rejected for identifier '{ident}'."
+    decoded = urllib.parse.unquote(urllib.parse.unquote(raw)).strip()
+    drive, _ = os.path.splitdrive(raw)
+    drive_dec, _ = os.path.splitdrive(decoded)
+    if (
+        not decoded
+        or "\x00" in raw
+        or "\x00" in decoded
+        or "%" in raw
+        or raw != decoded
+        or ".." in raw
+        or ".." in decoded
+        or any(sep in raw or sep in decoded for sep in ("/", "\\", ":"))
+        or bool(drive)
+        or bool(drive_dec)
+        or os.path.isabs(raw)
+        or os.path.isabs(decoded)
+        or Path(raw).is_absolute()
+        or Path(decoded).is_absolute()
+        or raw.endswith(".")
+        or not _SAFE_INCIDENT_IDENT_RE.fullmatch(decoded)
+    ):
+        return None, "Security violation: invalid or unsafe incident identifier rejected."
+
+    ident = decoded
+    resolved_data_dir = DATA_DIR.resolve()
 
     # 1. Direct directory match (e.g. "db_conn_leak", "bad_deploy", "memory_leak")
-    direct = DATA_DIR / ident
-    if direct.is_dir() and (direct / "alert.json").exists():
+    direct = _is_safe_contained_incident_dir(DATA_DIR / ident, resolved_data_dir)
+    if direct is not None:
         return direct, None
+    if (DATA_DIR / ident).is_symlink():
+        return None, "Security violation: symlink escape rejected for incident identifier."
 
-    # 2. Scan all subdirectories in data/incidents
+    # 2. Scan all subdirectories in data/incidents (supports run IDs like IR-001-<8hex>)
+    candidates_to_match = [ident]
+    run_suffix_match = re.fullmatch(r"([A-Za-z0-9][A-Za-z0-9_-]*)-[0-9a-f]{8,32}", ident)
+    if run_suffix_match:
+        base_ident = run_suffix_match.group(1)
+        direct_base = _is_safe_contained_incident_dir(DATA_DIR / base_ident, resolved_data_dir)
+        if direct_base is not None:
+            return direct_base, None
+        candidates_to_match.append(base_ident)
+
     matched_by_id: List[Path] = []
     matched_by_service: List[Path] = []
 
-    if DATA_DIR.is_dir():
-        for d in sorted(DATA_DIR.iterdir()):
-            if d.is_dir():
-                alert_file = d / "alert.json"
-                if alert_file.exists():
-                    try:
-                        with open(alert_file, "r", encoding="utf-8") as f:
-                            data = json.load(f)
-                            if (
-                                data.get("incident_id") == ident
-                                or data.get("alert_id") == ident
-                            ):
-                                matched_by_id.append(d)
-                            elif data.get("service") == ident:
-                                matched_by_service.append(d)
-                    except Exception:
-                        continue
+    if resolved_data_dir.is_dir():
+        for cand in candidates_to_match:
+            for d in sorted(resolved_data_dir.iterdir()):
+                safe_d = _is_safe_contained_incident_dir(d, resolved_data_dir)
+                if safe_d is None:
+                    continue
+                alert_file = safe_d / "alert.json"
+                try:
+                    with open(alert_file, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                        if (
+                            data.get("incident_id") == cand
+                            or data.get("alert_id") == cand
+                        ):
+                            matched_by_id.append(safe_d)
+                        elif cand == ident and data.get("service") == cand:
+                            matched_by_service.append(safe_d)
+                except Exception:
+                    continue
+            if matched_by_id:
+                break
 
     # Priority A: Exact alert_id / incident_id match
     if len(matched_by_id) == 1:
