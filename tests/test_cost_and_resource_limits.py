@@ -1,0 +1,190 @@
+"""Phase 2.4.5 regression tests for Cost Controls & Resource Limits (AEGIS-AUD-005)."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from fastapi.testclient import TestClient
+
+from gateway.app import create_app
+from gateway.event_bus import EventBus
+from gateway.services.trueforge_adapter import TrueForgePausedProposal
+
+
+class TestCostAndResourceLimits(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="aegis_245_")
+        self.tmp_dir = Path(self._tmp.name)
+        self.env_patcher = mock.patch.dict(
+            os.environ,
+            {
+                "AEGIS_OPERATOR_USERNAME": "sec-operator",
+                "AEGIS_OPERATOR_PASSWORD": "ValidOperatorPassword!245",
+                "AEGIS_AUTH_DB_PATH": str(self.tmp_dir / "operator_auth.sqlite3"),
+                "GATEWAY_DB_PATH": str(self.tmp_dir / "gateway_state.db"),
+                "APPLIED_FIXES_PATH": str(self.tmp_dir / "applied_fixes.jsonl"),
+                "VALIDATIONS_PATH": str(self.tmp_dir / "validations.jsonl"),
+                "APPROVAL_STORE_PATH": str(self.tmp_dir / "approvals.db"),
+                "MEMORY_STORE_PATH": str(self.tmp_dir / "memory.json"),
+                "AEGIS_BUDGET_DB_PATH": str(self.tmp_dir / "budget.sqlite3"),
+                "ENFORCE_VALIDATION": "1",
+                "ENFORCE_APPROVAL": "1",
+                "PRODUCTION_MODE": "0",
+            },
+            clear=False,
+        )
+        self.env_patcher.start()
+
+    def tearDown(self) -> None:
+        self.env_patcher.stop()
+        self._tmp.cleanup()
+
+    def _login(self, client: TestClient) -> dict[str, str]:
+        resp = client.post(
+            "/api/auth/login",
+            json={"username": "sec-operator", "password": "ValidOperatorPassword!245"},
+        )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        csrf = client.cookies.get("aegis_csrf", "")
+        self.assertTrue(csrf)
+        return {"X-CSRF-Token": csrf}
+
+    def test_a_concurrent_triggers_enforce_incident_limit(self) -> None:
+        """(a) N concurrent trigger requests must enforce max concurrent incidents with clean 429 rejections."""
+        with mock.patch.dict(os.environ, {"AEGIS_MAX_CONCURRENT_INCIDENTS": "2"}):
+            app = create_app()
+            client = TestClient(app)
+            headers = self._login(client)
+
+            results: list[int] = []
+            lock = threading.Lock()
+            barrier = threading.Barrier(5)
+
+            def fire():
+                barrier.wait(timeout=5)
+                r = client.post(
+                    "/api/incidents/trigger",
+                    json={"scenario": "bad_deploy"},
+                    headers=headers,
+                )
+                with lock:
+                    results.append(r.status_code)
+
+            threads = [threading.Thread(target=fire) for _ in range(5)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=20)
+
+            self.assertEqual(len(results), 5)
+            self.assertEqual(results.count(200), 2, f"Expected exactly 2 active incidents allowed, got {results}")
+            self.assertEqual(results.count(429), 3, f"Expected 3 clean 429 rejections, got {results}")
+
+    def test_b_real_gateway_trueforge_path_charges_and_enforces_budget_controller(self) -> None:
+        """(b) Real gateway -> TrueForge trigger path must reserve/charge BudgetController and reject when exhausted."""
+        with mock.patch.dict(
+            os.environ,
+            {
+                "AEGIS_EXECUTION_MODE": "trueforge",
+                "AEGIS_MONTHLY_BUDGET_USD": "0.05",
+                "AEGIS_PER_INCIDENT_BUDGET_USD": "0.05",
+                "AEGIS_ESTIMATED_TURN_COST_USD": "0.04",
+            },
+        ):
+            app = create_app()
+            client = TestClient(app)
+            headers = self._login(client)
+
+            def fake_start(adapter_self, alert_payload, agent_name="incident-orchestrator"):
+                inc_id = alert_payload["incident_id"]
+                return TrueForgePausedProposal(
+                    session_id=f"sess-{inc_id}",
+                    turn_id=f"turn-{inc_id}",
+                    tool_call_id=f"tc-{inc_id}",
+                    thread_id="main",
+                    agent_id="agent-1",
+                    incident_id=inc_id,
+                    proposal_id=f"PROP-{inc_id}-1",
+                    action="rollback_deploy",
+                    target="checkout-api",
+                    change_id="DEPLOY-087",
+                    risk="low",
+                    description="Rollback DEPLOY-087",
+                    blast_radius="checkout-api",
+                    raw_arguments={},
+                    executed_tools=["search_logs"],
+                    investigation_artifacts={"hypotheses": [{"id": "H1", "label": "bad_deploy", "confidence": 0.9}]},
+                )
+
+            with mock.patch("gateway.services.trueforge_adapter.TrueForgeAdapter.start_incident_turn", new=fake_start):
+                r1 = client.post("/api/incidents/trigger", json={"scenario": "bad_deploy"}, headers=headers)
+                self.assertEqual(r1.status_code, 200, r1.text)
+                # BudgetController must have been charged/recorded on the real path (> 0)
+                cost_summary = client.get("/api/cost").json()
+                self.assertGreater(
+                    cost_summary.get("total_cost_usd", 0.0),
+                    0.0,
+                    f"Real gateway TrueForge path did not charge BudgetController/CostTracker: {cost_summary}",
+                )
+
+                # Second trigger (0.04 + 0.04 > 0.05 monthly cap) must be rejected cleanly with 429
+                r2 = client.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=headers)
+                self.assertEqual(r2.status_code, 429, f"Expected 429 when monthly budget exhausted, got {r2.status_code}: {r2.text}")
+
+    def test_c_sse_subscriber_limit_enforced_and_released_on_disconnect(self) -> None:
+        """(c) EventBus / SSE subscriber count must be bounded and release slots on unsubscribe."""
+        bus = EventBus(max_subscribers=2)
+        sub1, _q1 = bus.subscribe()
+        sub2, _q2 = bus.subscribe()
+        with self.assertRaises(Exception):
+            bus.subscribe()
+        bus.unsubscribe(sub1)
+        sub3, _q3 = bus.subscribe()
+        bus.unsubscribe(sub2)
+        bus.unsubscribe(sub3)
+
+    def test_d_limit_hit_fails_cleanly_without_leaking_or_dropping_pending_approval(self) -> None:
+        """(d) Hitting concurrent/budget limits leaves no half-started incident and preserves pending approvals."""
+        with mock.patch.dict(os.environ, {"AEGIS_MAX_CONCURRENT_INCIDENTS": "1"}):
+            app = create_app()
+            client = TestClient(app)
+            headers = self._login(client)
+
+            r1 = client.post("/api/incidents/trigger", json={"scenario": "bad_deploy"}, headers=headers)
+            self.assertEqual(r1.status_code, 200, r1.text)
+            inc1 = r1.json()["incident_id"]
+
+            # Second trigger hits limit (429)
+            r2 = client.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=headers)
+            self.assertEqual(r2.status_code, 429, f"Expected 429 on limit hit, got {r2.status_code}")
+
+            # Only inc1 exists — no half-started second incident
+            incs = client.get("/api/incidents").json()
+            self.assertEqual(len(incs), 1)
+            self.assertEqual(incs[0]["id"], inc1)
+
+            # Pending approval for inc1 is still intact and approvable
+            apprs = client.get("/api/approvals").json()
+            pending = [a for a in apprs if a["incident_id"] == inc1 and a["status"] == "pending"]
+            self.assertEqual(len(pending), 1)
+            apr_id = pending[0]["approval_id"]
+
+            r_app = client.post(
+                f"/api/approvals/{apr_id}/decision",
+                json={"decision": "approve", "approver": "sec-operator", "reason": "Verified"},
+                headers=headers,
+            )
+            self.assertEqual(r_app.status_code, 200, r_app.text)
+
+            # Once inc1 completes/closes, its slot is released so a new incident can run
+            r3 = client.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=headers)
+            self.assertEqual(r3.status_code, 200, f"Slot was not released after inc1 closed: {r3.text}")
+
+
+if __name__ == "__main__":
+    unittest.main()
