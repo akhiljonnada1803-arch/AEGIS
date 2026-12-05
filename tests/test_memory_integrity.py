@@ -459,6 +459,51 @@ class TestMemoryIntegrityAndTrustBoundaries(unittest.TestCase):
         self.assertIsNotNone(recalled.get("fast_path_hint"), recalled)
         self.assertTrue(recalled["fast_path_hint"].get("diagnostics_accelerated"))
 
+    def test_k_legitimate_historical_text_passes_unchanged(self) -> None:
+        """(k) Sanitizer must not alter legitimate past_cause, deploy IDs, service names, ordinary 'approved'/'rollback' sentences, or non-English text."""
+        from memory.memory_store import sanitize_memory_text
+
+        samples = [
+            "Config change CFG-204 reduced HikariCP pool size on registration-api",
+            "DEPLOY-087 checkout-api v4.12.0 NullPointerException in CartService.applyDiscount()",
+            "Change CAB-42 approved by SRE team; rollback completed in 12s with 5xx < 0.5%",
+            "データベース接続プールが枯渇しました (registration-api)",
+            "Échec de déploiement DEPLOY-087 sur checkout-api",
+        ]
+        for text in samples:
+            self.assertEqual(sanitize_memory_text(text), text)
+
+        rec = [
+            {
+                "signature": (
+                    "bad_deploy checkout-api 5xx_rate_pct Checkout API 5xx error rate spiked "
+                    "following deployment DEPLOY-087 NullPointerException CartService.applyDiscount"
+                ),
+                "incident_id": "IR-LEGIT-1",
+                "service": "checkout-api",
+                "top_cause": samples[1],
+                "fix_applied": "rollback_deploy",
+                "approver_edit": samples[2],
+                "outcome": "recovered",
+                "timestamp": "2026-12-05T00:00:00Z",
+                "verified": True,
+                "provenance": {
+                    "source": "verify_fix",
+                    "from_verification": True,
+                    "incident_id": "IR-LEGIT-1",
+                    "proposal_id": "PROP-LEGIT-1",
+                    "execution_id": "exec-legit-1",
+                    "verdict": "recovered",
+                    "verified_at": "2026-12-05T00:00:00Z",
+                },
+            }
+        ]
+        self.mem_path.write_text(json.dumps(rec), encoding="utf-8")
+        recalled = recall_similar_incidents("bad_deploy")
+        self.assertEqual(recalled.get("past_cause"), samples[1])
+        self.assertEqual(recalled.get("approver_edit"), samples[2])
+        self.assertEqual(recalled.get("fix_applied"), "rollback_deploy")
+
 
 if __name__ == "__main__":
     unittest.main()
