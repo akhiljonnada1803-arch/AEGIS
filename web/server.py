@@ -570,6 +570,12 @@ class IncidentDashboardHandler(SimpleHTTPRequestHandler):
             super().do_GET()
 
     def do_POST(self):
+        try:
+            drain_len = min(max(int(self.headers.get("Content-Length", 0) or 0), 0), 65536)
+        except ValueError:
+            drain_len = 0
+        raw_body = self.rfile.read(drain_len) if drain_len > 0 else b""
+
         if not self._is_legacy_web_enabled():
             self.send_json_response(
                 {
@@ -588,8 +594,7 @@ class IncidentDashboardHandler(SimpleHTTPRequestHandler):
 
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
-        content_length = int(self.headers.get("Content-Length", 0))
-        body = self.rfile.read(content_length).decode("utf-8") if content_length > 0 else "{}"
+        body = raw_body.decode("utf-8", errors="replace") if raw_body else "{}"
         try:
             data = json.loads(body)
         except Exception:
