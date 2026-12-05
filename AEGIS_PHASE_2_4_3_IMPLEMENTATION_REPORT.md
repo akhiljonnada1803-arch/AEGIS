@@ -25,7 +25,8 @@
 | `run_server(port=8088)` | Always started HTTP listener on `127.0.0.1:8088` | Refuses to start (`RuntimeError`) unless `AEGIS_ENABLE_LEGACY_WEB=1`; binds `127.0.0.1` only. |
 | `BackendSessionManager.reset()` | Copied raw legacy `memory/baseline_memory.json` (provenance-less) over `memory/memory.json` | Calls `scripts.dev.seed_verified_memory.seed_verified_demo_memory(...)` (falls back to `[]` if unavailable). |
 | Response headers (`end_headers()`) | Static CORS header, no CSP or `X-Content-Type-Options` | Adds `Content-Security-Policy` (`default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https:; object-src 'none'; base-uri 'self'`) and `X-Content-Type-Options: nosniff`; emits CORS only for loopback `Origin`. |
-| `GET /api/status`, `/api/scenarios`, `/api/scenario`, `/api/ledger`, `/api/memory`, `/*` | Read-only handlers / static files (no SSE endpoint existed) | Preserved for compatibility with existing backend/static checks. |
+| `GET /api/status`, `/api/scenarios`, `/api/scenario`, `/api/ledger`, `/api/memory` | Unauthenticated read-only handlers | **Disabled by default** (`HTTP 410 Gone` unless `AEGIS_ENABLE_LEGACY_WEB=1`). When opted in, require valid `aegis_session` cookie (`HTTP 401` when missing/invalid/expired). |
+| `GET /*` (static files in `web/`) | Unauthenticated static file serving (no SSE endpoint existed) | Preserved for static legacy assets; `dashboard.html` served with CSP & `nosniff`. |
 
 ### DOM XSS Audit (`frontend/src/` & `web/dashboard.html`)
 
@@ -48,17 +49,18 @@
 
 ## 4. Verification Results
 
-- **Legacy Web Security Tests:** `python -m pytest tests/test_legacy_web_security.py -v` → **3 passed**.
-- **Full Backend Pytest Suite:** `python -m pytest tests -v --tb=short` → **303 passed, 2 skipped, 63 subtests passed** (231.67s).
+- **Legacy Web Security Tests:** `python -m pytest tests/test_legacy_web_security.py -v` → **6 passed** (covers default `410` on POST/GET `/api/*`, opt-in session/CSRF/origin checks, `escapeHtml` `& < > " '` + attribute breakout + `javascript:` URL checks, and CSP compatibility with `dashboard.html`).
+- **Full Backend Pytest Suite (prior to closing-check additions):** `python -m pytest tests -v --tb=short` → **303 passed, 2 skipped, 63 subtests passed** (231.67s).
   - Skipped: `tests/test_backup_recovery.py::TestBackupAndRecovery::test_09_posix_permissions_enforced` (Windows host; POSIX permissions test), `tests/test_trueforge_readonly_spike.py::TestTrueForgeReadonlySpikeLive::test_live_readonly_trueforge_investigation_bad_deploy` (live TrueForge runtime test skipped offline).
   - Includes `tests/test_gateway_api.py` (Gateway approval, CSRF, and `409 Conflict` second-decision tests unchanged and passing) and `tests/test_backend_hardening.py` (all passing).
 - **Frontend Vitest & Production Build:**
-  - `npm --prefix frontend run test` → **3 test files passed, 17 tests passed** (including `src/test/xss_safety.test.tsx`).
+  - `npm --prefix frontend run test` → **3 test files passed, 21 tests passed** (`src/test/xss_safety.test.tsx` covers `IncidentPanel`, `InvestigationPanel`, `ApprovalQueue`, `EventStream`, and `HistoryScreen`).
   - `npm --prefix frontend run build` (`tsc && vite build`) → succeeded cleanly.
 
 ---
 
-## 5. Limits & Out-of-Scope Notes
+## 5. Limits, Tech Debt & Out-of-Scope Notes
 
-- `web/dashboard.html` retains inline `onclick="..."` handlers for legacy UI buttons, so the legacy CSP includes `'unsafe-inline'` for scripts/styles; moving those handlers to `addEventListener` would allow dropping `'unsafe-inline'` if the legacy dashboard is ever re-enabled.
+- **Tech Debt (`web/server.py` helper imports):** `gateway/app.py`, `tests/test_adversarial_security.py`, and `tests/test_backend_hardening.py` still import `BackendSessionManager`, `get_scenario_telemetry`, `get_scenario_logs`, `get_applied_fixes`, `get_memory_data`, and `_check_port_open` from `web/server.py`. Extracting those shared helpers into a dedicated backend module (e.g. `gateway/services/` or `storage/`) would allow removing `web/server.py` and `web/dashboard.html` completely.
+- `web/dashboard.html` retains inline `onclick="..."` handlers and `<script src="https://cdn.tailwindcss.com"></script>`, so the legacy opt-in CSP permits `'self' 'unsafe-inline' https://cdn.tailwindcss.com` for `script-src` while keeping `object-src 'none'` and `base-uri 'self'`.
 - Running `npm --prefix frontend run build` regenerated `frontend/dist/` from the pre-existing uncommitted `frontend/src/` changes in the working tree; those unrelated `frontend/dist/` and `frontend/src/` changes were left unstaged.
