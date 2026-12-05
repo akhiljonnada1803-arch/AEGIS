@@ -369,6 +369,35 @@ class TestIncidentIsolationVerification(unittest.TestCase):
         self.assertFalse(res.get("success"), res)
         self._assert_no_leak(res, ["IR-003-aaaaaaaa", "PROP-ALPHA-99", "DEPLOY-087", "rollback_deploy"])
 
+    def test_real_rust_ledger_verify_fix_same_incident_and_cross_incident(self) -> None:
+        """Integration test against the real aegis_rust_engine with AEGIS_USE_RUST_LEDGER_INDEX=1."""
+        import aegis_rust_engine
+
+        aegis_rust_engine.clear_ledger_cache()
+        op_a = self._apply_valid_fix(
+            incident_id="IR-003-aaaaaaaa",
+            proposal_id="PROP-ALPHA-99",
+            action="rollback_deploy",
+            target="checkout-api",
+            change_id="DEPLOY-087",
+        )
+        with mock.patch.dict(os.environ, {"AEGIS_USE_RUST_LEDGER_INDEX": "1"}):
+            ok_res = verify_fix("IR-003-aaaaaaaa", op_a)
+            cross_res = verify_fix("IR-003-bbbbbbbb", op_a)
+
+        self.assertTrue(ok_res.get("success"), ok_res)
+        self.assertEqual(ok_res.get("verdict"), "recovered")
+        self.assertEqual(ok_res.get("verification_source"), "stateful_synthetic_telemetry")
+        self.assertEqual(ok_res.get("proposal_id"), "PROP-ALPHA-99")
+        self.assertEqual(ok_res.get("execution_id"), op_a)
+        self.assertEqual(ok_res.get("service"), "checkout-api")
+
+        self.assertFalse(cross_res.get("success"), cross_res)
+        self._assert_no_leak(
+            cross_res,
+            ["IR-003-aaaaaaaa", "PROP-ALPHA-99", "DEPLOY-087", "rollback_deploy", "recovered"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
