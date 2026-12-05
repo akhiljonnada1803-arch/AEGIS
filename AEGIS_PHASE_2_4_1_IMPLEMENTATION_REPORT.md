@@ -59,20 +59,24 @@ Added `tests/test_incident_isolation_verification.py` prior to production edits 
   - Queries `get_incident_operations(...)` scoped strictly to `incident_id` and validated against `alert.json`'s `service` (and optional `proposal_id` / `service` / `execution_id`). Unremediated or legacy-only incidents fall through cleanly to their own pre-fix `metrics.csv` telemetry.
 
 ### Tests
-- Added `tests/test_incident_isolation_verification.py` (7 test methods covering cross-incident same-scenario blocking, cross-scenario same-service blocking, `query_metrics(post_fix=True)` isolation, legacy identity-less fail-closed behavior, tampered/mismatched identity rejection without data leakage, Rust ledger lookup parity, and same-incident recovery verification).
+- Added `tests/test_incident_isolation_verification.py` (8 test methods covering cross-incident same-scenario blocking, cross-scenario same-service blocking, `query_metrics(post_fix=True)` isolation, legacy identity-less fail-closed behavior, tampered/mismatched identity rejection without data leakage, mock-only Rust ledger lookup parity, real `aegis_rust_engine` integration with `AEGIS_USE_RUST_LEDGER_INDEX=1`, and same-incident recovery verification).
+  - Note: `test_rust_ledger_lookup_enforces_same_identity_binding` is mock-only (`sys.modules["aegis_rust_engine"]`), while `test_real_rust_ledger_verify_fix_same_incident_and_cross_incident` validates `verify_fix` directly against the real installed `aegis_rust_engine` binary (confirming it preserves all identity fields and enforces same-incident success + cross-incident rejection).
 - Updated seeded fixture rows in `tests/test_intel_mcp.py` (`setUpClass` and `test_verify_fix_missing_outcomes`) so valid positive unit fixtures include full bound execution identity (`incident_id`, `proposal_id`, `service`, `target`, `execution_id`) while leaving `op-missing-outcomes` bound to `empty_scenario`.
 
 ---
 
-## 4. Verification Results
+## 4. Verification Results & Follow-Up (A–D)
 
-- **Full backend test suite (`python -m pytest tests -v --tb=short`) run after final edit:**
-  - **282 passed, 3 skipped, 57 subtests passed** (exit code `0`, 122.18s).
-  - Pre-existing skipped tests:
+- **Commit A (`eb84352`):** Committed only Phase 2.4.1 files (`outcome_model.py`, `apply_fix_server.py`, `incident_intel_server.py`, `evidence_mcp_server.py`, `tests/test_incident_isolation_verification.py`, identity-fixture hunks of `tests/test_intel_mcp.py`, and this report), leaving unrelated uncommitted work unstaged.
+- **Commit B (`90cb552` — Gateway `inject_metrics_timeout` fix):**
+  - `git blame` showed `gateway/app.py:1153` passed `inject_timeout=bool(metrics_timeout)` (uncommitted edit onto `059ed6bb` `IncidentOrchestrator(...)`), whereas `agents/orchestrator.py:73` expects `inject_metrics_timeout`.
+  - Changed `skipTest` in `tests/test_gateway_api.py:172` (`test_approval_requires_authenticated_csrf_and_conflicts_on_second_decision`) to `self.fail(...)` and added stdio approval & metrics-timeout fallback tests (`tests/test_gateway_api.py:203-264`), verified failing pre-fix (`8 failed, 10 passed`) and passing after the 1-line fix (`12 passed, 6 subtests passed` in `tests/test_gateway_api.py`).
+  - Full backend suite after Commit B (`python -m pytest tests -v --tb=short`): **285 passed, 2 skipped, 63 subtests passed** (`229.40s`). Only 2 pre-existing skips remain:
     1. `tests/test_backup_recovery.py::TestBackupAndRecovery::test_09_posix_permissions_enforced` (Windows POSIX permission check skip)
-    2. `tests/test_gateway_api.py::TestGatewayAPI::test_approval_requires_authenticated_csrf_and_conflicts_on_second_decision`
-    3. `tests/test_trueforge_readonly_spike.py::TestTrueForgeReadonlySpikeLive::test_live_readonly_trueforge_investigation_bad_deploy` (live TrueForge run skipped in offline test mode)
-- Verified same-incident `verify_fix` (`stateful_synthetic_telemetry` + `"recovered"`) and `query_metrics(post_fix=True)`, `ENFORCE_VALIDATION=1` enforcement, HMAC approval validation, and single-use replay protection suites (`test_validation_enforcement.py`, `test_approval_bridge.py`, `tests/security_tests/test_approval_replay.py`, `test_adversarial_security.py`, `test_intel_mcp.py`, `test_incident_isolation_verification.py`) all passed.
+    2. `tests/test_trueforge_readonly_spike.py::TestTrueForgeReadonlySpikeLive::test_live_readonly_trueforge_investigation_bad_deploy` (live TrueForge run skipped in offline test mode)
+- **Commit C (`tests/test_incident_isolation_verification.py`):**
+  - `python -m pytest tests/test_incident_isolation_verification.py -v`: **8 passed** (`6.01s`), confirming real `aegis_rust_engine.find_applied_fix_by_operation` (`AEGIS_USE_RUST_LEDGER_INDEX=1`) retains full identity fields and passes same-incident recovery while rejecting cross-incident access without leakage.
+- Verified same-incident `verify_fix` (`stateful_synthetic_telemetry` + `"recovered"`) and `query_metrics(post_fix=True)`, `ENFORCE_VALIDATION=1` enforcement, HMAC approval validation, and single-use replay protection suites all passed.
 
 ---
 
@@ -82,5 +86,6 @@ Consistent with Phase 2.4.1 single-finding scope constraints, the following item
 - `outcome_model.py:record_synthetic_state_transition` reads/writes `applied_fixes.state.json` without an inter-process file lock (`AEGIS-AUD-006` class concurrency/locking hardening).
 - Cross-incident resolution memory sharing in `incident_intel_server.py` (`recall_similar_incidents` / `record_incident_resolution`, `AEGIS-AUD-003`).
 - Legacy `web/server.py` / `web/dashboard.html` surface (`AEGIS-AUD-001`).
+- **Residual risk — TrueForge `incident_id` validation timing & scope (`gateway/services/trueforge_adapter.py:553-736`):** `_validate_readonly_events` runs **after-the-fact** (after `_poll_turn_until_settled` and `list_turn_events`), not preventively before MCP tool execution, so a model or sub-agent inside TrueForge can still call Evidence/Intel MCP tools with a foreign `incident_id` during a turn and read that response into context before the turn is rejected post-hoc. Furthermore, `_validate_readonly_events` applies only to `run_readonly_investigation_turn` and does not cover the apply/verify phases (`start_incident_turn` / `resume_after_approval` / `run_verification_followup_turn`), which rely on server-side `validate_execution_identity` and per-incident state partitioning (`AEGIS-AUD-002`).
 - Uncommitted changes already present in the working tree across unrelated modules (`frontend/`, `gateway/`, `scripts/`, `docs/`, `agents/`, etc.) were preserved untouched.
 
