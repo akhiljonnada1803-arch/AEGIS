@@ -52,6 +52,7 @@ class SecretDetector(_RegexDetector):
     PATTERNS = (
         ("private_key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----")),
         ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z\-_]{20,}\b")),
+        ("groq_api_key", re.compile(r"\bgsk_[A-Za-z0-9\-_]{16,}\b")),
         ("openai_key", re.compile(r"\bsk-[A-Za-z0-9\-_]{16,}\b")),
         ("github_token", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b")),
         ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
