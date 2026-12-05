@@ -1103,6 +1103,7 @@ class GatewayController:
                     incident_dir=str(inc_dir),
                     incident_type=inc_type,
                     approval_callback=approval_cb,
+                    inject_metrics_timeout=bool(metrics_timeout),
                     enable_mcp=True,
                     cost_tracker=self.cost_tracker,
                     incident_id=incident_id,
