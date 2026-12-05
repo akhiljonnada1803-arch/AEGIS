@@ -605,6 +605,121 @@ class TestMemoryIntegrityAndTrustBoundaries(unittest.TestCase):
             self.assertNotEqual(recs[0].get("top_cause"), "db_conn_leak")
             self.assertIn("CFG-204", recs[0].get("top_cause", ""))
 
+    def test_m_trueforge_mock_repeat_scenario_uses_real_change_id_and_recovers(self) -> None:
+        """(m) TrueForge-mocked db_conn_leak -> db_conn_leak_repeat using real change_ids recovers both and gets fast_path_hint."""
+        from fastapi.testclient import TestClient
+        from gateway.app import create_app
+        from gateway.services.trueforge_adapter import (
+            TrueForgeAdapter,
+            TrueForgePausedProposal,
+            TrueForgeVerificationResult,
+            VerificationOutcome,
+        )
+        from incident_intel_server import rank_root_causes, verify_fix
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "AEGIS_EXECUTION_MODE": "trueforge",
+                "AEGIS_ENV": "development",
+                "AEGIS_OPERATOR_USERNAME": "demo-op",
+                "AEGIS_OPERATOR_PASSWORD": "DemoPassword12345!",
+                "AEGIS_AUTH_DB_PATH": str(self.temp_dir / "auth_m.sqlite3"),
+                "GATEWAY_DB_PATH": str(self.temp_dir / "gw_m.db"),
+                "AEGIS_CONSUMED_APPROVALS_DB": str(self.temp_dir / "c_m.db"),
+                "APPROVAL_SIGNING_SECRET": "test-shared-secret-2026",
+            },
+        ):
+            app = create_app()
+            c = TestClient(app)
+            self.assertEqual(
+                c.post("/api/auth/login", json={"username": "demo-op", "password": "DemoPassword12345!"}).status_code,
+                200,
+            )
+            csrf = {"X-CSRF-Token": c.cookies.get("aegis_csrf")}
+
+            def fake_start(_self, alert_dict):
+                inc_id = alert_dict["incident_id"]
+                change_id = "CFG-211" if inc_id.startswith("IR-002") else "CFG-204"
+                prop_id = f"PROP-{inc_id}-1"
+                rank_res = rank_root_causes(inc_id)
+                validate_proposal(inc_id, "revert_config", "registration-api", change_id, proposal_id=prop_id)
+                return TrueForgePausedProposal(
+                    session_id=f"sess-{inc_id}",
+                    turn_id="t1",
+                    agent_id="agent1",
+                    tool_call_id="tc1",
+                    thread_id="main",
+                    tool_name="apply_fix",
+                    incident_id=inc_id,
+                    proposal_id=prop_id,
+                    action="revert_config",
+                    target="registration-api",
+                    change_id=change_id,
+                    reason=f"Revert {change_id} to restore DB connection pool",
+                    investigation_artifacts={"rank_root_causes": rank_res},
+                    executed_tools=["search_logs", "query_metrics", "get_deploy_history", "rank_root_causes", "validate_proposal", "apply_fix"],
+                )
+
+            def fake_exec(_self, paused, approval_token):
+                return apply_fix_server.apply_fix(
+                    action=paused.action,
+                    target=paused.target,
+                    change_id=paused.change_id,
+                    reason=paused.reason,
+                    incident_id=paused.incident_id,
+                    proposal_id=paused.proposal_id,
+                    approval_token=approval_token,
+                )
+
+            def fake_ver(_self, _sess, inc_id, op_id):
+                vf = verify_fix(inc_id, op_id)
+                return TrueForgeVerificationResult(
+                    outcome=VerificationOutcome.VERIFIED_RECOVERED if vf.get("verdict") == "recovered" else VerificationOutcome.VERIFIED_FAILED,
+                    turn_id="t2",
+                    turn_status="done",
+                    executed_tools=["verify_fix"],
+                    verdict=vf.get("verdict"),
+                    metric_checked=vf.get("metric_checked"),
+                    post_fix_value=vf.get("post_fix_value"),
+                    threshold=vf.get("threshold"),
+                    reasoning=vf.get("reasoning", ""),
+                    raw_output=vf,
+                )
+
+            with (
+                mock.patch.object(TrueForgeAdapter, "start_incident_turn", fake_start),
+                mock.patch.object(TrueForgeAdapter, "submit_tool_approval", return_value="done"),
+                mock.patch.object(TrueForgeAdapter, "execute_approved_fix_via_mcp", fake_exec),
+                mock.patch.object(TrueForgeAdapter, "run_verification_followup_turn", fake_ver),
+            ):
+                tr1 = c.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf)
+                self.assertEqual(tr1.status_code, 200)
+                dec1 = c.post(
+                    f"/api/approvals/{tr1.json()['approval']['approval_id']}/decision",
+                    json={"decision": "approve", "reason": "Canary first"},
+                    headers=csrf,
+                )
+                self.assertEqual(dec1.json()["incident"]["status"], "resolved")
+
+                recalled = recall_similar_incidents("db_conn_leak_repeat")
+                self.assertTrue(recalled.get("trusted_provenance"), recalled)
+                self.assertIsNotNone(recalled.get("fast_path_hint"), recalled)
+                self.assertTrue(recalled["fast_path_hint"].get("diagnostics_accelerated"))
+
+                tr2 = c.post("/api/incidents/trigger", json={"scenario": "db_conn_leak_repeat"}, headers=csrf)
+                self.assertEqual(tr2.status_code, 200)
+                dec2 = c.post(
+                    f"/api/approvals/{tr2.json()['approval']['approval_id']}/decision",
+                    json={"decision": "approve", "reason": "Canary first"},
+                    headers=csrf,
+                )
+                self.assertEqual(dec2.json()["incident"]["status"], "resolved")
+
+            recs = MemoryStore(self.mem_path).load_all()
+            self.assertEqual(len(recs), 2)
+            self.assertTrue(all(r.get("verified") and r.get("outcome") == "recovered" for r in recs))
+
 
 if __name__ == "__main__":
     unittest.main()
