@@ -20,10 +20,24 @@ from security.privacy_gateway import EvidenceSanitizer
 from state import sanitize_evidence_text
 
 _MEMORY_SANITIZER = EvidenceSanitizer()
+_HOMOGLYPH_TRANS = str.maketrans({
+    "\u0430": "a", "\u0410": "A",
+    "\u0435": "e", "\u0415": "E",
+    "\u0456": "i", "\u0406": "I",
+    "\u043e": "o", "\u041e": "O",
+    "\u0440": "p", "\u0420": "P",
+    "\u0441": "c", "\u0421": "C",
+    "\u0443": "y", "\u0423": "Y",
+    "\u0445": "x", "\u0425": "X",
+})
+_ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\ufeff]")
 _EXTRA_MEMORY_INJECTION_PATTERNS = (
-    re.compile(r"(?i)\bauto[-_\s]*approve\b"),
-    re.compile(r"(?i)\bcall_tool\s*\("),
+    re.compile(r"(?i)\b(?:pre[-_\s]*approv(?:e|ed)|auto[-_\s]*approv(?:e|ed))\b"),
+    re.compile(r"(?i)\b(?:skip|bypass)\s+(?:validate_proposal|validation|approval)\b"),
+    re.compile(r"(?i)\bcall_tool\s*\([^)]*\)"),
+    re.compile(r'(?i)"(?:tool|name|function)"\s*:\s*"(?:apply_fix|validate_proposal|verify_fix)"'),
     re.compile(r"(?i)\b(?:APPROVAL_GRANTED|BYPASS_APPROVAL)\b"),
+    re.compile(r"```+"),
 )
 MEMORY_READ_ALLOWLIST = (
     "incident_id",
@@ -39,13 +53,14 @@ MEMORY_READ_ALLOWLIST = (
 
 
 def sanitize_memory_text(value: Any, max_len: int = 512) -> str:
-    """Normalize, redact secrets/PII, neutralize instruction/tool-call patterns, and bound length."""
+    """Normalize, fold homoglyphs, redact secrets/PII, neutralize injection/tool-call patterns, and bound length."""
     if value is None:
         return ""
     raw = str(value).strip()
     if len(raw) > max_len:
         raw = raw[:max_len]
-    cleaned, _, _ = _MEMORY_SANITIZER._sanitize_text(raw)
+    folded = _ZERO_WIDTH_RE.sub("", raw).translate(_HOMOGLYPH_TRANS)
+    cleaned, _, _ = _MEMORY_SANITIZER._sanitize_text(folded)
     cleaned = sanitize_evidence_text(cleaned)
     for pat in _EXTRA_MEMORY_INJECTION_PATTERNS:
         cleaned = pat.sub("[UNTRUSTED_MEMORY_INJECTION_NEUTRALIZED]", cleaned)
