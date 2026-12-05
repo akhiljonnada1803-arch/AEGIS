@@ -303,6 +303,43 @@ class TestMemoryIntegrityAndTrustBoundaries(unittest.TestCase):
         self.assertIsNotNone(recalled.get("fast_path_hint"))
         self.assertTrue(recalled["fast_path_hint"].get("diagnostics_accelerated"))
 
+    def test_g_orchestrator_repeat_incident_writes_verified_provenance_and_accelerates_recall(self) -> None:
+        """(g) Real IncidentOrchestrator run on db_conn_leak records verified provenance for db_conn_leak_repeat."""
+        from agents.orchestrator import IncidentOrchestrator
+        from state import ApprovalDecision
+
+        cb = lambda _p, _s: (ApprovalDecision.APPROVED, "demo-op", "Canary first", None)
+        st1 = IncidentOrchestrator(
+            "data/incidents/db_conn_leak",
+            incident_type="db_conn_leak",
+            persist_scenario_reports=False,
+            approval_callback=cb,
+        ).run()
+        self.assertEqual(st1.status.value, "CLOSED")
+        self.assertIsNotNone(st1.execution_result)
+        op_id = st1.execution_result.operation_id
+
+        stored = MemoryStore(self.mem_path).load_all()
+        self.assertEqual(len(stored), 1)
+        self.assertTrue(stored[0].get("verified"), f"Orchestrator wrote unverified memory: {stored[0]}")
+        self.assertEqual(stored[0].get("outcome"), "recovered")
+        self.assertEqual(stored[0].get("provenance", {}).get("execution_id"), op_id)
+
+        recalled = recall_similar_incidents("db_conn_leak_repeat")
+        self.assertTrue(recalled.get("match_found"), recalled)
+        self.assertTrue(recalled.get("trusted_provenance"), recalled)
+        self.assertIsNotNone(recalled.get("fast_path_hint"), recalled)
+        self.assertTrue(recalled["fast_path_hint"].get("diagnostics_accelerated"))
+
+        st2 = IncidentOrchestrator(
+            "data/incidents/db_conn_leak_repeat",
+            incident_type="db_conn_leak",
+            persist_scenario_reports=False,
+            approval_callback=cb,
+        ).run()
+        self.assertEqual(st2.status.value, "CLOSED")
+        self.assertTrue(st2.memory_context and st2.memory_context.get("verified"))
+
 
 if __name__ == "__main__":
     unittest.main()

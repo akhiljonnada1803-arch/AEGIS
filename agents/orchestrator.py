@@ -335,16 +335,41 @@ class IncidentOrchestrator:
         self._record_report(state, "report.md", final_report)
         state.add_timeline_event("Final report saved to report.md")
 
-        # Update memory (deduplicated, fresh data)
-        mem_store.save({
-            "signature": f"{self.incident_type} {alert.service} {alert.metric}",
-            "incident_id": state.incident_id,
-            "top_cause": leading_cause.label if leading_cause else self.incident_type,
-            "fix_applied": state.execution_result.action if state.execution_result else "none",
-            "approver_edit": state.approval_status.decision_reason or "",
-            "outcome": "recovered",
-            "service": alert.service
-        })
+        # Update memory (deduplicated, server-verified provenance)
+        op_id = state.execution_result.operation_id if state.execution_result else ""
+        prop_id = state.proposed_remediation.action_id if state.proposed_remediation else ""
+        fix_act = state.execution_result.action if state.execution_result else "none"
+        top_label = leading_cause.label if leading_cause else self.incident_type
+        note = state.approval_status.decision_reason or ""
+        recorded_verified = False
+        if op_id:
+            try:
+                from incident_intel_server import _record_verified_resolution
+                rec_res = _record_verified_resolution(
+                    incident_id=state.incident_id,
+                    service=alert.service,
+                    top_cause=top_label,
+                    fix_applied=fix_act,
+                    approver_edit=note,
+                    operation_id=op_id,
+                    proposal_id=prop_id,
+                    execution_id=op_id,
+                    memory_store=mem_store,
+                )
+                recorded_verified = bool(rec_res.get("saved"))
+            except Exception:
+                recorded_verified = False
+        if not recorded_verified:
+            mem_store.save({
+                "signature": f"{self.incident_type} {alert.service} {alert.metric}",
+                "incident_id": state.incident_id,
+                "top_cause": top_label,
+                "fix_applied": fix_act,
+                "approver_edit": note,
+                "outcome": "unverified",
+                "verified": False,
+                "service": alert.service,
+            })
         state.add_timeline_event("Incident resolution signature persisted to memory store")
 
         if self.mcp_client:

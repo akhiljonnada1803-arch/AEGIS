@@ -1762,6 +1762,43 @@ class GatewayController:
                         ("incident.resolved", {"approval_id": apr_id, "proposal_id": proposal_id, "operation_id": op_id}),
                     ],
                 )
+            if os.environ.get("MEMORY_STORE_PATH", "").strip() or (
+                "pytest" not in sys.modules and "unittest" not in sys.modules
+            ):
+                try:
+                    scenario_key = (self.scenario_by_incident.get(st.incident_id) or st.alert.alert_name).replace("_repeat", "")
+                    top_label = st.selected_root_cause.label if st.selected_root_cause else scenario_key
+                    fix_act = st.execution_result.action if st.execution_result else (st.proposed_remediation.action if st.proposed_remediation else "")
+                    note = st.approval_status.decision_reason if st.approval_status else ""
+                    if fix_act:
+                        recorded_verified = False
+                        if op_id:
+                            import incident_intel_server
+
+                            rec_res = incident_intel_server.record_incident_resolution(
+                                incident_id=st.incident_id,
+                                service=alert.service,
+                                top_cause=top_label,
+                                fix_applied=fix_act,
+                                approver_edit=note or "",
+                                operation_id=op_id,
+                                proposal_id=proposal_id,
+                                execution_id=op_id,
+                            )
+                            recorded_verified = bool(rec_res.get("saved"))
+                        if not recorded_verified:
+                            MemoryStore().save({
+                                "signature": f"{scenario_key} {alert.service} {alert.metric}",
+                                "incident_id": st.incident_id,
+                                "top_cause": top_label,
+                                "fix_applied": fix_act,
+                                "approver_edit": note or "",
+                                "outcome": "unverified",
+                                "verified": False,
+                                "service": alert.service,
+                            })
+                except Exception:
+                    pass
             self._emit(
                 "verification.completed",
                 {
