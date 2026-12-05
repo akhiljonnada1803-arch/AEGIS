@@ -720,6 +720,27 @@ class TestMemoryIntegrityAndTrustBoundaries(unittest.TestCase):
             self.assertEqual(len(recs), 2)
             self.assertTrue(all(r.get("verified") and r.get("outcome") == "recovered" for r in recs))
 
+    def test_n_empty_memory_reset_mode_gives_no_fast_path_hint_for_first_run(self) -> None:
+        """(n) Reset mode (1) empty memory yields no match and no fast_path_hint on first run."""
+        from agents.orchestrator import IncidentOrchestrator
+        from state import ApprovalDecision
+
+        self.mem_path.write_text("[]", encoding="utf-8")
+        first_recall = recall_similar_incidents("db_conn_leak")
+        self.assertTrue(first_recall.get("success"))
+        self.assertFalse(first_recall.get("match_found"))
+        self.assertIsNone(first_recall.get("fast_path_hint"))
+
+        cb = lambda _p, _s: (ApprovalDecision.APPROVED, "demo-op", "Canary first", None)
+        st1 = IncidentOrchestrator(
+            "data/incidents/db_conn_leak",
+            incident_type="db_conn_leak",
+            persist_scenario_reports=False,
+            approval_callback=cb,
+        ).run()
+        self.assertEqual(st1.status.value, "CLOSED")
+        self.assertIsNone(st1.memory_context)
+
 
 if __name__ == "__main__":
     unittest.main()

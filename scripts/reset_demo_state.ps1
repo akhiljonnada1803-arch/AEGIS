@@ -12,7 +12,9 @@
 [CmdletBinding()]
 param(
     [switch]$DryRun,
-    [string]$RootDir = ""
+    [string]$RootDir = "",
+    [ValidateSet("seeded", "empty")]
+    [string]$MemoryMode = "seeded"
 )
 
 if (-not $RootDir) {
@@ -85,8 +87,17 @@ if (Test-Path $ValidationsFile) {
     }
 }
 
-# 3. Restore baseline_memory.json and seed verified simulation provenance into memory.json
-if (Test-Path $BaselineMemory) {
+# 3. Reset memory.json according to -MemoryMode ("seeded" | "empty")
+if ($MemoryMode -eq "empty") {
+    if ($DryRun) {
+        Write-Host "[DRY RUN] Would initialize empty memory ([]) -> $MemoryFile" -ForegroundColor Yellow
+    }
+    else {
+        "[]" | Out-File -FilePath $MemoryFile -Encoding utf8
+        Write-Host "✅ [RESET] Initialized empty memory (0 records) -> memory.json" -ForegroundColor Green
+    }
+}
+elseif (Test-Path $BaselineMemory) {
     if ($DryRun) {
         Write-Host "[DRY RUN] Would copy $BaselineMemory -> $MemoryFile and run seed_verified_memory.py --output $MemoryFile" -ForegroundColor Yellow
     }
