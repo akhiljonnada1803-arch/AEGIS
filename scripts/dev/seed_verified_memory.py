@@ -91,6 +91,16 @@ def seed_verified_demo_memory(output_path: Path) -> int:
 
 
 if __name__ == "__main__":
-    target = Path(__file__).resolve().parents[2] / "memory" / "verified_demo_memory.json"
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Seed provenance-bearing simulated demo memory.")
+    parser.add_argument(
+        "--output",
+        default=str(Path(__file__).resolve().parents[2] / "memory" / "verified_demo_memory.json"),
+        help="Target memory.json path to overwrite with verified simulated resolutions.",
+    )
+    args = parser.parse_args()
+    target = Path(args.output).resolve()
+    target.write_text("[]", encoding="utf-8")
     count = seed_verified_demo_memory(target)
     print(f"Seeded {count} verified simulated resolutions to {target}")

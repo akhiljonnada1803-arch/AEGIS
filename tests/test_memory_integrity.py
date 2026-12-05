@@ -443,6 +443,22 @@ class TestMemoryIntegrityAndTrustBoundaries(unittest.TestCase):
         self.assertEqual(st.status.value, "ESCALATED")
         self.assertIsNone(st.execution_result)
 
+    def test_j_demo_reset_seed_retains_repeat_incident_speedup(self) -> None:
+        """(j) Documented reset seeding (seed_verified_demo_memory) preserves provenance and repeat speedup."""
+        from scripts.dev.seed_verified_memory import seed_verified_demo_memory
+
+        self.mem_path.write_text("[]", encoding="utf-8")
+        count = seed_verified_demo_memory(self.mem_path)
+        self.assertGreaterEqual(count, 5)
+        recs = MemoryStore(self.mem_path).load_all()
+        self.assertTrue(all(r.get("verified") and r.get("provenance", {}).get("from_verification") for r in recs))
+
+        recalled = recall_similar_incidents("db_conn_leak_repeat")
+        self.assertTrue(recalled.get("match_found"), recalled)
+        self.assertTrue(recalled.get("trusted_provenance"), recalled)
+        self.assertIsNotNone(recalled.get("fast_path_hint"), recalled)
+        self.assertTrue(recalled["fast_path_hint"].get("diagnostics_accelerated"))
+
 
 if __name__ == "__main__":
     unittest.main()
