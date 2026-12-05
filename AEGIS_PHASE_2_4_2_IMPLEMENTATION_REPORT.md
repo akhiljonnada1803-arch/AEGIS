@@ -62,12 +62,15 @@ Added `tests/test_memory_integrity.py` before any production code changes and ra
 ## 4. Verification Results & Repeat-Incident Regression Check
 
 - **Targeted suites:**
-  - `python -m pytest tests/test_memory_integrity.py -v`: **`11 passed`** (`8.09s`, covering `test_a`–`test_k`, including demo-reset verified seeding `test_j` and legitimate-text false-positive checks `test_k` for `past_cause`, deploy IDs, service names, ordinary `"approved"`/`"rollback"` sentences, and Japanese/French text).
+  - `python -m pytest tests/test_memory_integrity.py -v`: **`14 passed`** (`13.78s`, covering `test_a`–`test_n`, including Gateway TrueForge fallback `test_l`, TrueForge-mock repeat `CFG-204`/`CFG-211` `test_m`, and empty-memory first-run `test_n`).
   - `python -m pytest tests/test_memory_integrity.py tests/test_incident_agent.py tests/test_trueforge_bridge.py -v`: **`52 passed`** (`35.11s`, after Commit `63b5c5a`).
   - Sanitisation-disabled check (Item B): temporarily bypassing `sanitize_memory_text` caused `test_c` and `test_d` to fail (`2 failed, 4 deselected`, exit code `1`) before restoring `memory/memory_store.py`.
-- **Gateway E2E memory verification (Closing Item B):**
+- **Gateway E2E & Root-Cause Trace (Last Gap A–C):**
+  - `st.selected_root_cause` in TrueForge mode is populated at `gateway/app.py:433-469` from `artifacts["rank_root_causes"]` only when `templates_available is True` and `active` hypotheses exist; it can be `None` when `templates_available is False` (e.g., `decoy_deploy`) or if `rank_root_causes` is skipped.
+  - Replaced the `scenario_key` fallback at `gateway/app.py:2026-2040` with `active_hyps[0].label` -> `st.proposed_remediation.description` -> `st.alert.description or st.alert.alert_name` (`96bd04c`, `test_l`).
+  - `recall_similar_incidents` (`incident_intel_server.py:134-162`, `memory/memory_store.py:55-75`) matches `f"{inc_dir.name} {service} {symptoms}"` via `0.70 * Jaccard(q_tokens, sig_tokens) + 0.30 * containment(q_tokens, record_tokens)`.
   - **Gateway `stdio` mode (`db_conn_leak` -> `db_conn_leak_repeat`):** Both runs resolved (`status=resolved`), persisted `verified=True, outcome="recovered"` with full `verify_fix` provenance, and `recall_similar_incidents("db_conn_leak_repeat")` returned `fast_path_hint={"diagnostics_accelerated": true, "recommended_cause": "Config change reduced connection pool", "preferred_action": "revert_config", "approver_constraint": "Canary first", "untrusted_data": true}`.
-  - **Gateway `trueforge`-mock mode (`db_conn_leak`):** Resolved (`status=resolved`) and persisted `verified=True, outcome="recovered"` with full `verify_fix` provenance (`from_verification=True`).
+  - **Gateway `trueforge`-mock mode (`test_m`, `8d646ba`):** With real `CFG-204` (`db_conn_leak`) and `CFG-211` (`db_conn_leak_repeat`) plus `investigation_artifacts={"rank_root_causes": ...}`, both runs resolved (`status="resolved"`) and `recall_similar_incidents("db_conn_leak_repeat")` returned `fast_path_hint`.
 - **Demo Reset & Baseline Seeding (Closing Item C):**
   - `scripts/reset_demo_state.ps1` now backs up `memory/memory.json`, archives `applied_fixes.jsonl` and `validations.jsonl`, restores `memory/baseline_memory.json`, and runs `python scripts/dev/seed_verified_memory.py --output memory/memory.json` so demo reset preserves server-verified provenance and repeat-incident speedup (`test_j`).
 - **Full backend suite (`python -m pytest tests -v --tb=short`):** **`295 passed, 2 skipped, 63 subtests passed`** (`240.79s`).
@@ -78,16 +81,18 @@ Added `tests/test_memory_integrity.py` before any production code changes and ra
 
 ---
 
-## 5. Test-Proven vs Seeded vs Not-Live-Verified & Demo-Reset Steps
+## 5. Real `stdio` Path vs TrueForge-Mock-Only vs Seeded & Demo-Reset Modes
 
-- **Test-proven:** All 11 `AEGIS-AUD-003` tests (`tests/test_memory_integrity.py`), Gateway `stdio` and `trueforge`-mock memory provenance runs, and the full offline backend test suite (`295 passed, 2 skipped, 63 subtests passed`).
-- **Seeded (simulation-verified):** `scripts/dev/seed_verified_memory.py` seeds 5 simulated demo resolutions (`db_conn_leak`, `bad_deploy`, `memory_leak`, `Apache`, `SSH`) by executing `validate_proposal -> issue_approval_token -> apply_fix -> verify_fix -> record_incident_resolution` without bypassing any trust check. Existing `memory/baseline_memory.json` and `memory/memory.json` on disk remain legacy until reset is run.
-- **Not live-verified in this phase:** No live TrueForge LLM session was executed (`test_live_readonly_trueforge_investigation_bad_deploy` remained skipped per the offline/no-live-TrueForge constraint).
-- **Demo-reset steps:** Run `powershell -ExecutionPolicy Bypass -File scripts/reset_demo_state.ps1`, which:
-  1. Backs up `memory/memory.json` to `data/backups/memory_backup_<timestamp>.json`.
-  2. Archives and clears `applied_fixes.jsonl` and `validations.jsonl`.
-  3. Restores `memory/baseline_memory.json` and runs `python scripts/dev/seed_verified_memory.py --output memory/memory.json` to populate provenance-bearing simulated resolutions.
-  4. Archives generated `report.md` / `escalation_summary.md` files under `data/backups/reports_<timestamp>/`.
+- **Proven via real `stdio` path (`IncidentOrchestrator` + real MCP stdio/tools):**
+  - End-to-end `db_conn_leak` -> `db_conn_leak_repeat` through Gateway `stdio` mode (`APPROVAL_SIGNING_SECRET` shared) and direct `IncidentOrchestrator` (`test_g`), writing `verified=True, outcome="recovered"` with `verify_fix` provenance and producing `fast_path_hint` on `recall_similar_incidents("db_conn_leak_repeat")`.
+  - Empty-memory first-run behavior (`test_n`), full offline backend suite (`295 passed, 2 skipped, 63 subtests passed` prior to `test_l`–`test_n`; `14 passed` in `tests/test_memory_integrity.py` after `test_n`).
+- **Proven only via TrueForge mock (`test_l`, `test_m`):**
+  - Gateway `trueforge` mode orchestration (`start_incident_turn` -> approval -> `execute_approved_fix_via_mcp` -> `run_verification_followup_turn`), `top_label` fallback when `st.selected_root_cause` is `None` (`test_l`), and `db_conn_leak` (`CFG-204`) -> `db_conn_leak_repeat` (`CFG-211`) recovery (`test_m`).
+  - **Not live-verified:** Live TrueForge LLM turns (`test_live_readonly_trueforge_investigation_bad_deploy` skipped) and whether a live LLM consistently selects `CFG-211` or emits `rank_root_causes` before `apply_fix` are not proven by offline mocks.
+- **Seeded (simulation-verified):** `scripts/dev/seed_verified_memory.py` seeds 5 simulated demo resolutions (`db_conn_leak`, `bad_deploy`, `memory_leak`, `Apache`, `SSH`) by executing `validate_proposal -> issue_approval_token -> apply_fix -> verify_fix -> record_incident_resolution`.
+- **Demo-reset modes (`scripts/reset_demo_state.ps1`):**
+  1. **Empty memory (`-MemoryMode empty`):** Initializes `memory/memory.json` to `[]` so first runs receive no `fast_path_hint` (`test_n`).
+  2. **Seeded verified memory (`-MemoryMode seeded`, default):** Restores `memory/baseline_memory.json` and runs `python scripts/dev/seed_verified_memory.py --output memory/memory.json` so repeat-incident speedup works immediately after reset (`test_j`).
 
 ---
 
