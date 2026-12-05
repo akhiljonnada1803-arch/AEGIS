@@ -293,14 +293,17 @@ def apply_fix(
             return {"status": "rejected", "reason": appr_err}
 
     appr_id = approval_payload.get("approval_id", "")
+    op_id = str(uuid.uuid4())
     record = {
-        "operation_id": str(uuid.uuid4()),
+        "operation_id": op_id,
+        "execution_id": op_id,
         "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "incident_id": inc_s,
         "proposal_id": prop_s,
         "approval_id": appr_id,
         "approver": approval_payload.get("approver", ""),
         "action": act_s,
+        "service": tgt_s,
         "target": tgt_s,
         "change_id": cid_s,
         "reason": (reason or "")[:256],
@@ -366,6 +369,22 @@ def apply_fix(
             append_jsonl_record(target_log, record, aad="applied_fixes")
         except Exception as e:
             return {"status": "rejected", "reason": f"Persistence failed closed (encryption/write error): {e}"}
+
+        try:
+            from outcome_model import record_synthetic_state_transition, resolve_runtime_state_path
+            record_synthetic_state_transition(
+                incident_id=inc_s,
+                action=act_s,
+                target=tgt_s,
+                service=tgt_s,
+                change_id=cid_s,
+                proposal_id=prop_s,
+                operation_id=op_id,
+                execution_id=op_id,
+                state_path=resolve_runtime_state_path(target_log),
+            )
+        except Exception:
+            pass
 
     # In the tool response shown to the model, rename bare 'time' to 'host_clock_recorded_at'
     resp = dict(record)

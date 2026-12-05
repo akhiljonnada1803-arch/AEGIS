@@ -64,10 +64,61 @@ class TestIncidentIntelServer(unittest.TestCase):
 
         cls.test_fixes_file = Path(cls.temp_dir) / "test_applied_fixes.jsonl"
         test_applied = [
-            {"operation_id": "op-correct-deploy", "action": "rollback_deploy", "target": "checkout-api", "change_id": "DEPLOY-087", "mode": "SIMULATION"},
-            {"operation_id": "op-wrong-deploy", "action": "scale_down", "target": "checkout-api", "change_id": "", "mode": "SIMULATION"},
-            {"operation_id": "op-partial-deploy", "action": "restart_service", "target": "checkout-api", "change_id": "", "mode": "SIMULATION"},
-            {"operation_id": "op-correct-config", "action": "revert_config", "target": "registration-api", "change_id": "CFG-204", "mode": "SIMULATION"}
+            {
+                "operation_id": "op-correct-deploy",
+                "execution_id": "op-correct-deploy",
+                "incident_id": "bad_deploy",
+                "proposal_id": "PROP-TEST-1",
+                "service": "checkout-api",
+                "action": "rollback_deploy",
+                "target": "checkout-api",
+                "change_id": "DEPLOY-087",
+                "mode": "SIMULATION",
+            },
+            {
+                "operation_id": "op-wrong-deploy",
+                "execution_id": "op-wrong-deploy",
+                "incident_id": "bad_deploy",
+                "proposal_id": "PROP-TEST-2",
+                "service": "checkout-api",
+                "action": "scale_down",
+                "target": "checkout-api",
+                "change_id": "",
+                "mode": "SIMULATION",
+            },
+            {
+                "operation_id": "op-partial-deploy",
+                "execution_id": "op-partial-deploy",
+                "incident_id": "bad_deploy",
+                "proposal_id": "PROP-TEST-3",
+                "service": "checkout-api",
+                "action": "restart_service",
+                "target": "checkout-api",
+                "change_id": "",
+                "mode": "SIMULATION",
+            },
+            {
+                "operation_id": "op-correct-config",
+                "execution_id": "op-correct-config",
+                "incident_id": "db_conn_leak",
+                "proposal_id": "PROP-TEST-4",
+                "service": "registration-api",
+                "action": "revert_config",
+                "target": "registration-api",
+                "change_id": "CFG-204",
+                "mode": "SIMULATION",
+            },
+            {
+                "operation_id": "op-missing-outcomes",
+                "execution_id": "op-missing-outcomes",
+                "incident_id": "empty_scenario",
+                "proposal_id": "PROP-TEST-5",
+                "service": "checkout-api",
+                "action": "rollback_deploy",
+                "target": "checkout-api",
+                "change_id": "DEPLOY-087",
+                "mode": "SIMULATION",
+            },
         ]
         with open(cls.test_fixes_file, "w", encoding="utf-8") as f:
             for item in test_applied:
@@ -336,7 +387,7 @@ class TestIncidentIntelServer(unittest.TestCase):
         with open(empty_dir / "alert.json", "w", encoding="utf-8") as f:
             json.dump({"incident_id": "TEST-NO-OUTCOMES", "service": "checkout-api"}, f)
         with patch.object(evidence_mcp_server, "DATA_DIR", Path(self.temp_dir)):
-            res = verify_fix("empty_scenario", "op-correct-deploy")
+            res = verify_fix("empty_scenario", "op-missing-outcomes")
         self.assertFalse(res.get("success"))
         self.assertIn("Outcomes model file missing", res.get("error", ""))
 

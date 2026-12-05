@@ -52,7 +52,7 @@ from evidence_mcp_server import _resolve_incident_path
 from memory.memory_store import MemoryStore
 from state import ONSET_WINDOW_SECONDS, compute_error_onset, get_causality_window_seconds
 from agents.sandbox_runner import run_onset_check, run_pattern_check
-from outcome_model import evaluate_outcome
+from outcome_model import evaluate_outcome, validate_execution_identity
 from agents.remediation_planner import ACTION_SPECIFICATIONS
 from agents.orchestrator import load_alert_from_file
 from agents.investigation_coordinator import run_parallel_investigation
@@ -160,6 +160,18 @@ def recall_similar_incidents(
         containment = len(q_tokens & rec_tokens) / len(q_tokens) if q_tokens else 0.0
         score = 0.70 * _overlap(q_tokens, sig_tokens) + 0.30 * containment
 
+        is_recovered = str(matched_record.get("outcome") or "").strip().lower() == "recovered"
+        fast_path_hint = (
+            {
+                "diagnostics_accelerated": True,
+                "recommended_cause": matched_record.get("top_cause"),
+                "preferred_action": matched_record.get("fix_applied"),
+                "approver_constraint": matched_record.get("approver_edit") or "",
+            }
+            if (is_recovered and round(score, 2) >= 0.45)
+            else None
+        )
+
         return {
             "success": True,
             "match_found": True,
@@ -169,10 +181,65 @@ def recall_similar_incidents(
             "approver_edit": matched_record.get("approver_edit"),
             "outcome": matched_record.get("outcome"),
             "similarity_score": round(score, 2),
+            "fast_path_hint": fast_path_hint,
             "record": matched_record,
         }
     except Exception as exc:
         return {"success": False, "error": f"Failed to recall past incidents: {str(exc)}"}
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False))
+def record_incident_resolution(
+    incident_id: str,
+    service: str,
+    top_cause: str,
+    fix_applied: str,
+    approver_edit: str = "",
+    outcome: str = "recovered",
+) -> Dict[str, Any]:
+    """Persist a verified incident resolution signature into MemoryStore so future repeats diagnose faster.
+
+    Only records verified recovered episodes; strips unsafe text via sanitize_evidence_text.
+    """
+    try:
+        if (outcome or "").strip().lower() != "recovered":
+            return {"success": False, "error": "Only recovered incident resolutions may be persisted to MemoryStore."}
+        inc_clean = (incident_id or "").strip()
+        svc_clean = (service or "").strip()
+        cause_clean = (top_cause or "").strip()
+        fix_clean = (fix_applied or "").strip()
+        if not inc_clean or not svc_clean or not fix_clean:
+            return {"success": False, "error": "incident_id, service, and fix_applied are required."}
+
+        scenario_hint = inc_clean
+        alert_sig_parts: List[str] = []
+        inc_dir, _ = _resolve_incident_path(inc_clean)
+        if inc_dir is not None:
+            scenario_hint = inc_dir.name.replace("_repeat", "")
+            alert_file = inc_dir / "alert.json"
+            if alert_file.exists():
+                try:
+                    adata = json.loads(alert_file.read_text(encoding="utf-8"))
+                    if adata.get("metric"):
+                        alert_sig_parts.append(str(adata["metric"]))
+                    if adata.get("description"):
+                        alert_sig_parts.append(str(adata["description"]))
+                except Exception:
+                    pass
+        store = MemoryStore()
+        sig = " ".join(p for p in [scenario_hint, svc_clean, *alert_sig_parts, cause_clean] if p).strip()
+        store.save({
+            "signature": sig,
+            "incident_id": inc_clean,
+            "top_cause": cause_clean or scenario_hint,
+            "fix_applied": fix_clean,
+            "approver_edit": (approver_edit or "").strip(),
+            "outcome": "recovered",
+            "service": svc_clean,
+        })
+        return {"success": True, "saved": True, "incident_id": inc_clean, "service": svc_clean}
+    except Exception as exc:
+        return {"success": False, "error": f"Failed to persist incident resolution: {str(exc)}"}
 
 
 def get_validations_path() -> Path:
@@ -454,15 +521,20 @@ def validate_proposal(
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
-def rank_root_causes(incident_id: str) -> Dict[str, Any]:
+def rank_root_causes(incident_id: str, metrics_available: bool = True) -> Dict[str, Any]:
     """Expose diagnostic root cause hypothesis ranking from evidence fusion.
     
     incident_id: Incident identifier (e.g. IR-001) or scenario directory name (e.g. db_conn_leak).
+    metrics_available: Set False (or AEGIS_INJECT_METRICS_TIMEOUT=1) to force logs-only fallback with 0.85x confidence penalty.
     """
     try:
         inc_dir, err = _resolve_incident_path(incident_id)
         if err or not inc_dir:
             return {"success": False, "error": err or f"Incident not found: {incident_id}"}
+
+        metrics_degraded = (not metrics_available) or os.environ.get("AEGIS_INJECT_METRICS_TIMEOUT", "").strip() == "1"
+        penalty_factor = 0.85 if metrics_degraded else 1.0
+        extra_missing = ["Time-series metrics unavailable or timed out"] if metrics_degraded else []
 
         scenario_type = inc_dir.name.replace("_repeat", "")
         if scenario_type not in KNOWN_HYPOTHESIS_TEMPLATES:
@@ -471,6 +543,9 @@ def rank_root_causes(incident_id: str) -> Dict[str, Any]:
                 "incident_id": incident_id,
                 "scenario": inc_dir.name,
                 "templates_available": False,
+                "degraded_mode": metrics_degraded,
+                "confidence_penalty_factor": penalty_factor,
+                "missing_evidence": extra_missing,
                 "message": f"No diagnostic hypothesis templates available for incident family '{scenario_type}'. Orchestrator should evaluate evidence directly without template assistance.",
                 "decision": "evaluate_directly",
                 "ranked_hypotheses": [],
@@ -482,7 +557,7 @@ def rank_root_causes(incident_id: str) -> Dict[str, Any]:
             return {"success": False, "error": f"alert.json missing for incident {incident_id}"}
 
         alert = load_alert_from_file(alert_path)
-        inv = run_parallel_investigation(str(inc_dir), alert)
+        inv = run_parallel_investigation(str(inc_dir), alert, inject_metrics_timeout=metrics_degraded)
         all_ev, hypotheses, leading_cause, decision, missing = fuse_and_rank_evidence(
             scenario_type, alert, inv.get("logs"), inv.get("metrics"), inv.get("deploys")
         )
@@ -513,6 +588,8 @@ def rank_root_causes(incident_id: str) -> Dict[str, Any]:
             "incident_id": incident_id,
             "scenario": inc_dir.name,
             "templates_available": True,
+            "degraded_mode": metrics_degraded,
+            "confidence_penalty_factor": penalty_factor,
             "decision": decision,
             "leading_cause": leading_cause.label if leading_cause else None,
             "leading_confidence": leading_cause.confidence if leading_cause else 0.0,
@@ -587,20 +664,65 @@ def get_runbook(incident_type_or_error_pattern: str) -> Dict[str, Any]:
 def verify_fix(
     incident_id: str,
     operation_id: str,
+    proposal_id: str = "",
+    service: str = "",
+    target: str = "",
+    execution_id: str = "",
 ) -> Dict[str, Any]:
-    """Verify the real outcome of an applied remediation using the scenario's post-fix outcome model.
-    
+    """Verify the real outcome of an applied remediation using per-incident bound identity and the outcome model.
+
     incident_id: Incident ID (e.g. IR-001) or scenario directory name.
     operation_id: The UUID operation_id returned by apply_fix when the remediation was applied.
     """
-    if not operation_id or not operation_id.strip():
-        return {"success": False, "error": "Missing required argument: operation_id"}
+    inc_s = (incident_id or "").strip()
+    op_s = (operation_id or "").strip()
+    prop_s = (proposal_id or "").strip()
+    svc_s = (service or "").strip()
+    tgt_s = (target or "").strip()
+    exec_s = (execution_id or "").strip()
 
-    inc_dir, err = _resolve_incident_path(incident_id)
+    if not op_s:
+        return {"success": False, "error": "Missing required argument: operation_id"}
+    if not inc_s:
+        return {"success": False, "error": "Missing required argument: incident_id"}
+    if svc_s and tgt_s and svc_s != tgt_s:
+        return {
+            "success": False,
+            "error": "Verification rejected: applied operation is not bound to this incident or lacks complete execution identity.",
+        }
+
+    inc_dir, err = _resolve_incident_path(inc_s)
     if err:
         return {"success": False, "error": err}
     if not inc_dir:
         return {"success": False, "error": f"Incident not found: {incident_id}"}
+
+    alert_service = ""
+    alert_file = inc_dir / "alert.json"
+    if alert_file.exists():
+        try:
+            alert_data = json.loads(alert_file.read_text(encoding="utf-8"))
+            if isinstance(alert_data, dict):
+                alert_service = str(alert_data.get("service") or "").strip()
+        except Exception:
+            return {
+                "success": False,
+                "error": "Verification rejected: incident alert metadata could not be validated.",
+            }
+        if not alert_service:
+            return {
+                "success": False,
+                "error": "Verification rejected: incident alert metadata is missing service identity.",
+            }
+
+    if alert_service and ((svc_s and svc_s != alert_service) or (tgt_s and tgt_s != alert_service)):
+        return {
+            "success": False,
+            "error": "Verification rejected: applied operation is not bound to this incident or lacks complete execution identity.",
+        }
+
+    expected_svc = svc_s or tgt_s or alert_service
+    expected_tgt = tgt_s or svc_s or alert_service
 
     # 1. Look up operation_id in applied_fixes.jsonl
     fixes_path_env = os.environ.get("APPLIED_FIXES_PATH")
@@ -622,7 +744,7 @@ def verify_fix(
         try:
             import aegis_rust_engine  # type: ignore[import-not-found]
 
-            raw_rec = aegis_rust_engine.find_applied_fix_by_operation(str(fixes_file), operation_id.strip())
+            raw_rec = aegis_rust_engine.find_applied_fix_by_operation(str(fixes_file), op_s)
             used_rust_op_lookup = True
             if raw_rec is not None:
                 applied_record = json.loads(raw_rec)
@@ -632,7 +754,7 @@ def verify_fix(
     if not used_rust_op_lookup:
         try:
             for rec in read_jsonl_records(fixes_file):
-                if rec.get("operation_id") == operation_id.strip():
+                if rec.get("operation_id") == op_s:
                     applied_record = rec
                     break
         except Exception as e:
@@ -644,8 +766,32 @@ def verify_fix(
             "error": f"Operation ID not found in applied fixes: '{operation_id}'. No fix was applied.",
         }
 
+    id_ok, id_err = validate_execution_identity(
+        applied_record,
+        expected_incident_id=inc_s,
+        expected_operation_id=op_s,
+        expected_execution_id=exec_s,
+        expected_proposal_id=prop_s,
+        expected_service=expected_svc,
+        expected_target=expected_tgt,
+    )
+    if not id_ok:
+        log_event(
+            _int_logger,
+            logging.WARNING,
+            "mcp.tool.rejected",
+            incident_id=inc_s,
+            operation_id=op_s,
+            error=id_err,
+            tool="verify_fix",
+        )
+        return {"success": False, "error": id_err}
+
     action = applied_record.get("action", "")
-    target = applied_record.get("target", "")
+    rec_target = applied_record.get("target", "")
+    rec_service = applied_record.get("service", "")
+    rec_proposal = applied_record.get("proposal_id", "")
+    rec_execution = applied_record.get("execution_id", "")
     change_id = applied_record.get("change_id", "")
 
     # 2. Check if outcomes.json exists
@@ -656,9 +802,21 @@ def verify_fix(
             "error": f"Outcomes model file missing for incident: {incident_id}",
         }
 
-    # 3. Evaluate outcome model
+    # 3. Evaluate outcome model against applied per-incident runtime state transition
     try:
-        outcome = evaluate_outcome(inc_dir, action=action, change_id=change_id, target=target)
+        state_path = fixes_file.with_suffix(".state.json")
+        outcome = evaluate_outcome(
+            inc_dir,
+            action=action,
+            change_id=change_id,
+            target=rec_target,
+            service=rec_service,
+            incident_id=inc_s,
+            proposal_id=rec_proposal,
+            execution_id=rec_execution,
+            operation_id=op_s,
+            runtime_state_path=state_path,
+        )
     except Exception as e:
         return {"success": False, "error": f"Failed evaluating outcome model: {e}"}
 
@@ -666,23 +824,29 @@ def verify_fix(
         _int_logger,
         logging.INFO,
         "mcp.tool.completed",
-        incident_id=incident_id,
-        operation_id=operation_id,
+        incident_id=inc_s,
+        proposal_id=rec_proposal,
+        operation_id=op_s,
         outcome=str(outcome.get("verdict") or "unknown"),
         tool="verify_fix",
     )
     return {
         "success": True,
-        "incident_id": incident_id,
-        "operation_id": operation_id,
+        "incident_id": inc_s,
+        "proposal_id": rec_proposal,
+        "service": rec_service,
+        "operation_id": op_s,
+        "execution_id": rec_execution,
         "action_evaluated": action,
-        "target": target,
+        "target": rec_target,
         "change_id": change_id,
         "metric_checked": outcome.get("metric_checked"),
         "post_fix_value": outcome.get("post_fix_value"),
         "threshold": outcome.get("threshold"),
         "verdict": outcome.get("verdict"),
         "reasoning": outcome.get("reasoning"),
+        "verification_source": outcome.get("verification_source"),
+        "service_state": outcome.get("service_state"),
     }
 
 
