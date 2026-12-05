@@ -1767,7 +1767,20 @@ class GatewayController:
             ):
                 try:
                     scenario_key = (self.scenario_by_incident.get(st.incident_id) or st.alert.alert_name).replace("_repeat", "")
-                    top_label = st.selected_root_cause.label if st.selected_root_cause else scenario_key
+                    active_hyps = [h for h in (st.root_cause_hypotheses or []) if not h.eliminated]
+                    top_label = (
+                        st.selected_root_cause.label
+                        if st.selected_root_cause and st.selected_root_cause.label
+                        else (
+                            active_hyps[0].label
+                            if active_hyps and active_hyps[0].label
+                            else (
+                                st.proposed_remediation.description
+                                if st.proposed_remediation and st.proposed_remediation.description
+                                else (st.alert.description or st.alert.alert_name)
+                            )
+                        )
+                    )
                     fix_act = st.execution_result.action if st.execution_result else (st.proposed_remediation.action if st.proposed_remediation else "")
                     note = st.approval_status.decision_reason if st.approval_status else ""
                     if fix_act:

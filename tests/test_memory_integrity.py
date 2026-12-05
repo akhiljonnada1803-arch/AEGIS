@@ -504,6 +504,107 @@ class TestMemoryIntegrityAndTrustBoundaries(unittest.TestCase):
         self.assertEqual(recalled.get("approver_edit"), samples[2])
         self.assertEqual(recalled.get("fix_applied"), "rollback_deploy")
 
+    def test_l_gateway_trueforge_memory_fallback_uses_cause_or_alert_not_scenario_slug(self) -> None:
+        """(l) When st.selected_root_cause is None in TrueForge mode, memory write uses cause/alert text, not scenario slug."""
+        from fastapi.testclient import TestClient
+        from gateway.app import create_app
+        from gateway.services.trueforge_adapter import (
+            TrueForgeAdapter,
+            TrueForgePausedProposal,
+            TrueForgeVerificationResult,
+            VerificationOutcome,
+        )
+        from incident_intel_server import verify_fix
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "AEGIS_EXECUTION_MODE": "trueforge",
+                "AEGIS_ENV": "development",
+                "AEGIS_OPERATOR_USERNAME": "demo-op",
+                "AEGIS_OPERATOR_PASSWORD": "DemoPassword12345!",
+                "AEGIS_AUTH_DB_PATH": str(self.temp_dir / "auth_l.sqlite3"),
+                "GATEWAY_DB_PATH": str(self.temp_dir / "gw_l.db"),
+                "AEGIS_CONSUMED_APPROVALS_DB": str(self.temp_dir / "c_l.db"),
+                "APPROVAL_SIGNING_SECRET": "test-shared-secret-2026",
+            },
+        ):
+            app = create_app()
+            c = TestClient(app)
+            self.assertEqual(
+                c.post("/api/auth/login", json={"username": "demo-op", "password": "DemoPassword12345!"}).status_code,
+                200,
+            )
+            csrf = {"X-CSRF-Token": c.cookies.get("aegis_csrf")}
+
+            def fake_start(_self, alert_dict):
+                inc_id = alert_dict["incident_id"]
+                prop_id = f"PROP-{inc_id}-1"
+                validate_proposal(inc_id, "revert_config", "registration-api", "CFG-204", proposal_id=prop_id)
+                return TrueForgePausedProposal(
+                    session_id=f"sess-{inc_id}",
+                    turn_id="t1",
+                    agent_id="agent1",
+                    tool_call_id="tc1",
+                    thread_id="main",
+                    tool_name="apply_fix",
+                    incident_id=inc_id,
+                    proposal_id=prop_id,
+                    action="revert_config",
+                    target="registration-api",
+                    change_id="CFG-204",
+                    reason="Revert CFG-204 to restore DB connection pool",
+                    executed_tools=["search_logs", "query_metrics", "get_deploy_history", "validate_proposal", "apply_fix"],
+                )
+
+            def fake_exec(_self, paused, approval_token):
+                return apply_fix_server.apply_fix(
+                    action=paused.action,
+                    target=paused.target,
+                    change_id=paused.change_id,
+                    reason=paused.reason,
+                    incident_id=paused.incident_id,
+                    proposal_id=paused.proposal_id,
+                    approval_token=approval_token,
+                )
+
+            def fake_ver(_self, _sess, inc_id, op_id):
+                vf = verify_fix(inc_id, op_id)
+                return TrueForgeVerificationResult(
+                    outcome=VerificationOutcome.VERIFIED_RECOVERED,
+                    turn_id="t2",
+                    turn_status="done",
+                    executed_tools=["verify_fix"],
+                    verdict=vf.get("verdict"),
+                    metric_checked=vf.get("metric_checked"),
+                    post_fix_value=vf.get("post_fix_value"),
+                    threshold=vf.get("threshold"),
+                    reasoning=vf.get("reasoning", ""),
+                    raw_output=vf,
+                )
+
+            with (
+                mock.patch.object(TrueForgeAdapter, "start_incident_turn", fake_start),
+                mock.patch.object(TrueForgeAdapter, "submit_tool_approval", return_value="done"),
+                mock.patch.object(TrueForgeAdapter, "execute_approved_fix_via_mcp", fake_exec),
+                mock.patch.object(TrueForgeAdapter, "run_verification_followup_turn", fake_ver),
+            ):
+                tr = c.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf)
+                self.assertEqual(tr.status_code, 200, tr.text)
+                aid = tr.json()["approval"]["approval_id"]
+                dec = c.post(
+                    f"/api/approvals/{aid}/decision",
+                    json={"decision": "approve", "reason": "Canary first"},
+                    headers=csrf,
+                )
+                self.assertEqual(dec.status_code, 200, dec.text)
+
+            recs = MemoryStore(self.mem_path).load_all()
+            self.assertEqual(len(recs), 1)
+            self.assertTrue(recs[0].get("verified"))
+            self.assertNotEqual(recs[0].get("top_cause"), "db_conn_leak")
+            self.assertIn("CFG-204", recs[0].get("top_cause", ""))
+
 
 if __name__ == "__main__":
     unittest.main()
