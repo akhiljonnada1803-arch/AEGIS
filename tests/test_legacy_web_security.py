@@ -52,6 +52,14 @@ class TestLegacyWebSecurity(unittest.TestCase):
                 body = {"raw": raw}
             return err.code, body
 
+    def _get_raw(self, url: str, headers: dict | None = None) -> tuple[int, dict, str]:
+        req = urllib.request.Request(url, headers=headers or {}, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status, dict(resp.headers.items()), resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as e:
+            return e.code, dict(e.headers.items()), e.read().decode("utf-8", errors="replace")
+
     def test_a_legacy_mutations_disabled_by_default(self) -> None:
         """(a) Without AEGIS_ENABLE_LEGACY_WEB=1, all legacy /api/action mutations must fail closed (410/403)."""
         with mock.patch.dict(os.environ, {}, clear=False):
@@ -122,6 +130,32 @@ class TestLegacyWebSecurity(unittest.TestCase):
             [],
             f"Found unescaped dynamic expressions in .innerHTML blocks: {unsafe_matches}",
         )
+
+    def test_d_legacy_get_api_endpoints_disabled_by_default_and_require_auth_when_opted_in(self) -> None:
+        """(A) Legacy GET /api/* data endpoints are disabled by default (410) and require session auth when opted in (401)."""
+        api_paths = ("/api/status", "/api/scenarios", "/api/scenario?id=db_conn_leak", "/api/ledger", "/api/memory")
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("AEGIS_ENABLE_LEGACY_WEB", None)
+            httpd, base, t = self._start_test_server()
+            try:
+                for path in api_paths:
+                    code, _hdrs, _body = self._get_raw(f"{base}{path}")
+                    self.assertEqual(code, 410, f"GET {path} should return 410 when disabled by default, got {code}")
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+                t.join(timeout=2)
+
+        with mock.patch.dict(os.environ, {"AEGIS_ENABLE_LEGACY_WEB": "1"}):
+            httpd, base, t = self._start_test_server()
+            try:
+                for path in api_paths:
+                    code, _hdrs, _body = self._get_raw(f"{base}{path}")
+                    self.assertEqual(code, 401, f"Unauthenticated GET {path} under AEGIS_ENABLE_LEGACY_WEB=1 should return 401, got {code}")
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+                t.join(timeout=2)
 
 
 if __name__ == "__main__":

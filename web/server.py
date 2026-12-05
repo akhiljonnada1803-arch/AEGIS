@@ -442,34 +442,23 @@ class IncidentDashboardHandler(SimpleHTTPRequestHandler):
         parsed = urllib.parse.urlparse(origin.strip())
         return parsed.scheme in ("http", "https") and parsed.hostname in ("127.0.0.1", "localhost")
 
-    def _authorize_legacy_post(self) -> Optional[Tuple[int, str]]:
-        """Enforce same-origin, authenticated operator session, and CSRF token on opt-in legacy POSTs."""
-        origin = self.headers.get("Origin", "").strip()
-        if origin and not self._is_loopback_origin(origin):
-            return 403, "Cross-origin request rejected."
-        referer = self.headers.get("Referer", "").strip()
-        if referer and not self._is_loopback_origin(referer):
-            return 403, "Cross-origin referer rejected."
-
+    def _authorize_legacy_session(self) -> Tuple[Optional[str], Optional[Tuple[int, str]]]:
+        """Validate authenticated operator session cookie against SQLite operator_sessions."""
         cookie_header = self.headers.get("Cookie", "")
         jar: SimpleCookie = SimpleCookie()
         try:
             jar.load(cookie_header)
         except Exception:
-            return 401, "Authentication required."
+            return None, (401, "Authentication required.")
 
         session_morsel = jar.get("aegis_session")
-        csrf_morsel = jar.get("aegis_csrf")
         session_token = session_morsel.value if session_morsel else ""
-        csrf_cookie = csrf_morsel.value if csrf_morsel else ""
-        csrf_header = self.headers.get("X-CSRF-Token", "").strip()
-
         if not session_token:
-            return 401, "Authentication required."
+            return None, (401, "Authentication required.")
 
         db_path = Path(os.getenv("AEGIS_AUTH_DB_PATH", os.path.join(ROOT_DIR, "data", "auth", "operator_auth.sqlite3")))
         if not db_path.is_file():
-            return 401, "Authentication required."
+            return None, (401, "Authentication required.")
 
         token_hash = hashlib.sha256(session_token.encode("utf-8")).hexdigest()
         try:
@@ -481,15 +470,37 @@ class IncidentDashboardHandler(SimpleHTTPRequestHandler):
             ).fetchone()
             conn.close()
         except Exception:
-            return 401, "Authentication required."
+            return None, (401, "Authentication required.")
 
         if not row or float(row["expires_at"]) <= time.time():
-            return 401, "Session is invalid or expired."
+            return None, (401, "Session is invalid or expired.")
+
+        return str(row["csrf_hash"]), None
+
+    def _authorize_legacy_post(self) -> Optional[Tuple[int, str]]:
+        """Enforce same-origin, authenticated operator session, and CSRF token on opt-in legacy POSTs."""
+        origin = self.headers.get("Origin", "").strip()
+        if origin and not self._is_loopback_origin(origin):
+            return 403, "Cross-origin request rejected."
+        referer = self.headers.get("Referer", "").strip()
+        if referer and not self._is_loopback_origin(referer):
+            return 403, "Cross-origin referer rejected."
+
+        expected_csrf_hash, auth_err = self._authorize_legacy_session()
+        if auth_err is not None:
+            return auth_err
+
+        cookie_header = self.headers.get("Cookie", "")
+        jar: SimpleCookie = SimpleCookie()
+        jar.load(cookie_header)
+        csrf_morsel = jar.get("aegis_csrf")
+        csrf_cookie = csrf_morsel.value if csrf_morsel else ""
+        csrf_header = self.headers.get("X-CSRF-Token", "").strip()
 
         if not csrf_cookie or not csrf_header or not hmac.compare_digest(csrf_cookie, csrf_header):
             return 403, "Invalid or missing CSRF token."
         csrf_hash = hashlib.sha256(csrf_cookie.encode("utf-8")).hexdigest()
-        if not hmac.compare_digest(csrf_hash, str(row["csrf_hash"])):
+        if not expected_csrf_hash or not hmac.compare_digest(csrf_hash, expected_csrf_hash):
             return 403, "Invalid or missing CSRF token."
         return None
 
@@ -516,6 +527,22 @@ class IncidentDashboardHandler(SimpleHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         query = urllib.parse.parse_qs(parsed.query)
+
+        if path.startswith("/api/"):
+            if not self._is_legacy_web_enabled():
+                self.send_json_response(
+                    {
+                        "ok": False,
+                        "error": "Legacy web server is obsolete and disabled by default (AEGIS_ENABLE_LEGACY_WEB=1 required).",
+                    },
+                    status=410,
+                )
+                return
+            _, auth_error = self._authorize_legacy_session()
+            if auth_error is not None:
+                status_code, msg = auth_error
+                self.send_json_response({"ok": False, "error": msg}, status=status_code)
+                return
 
         if path == "/api/status":
             self.send_json_response(SESSION_MGR.get_status_payload())
