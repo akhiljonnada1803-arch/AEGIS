@@ -62,14 +62,15 @@ Added `tests/test_memory_integrity.py` before any production code changes and ra
 ## 4. Verification Results & Repeat-Incident Regression Check
 
 - **Targeted suites:**
-  - `python -m pytest tests/test_memory_integrity.py tests/test_intel_mcp.py -v`: **`30 passed`** (`9.68s`, pre-follow-up).
+  - `python -m pytest tests/test_memory_integrity.py -v`: **`11 passed`** (`8.09s`, covering `test_a`–`test_k`, including demo-reset verified seeding `test_j` and legitimate-text false-positive checks `test_k` for `past_cause`, deploy IDs, service names, ordinary `"approved"`/`"rollback"` sentences, and Japanese/French text).
   - `python -m pytest tests/test_memory_integrity.py tests/test_incident_agent.py tests/test_trueforge_bridge.py -v`: **`52 passed`** (`35.11s`, after Commit `63b5c5a`).
-  - `python -m pytest tests/test_memory_integrity.py -v`: **`9 passed`** (`5.34s`, after Commit `05fc9eb`, covering `test_a`–`test_i` including adversarial spacing, mixed case, homoglyphs, code fences, JSON fake tool calls, `"approve"` markers in all allowlisted fields, and orchestrator trust-boundary proof).
   - Sanitisation-disabled check (Item B): temporarily bypassing `sanitize_memory_text` caused `test_c` and `test_d` to fail (`2 failed, 4 deselected`, exit code `1`) before restoring `memory/memory_store.py`.
-- **Repeat-incident & memory file findings (Item A):**
-  - Before Commit `63b5c5a`, `IncidentOrchestrator` wrote `mem_store.save({... "outcome": "recovered"})` without provenance, which `MemoryStore.save` rightly downgraded to `verified=False, outcome="unverified"`, breaking `recall_similar_incidents("db_conn_leak_repeat")` `fast_path_hint`. After `63b5c5a`, `db_conn_leak` persists full server-verified provenance and `db_conn_leak_repeat` receives `trusted_provenance=True` and `fast_path_hint={"diagnostics_accelerated": True, ...}` (`test_g`).
-  - Existing repo memory files (`memory/memory.json` with `7` records, `memory/baseline_memory.json` with `5` records, and `data/backups/memory_backup_*.json`) are all legacy records without `provenance` (`has_provenance=False` for all entries).
-- **Full backend suite (`python -m pytest tests -v --tb=short`):** **`292 passed, 2 skipped, 63 subtests passed`** (`241.46s`, run after Commit `cdd9209`).
+- **Gateway E2E memory verification (Closing Item B):**
+  - **Gateway `stdio` mode (`db_conn_leak` -> `db_conn_leak_repeat`):** Both runs resolved (`status=resolved`), persisted `verified=True, outcome="recovered"` with full `verify_fix` provenance, and `recall_similar_incidents("db_conn_leak_repeat")` returned `fast_path_hint={"diagnostics_accelerated": true, "recommended_cause": "Config change reduced connection pool", "preferred_action": "revert_config", "approver_constraint": "Canary first", "untrusted_data": true}`.
+  - **Gateway `trueforge`-mock mode (`db_conn_leak`):** Resolved (`status=resolved`) and persisted `verified=True, outcome="recovered"` with full `verify_fix` provenance (`from_verification=True`).
+- **Demo Reset & Baseline Seeding (Closing Item C):**
+  - `scripts/reset_demo_state.ps1` now backs up `memory/memory.json`, archives `applied_fixes.jsonl` and `validations.jsonl`, restores `memory/baseline_memory.json`, and runs `python scripts/dev/seed_verified_memory.py --output memory/memory.json` so demo reset preserves server-verified provenance and repeat-incident speedup (`test_j`).
+- **Full backend suite (`python -m pytest tests -v --tb=short`):** **`295 passed, 2 skipped, 63 subtests passed`** (`240.79s`).
   - Pre-existing skips:
     1. `tests/test_backup_recovery.py::TestBackupAndRecovery::test_09_posix_permissions_enforced` (Windows POSIX permission check skip)
     2. `tests/test_trueforge_readonly_spike.py::TestTrueForgeReadonlySpikeLive::test_live_readonly_trueforge_investigation_bad_deploy` (live TrueForge run skipped in offline test mode)
@@ -77,16 +78,23 @@ Added `tests/test_memory_integrity.py` before any production code changes and ra
 
 ---
 
-## 5. Test-Proven vs Not-Live-Verified
+## 5. Test-Proven vs Seeded vs Not-Live-Verified & Demo-Reset Steps
 
-- **Test-proven:** All 6 `AEGIS-AUD-003` regression scenarios (`tests/test_memory_integrity.py`), `tests/test_intel_mcp.py`, and the full offline backend test suite (`292 passed, 2 skipped, 63 subtests passed`).
+- **Test-proven:** All 11 `AEGIS-AUD-003` tests (`tests/test_memory_integrity.py`), Gateway `stdio` and `trueforge`-mock memory provenance runs, and the full offline backend test suite (`295 passed, 2 skipped, 63 subtests passed`).
+- **Seeded (simulation-verified):** `scripts/dev/seed_verified_memory.py` seeds 5 simulated demo resolutions (`db_conn_leak`, `bad_deploy`, `memory_leak`, `Apache`, `SSH`) by executing `validate_proposal -> issue_approval_token -> apply_fix -> verify_fix -> record_incident_resolution` without bypassing any trust check. Existing `memory/baseline_memory.json` and `memory/memory.json` on disk remain legacy until reset is run.
 - **Not live-verified in this phase:** No live TrueForge LLM session was executed (`test_live_readonly_trueforge_investigation_bad_deploy` remained skipped per the offline/no-live-TrueForge constraint).
+- **Demo-reset steps:** Run `powershell -ExecutionPolicy Bypass -File scripts/reset_demo_state.ps1`, which:
+  1. Backs up `memory/memory.json` to `data/backups/memory_backup_<timestamp>.json`.
+  2. Archives and clears `applied_fixes.jsonl` and `validations.jsonl`.
+  3. Restores `memory/baseline_memory.json` and runs `python scripts/dev/seed_verified_memory.py --output memory/memory.json` to populate provenance-bearing simulated resolutions.
+  4. Archives generated `report.md` / `escalation_summary.md` files under `data/backups/reports_<timestamp>/`.
 
 ---
 
 ## 6. Out-of-Scope Observations (Not Modified)
 
 - **`AUD-004` overlap (`security/detectors.py:55`):** The `groq_api_key` (`gsk_...`) regex addition in `SecretDetector.PATTERNS` overlaps with `AEGIS-AUD-004` (secret/PII detection & privacy gateway); retained as minimal secret-redaction coverage for `test_d` without modifying other `AUD-004` scope.
+- `web/server.py:207-211` (legacy dashboard reset) copies `memory/baseline_memory.json` directly into `memory/memory.json` without running `seed_verified_memory.py`; left untouched (`AEGIS-AUD-001` legacy surface).
 - `gateway/app.py:489-496` copies `matched_incident_id`, `past_cause`, `outcome`, and `similarity_score` into `st.memory_context`; left untouched.
 - `agents/orchestrator.py:169,513` (`CLI` prompt `Memory: Approver previously preferred: ...`) and `tests/test_intel_mcp.py:test_rank_root_causes_metrics_degraded_penalty` (pre-existing unstaged test) were left untouched.
 - Remaining Phase 2.3 findings outside `AEGIS-AUD-003` and pre-existing uncommitted files in the working tree were preserved untouched.
