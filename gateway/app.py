@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import socket
 import sqlite3
 import sys
@@ -36,7 +37,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
-from cost_intelligence import CostTracker
+from cost_intelligence import (
+    BudgetConfig,
+    BudgetController,
+    BudgetExhaustedError,
+    CostTracker,
+    ModelRouter,
+    ReasoningTier,
+)
 from gateway.services import (
     DependencyHealthService,
     OperationalMetrics,
@@ -75,7 +83,7 @@ from agents.orchestrator import (
     write_report_from_state,
 )
 from apply_fix_server import get_fixes_log_path, read_jsonl_records
-from gateway.event_bus import EventBus
+from gateway.event_bus import EventBus, SubscriberLimitError
 from memory.memory_store import MemoryStore
 from state import (
     AlertDetails,
@@ -342,7 +350,7 @@ def _resolve_scenario_dir(scenario: str) -> Path:
 
 def _populate_state_from_trueforge_artifacts(
     st: IncidentState,
-    proposal: RemediationProposal,
+    proposal: Optional[RemediationProposal],
     artifacts: Dict[str, Any],
 ) -> None:
     """Normalizes structured tool.response outputs from TrueForge onto IncidentState."""
@@ -475,14 +483,24 @@ def _populate_state_from_trueforge_artifacts(
             warnings=[str(w) for w in (val_d.get("warnings") or [])],
             failed_checks=[str(r) for r in (val_d.get("failed_reasons") or [])],
         )
-        if val_d.get("risk"):
-            proposal.risk = str(val_d["risk"])
-        if val_d.get("blast_radius"):
-            proposal.blast_radius = str(val_d["blast_radius"])
-        if isinstance(val_d.get("rollback_plan"), list):
-            proposal.rollback_plan = [str(x) for x in val_d["rollback_plan"]]
-        if isinstance(val_d.get("preconditions"), list):
-            proposal.preconditions = [str(x) for x in val_d["preconditions"]]
+        if proposal is not None:
+            if val_d.get("risk"):
+                proposal.risk = str(val_d["risk"])
+            if val_d.get("blast_radius"):
+                proposal.blast_radius = str(val_d["blast_radius"])
+            if isinstance(val_d.get("rollback_plan"), list):
+                proposal.rollback_plan = [str(x) for x in val_d["rollback_plan"]]
+            if isinstance(val_d.get("preconditions"), list):
+                proposal.preconditions = [str(x) for x in val_d["preconditions"]]
+
+    mem_d = artifacts.get("recall_similar_incidents")
+    if isinstance(mem_d, dict) and mem_d.get("success") is True and mem_d.get("match_found") is True:
+        st.memory_context = {
+            "matched_incident_id": sanitize_log_text(mem_d.get("matched_incident_id"), max_len=128),
+            "past_cause": sanitize_log_text(mem_d.get("past_cause"), max_len=512),
+            "outcome": sanitize_log_text(mem_d.get("outcome"), max_len=128),
+            "similarity_score": _safe_float(mem_d.get("similarity_score"), 0.0),
+        }
 
 
 def get_execution_mode() -> str:
@@ -547,6 +565,8 @@ def _map_status_and_phase(st: IncidentStatus) -> tuple[str, str]:
 
 class TriggerRequest(BaseModel):
     scenario: str = "bad_deploy"
+    metrics_timeout: bool = False
+    auto_replan: bool = False
 
 
 class LoginRequest(BaseModel):
@@ -557,6 +577,28 @@ class LoginRequest(BaseModel):
 class ApprovalDecisionRequest(BaseModel):
     decision: str
     reason: str = ""
+
+
+def _parse_pos_int_env(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        val = int(raw)
+        return val if val >= 1 else default
+    except ValueError:
+        return default
+
+
+def _parse_pos_float_env(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        val = float(raw)
+        return val if val > 0.0 else default
+    except ValueError:
+        return default
 
 
 class LedgerRecoveryError(RuntimeError):
@@ -579,6 +621,18 @@ class GatewayController:
         self.reconciliation_required: Dict[str, bool] = {}
         self.active_incident_id: Optional[str] = None
         self.cost_tracker = CostTracker()
+        self.max_concurrent_incidents = _parse_pos_int_env("AEGIS_MAX_CONCURRENT_INCIDENTS", 10)
+        self.estimated_turn_cost_usd = _parse_pos_float_env("AEGIS_ESTIMATED_TURN_COST_USD", 0.02)
+        budget_cfg = BudgetConfig(
+            per_incident_usd=_parse_pos_float_env("AEGIS_PER_INCIDENT_BUDGET_USD", 0.25),
+            monthly_usd=_parse_pos_float_env("AEGIS_MONTHLY_BUDGET_USD", 25.00),
+            max_llm_calls=_parse_pos_int_env("AEGIS_MAX_LLM_CALLS_PER_INCIDENT", 8),
+            max_reasoning_rounds=_parse_pos_int_env("AEGIS_MAX_REASONING_ROUNDS", 4),
+        )
+        budget_db_env = os.environ.get("AEGIS_BUDGET_DB_PATH", "").strip()
+        budget_db_path = budget_db_env or str(ROOT_DIR / "data" / "budget.sqlite3")
+        self.budget_controller = BudgetController(config=budget_cfg, db_path=budget_db_path)
+        self.model_router = ModelRouter()
         self.metrics = OperationalMetrics()
         self.topology_provider = TopologyProvider(
             nodes=INFRASTRUCTURE_NODES,
@@ -864,32 +918,89 @@ class GatewayController:
             return True
         return False
 
-    def trigger_scenario(self, scenario: str) -> Dict[str, Any]:
-        inc_dir = _resolve_scenario_dir(scenario)
-        scenario = inc_dir.name
-        alert_file = inc_dir / "alert.json"
+    def _active_incident_count_locked(self) -> int:
+        terminal = (
+            IncidentStatus.CLOSED,
+            IncidentStatus.ESCALATED,
+            IncidentStatus.NOT_RECOVERED,
+        )
+        return sum(1 for st in self.sessions.values() if st.status not in terminal)
 
-        template_alert = load_alert_from_file(alert_file)
+    def _reserve_trueforge_turn_budget(
+        self,
+        incident_id: str,
+        reasoning_round: int = 1,
+    ) -> tuple[str, float, str]:
+        """Route and atomically reserve budget before dispatching a TrueForge LLM turn."""
+        decision = self.model_router.route(
+            incident_id=incident_id,
+            deterministic_confidence=0.0,
+            conflicting_evidence=False,
+            tracker=self.cost_tracker,
+            budget_controller=self.budget_controller,
+            reasoning_round=reasoning_round,
+        )
+        if decision.tier == ReasoningTier.TIER_3_HUMAN_ESCALATION:
+            raise BudgetExhaustedError(decision.reason)
+        est_cost = self.estimated_turn_cost_usd
+        res_id = self.budget_controller.reserve(
+            incident_id=incident_id,
+            estimated_cost_usd=est_cost,
+            tracker=self.cost_tracker,
+            reasoning_round=reasoning_round,
+        )
+        return res_id, est_cost, decision.model
+
+    def _reconcile_trueforge_turn_budget(
+        self,
+        res_id: Optional[str],
+        incident_id: str,
+        actual_cost_usd: float,
+        model: str,
+    ) -> None:
+        if not res_id:
+            return
+        try:
+            self.budget_controller.reconcile(
+                res_id,
+                actual_cost_usd=actual_cost_usd,
+                incident_id=incident_id,
+                is_llm=True,
+            )
+        finally:
+            self.cost_tracker.record_usage(
+                {
+                    "incident_id": incident_id,
+                    "provider": "trueforge",
+                    "model": model,
+                    "cost_usd": actual_cost_usd,
+                    "is_llm": True,
+                }
+            )
+
+    def _reserve_incident_run(
+        self,
+        template_alert: AlertDetails,
+        scenario: str,
+        now: str,
+        *,
+        gate: Optional[Dict[str, Any]] = None,
+        use_cryptographic_secrets: bool = False,
+    ) -> tuple[str, AlertDetails, IncidentState, Optional[str]]:
+        """Atomically allocate and reserve a unique incident run ID across memory and SQLite."""
         base_incident_id = template_alert.incident_id
-        now = datetime.now(timezone.utc).isoformat()
-
-        ready_ev = threading.Event()
-        dec_ev = threading.Event()
-        done_ev = threading.Event()
-        gate = {
-            "ready_event": ready_ev,
-            "decision_event": dec_ev,
-            "done_event": done_ev,
-            "decision": None,
-            "worker": None,
-        }
-
         with self._lock:
+            if self._active_incident_count_locked() >= self.max_concurrent_incidents:
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"Maximum concurrent incidents reached ({self.max_concurrent_incidents}).",
+                )
             run_id = ""
             alert: Optional[AlertDetails] = None
             st_init: Optional[IncidentState] = None
             for _ in range(16):
-                cand_id = f"{base_incident_id}-{uuid.uuid4().hex[:16]}"
+                suffix = secrets.token_hex(8) if use_cryptographic_secrets else uuid.uuid4().hex[:16]
+                cand_id = f"{base_incident_id}-{suffix}"
                 if (
                     cand_id in self.sessions
                     or cand_id in self._approval_gates
@@ -932,45 +1043,87 @@ class GatewayController:
             if not run_id or alert is None or st_init is None:
                 raise HTTPException(status_code=503, detail="Unable to allocate unique incident run identifier.")
 
-            incident_id = run_id
             prev_active_id = self.active_incident_id
-            self._approval_gates[incident_id] = gate
-            self.active_incident_id = incident_id
-            self.scenario_by_incident[incident_id] = scenario
-            self.created_at_by_incident[incident_id] = now
-            self.updated_at_by_incident[incident_id] = now
-            self.reconciliation_required[incident_id] = False
+            if gate is not None:
+                self._approval_gates[run_id] = gate
+            self.active_incident_id = run_id
+            self.scenario_by_incident[run_id] = scenario
+            self.created_at_by_incident[run_id] = now
+            self.updated_at_by_incident[run_id] = now
+            self.reconciliation_required[run_id] = False
+            return run_id, alert, st_init, prev_active_id
 
-        def _rollback_unstarted_reservation(cause: Exception) -> None:
-            with self._lock:
-                self.sessions.pop(incident_id, None)
-                self._approval_gates.pop(incident_id, None)
-                self.scenario_by_incident.pop(incident_id, None)
-                self.created_at_by_incident.pop(incident_id, None)
-                self.updated_at_by_incident.pop(incident_id, None)
-                self.reconciliation_required.pop(incident_id, None)
-                if self.active_incident_id == incident_id:
-                    self.active_incident_id = prev_active_id
-            if hasattr(self.store, "release_reserved_incident"):
-                try:
-                    self.store.release_reserved_incident(incident_id)
-                except Exception as db_exc:
-                    log_event(
-                        _gw_logger,
-                        logging.ERROR,
-                        "trigger.rollback_failed",
-                        incident_id=incident_id,
-                        outcome="error",
-                        error=str(db_exc),
-                    )
-            log_event(
-                _gw_logger,
-                logging.ERROR,
-                "trigger.rolled_back",
-                incident_id=incident_id,
-                outcome="rolled_back",
-                error=str(cause),
-            )
+    def _rollback_unstarted_reservation(
+        self,
+        incident_id: str,
+        prev_active_id: Optional[str],
+        cause: Exception,
+    ) -> None:
+        """Roll back an unstarted reservation from memory and SQLite without affecting prior runs."""
+        with self._lock:
+            self.sessions.pop(incident_id, None)
+            self._approval_gates.pop(incident_id, None)
+            self.scenario_by_incident.pop(incident_id, None)
+            self.created_at_by_incident.pop(incident_id, None)
+            self.updated_at_by_incident.pop(incident_id, None)
+            self.reconciliation_required.pop(incident_id, None)
+            if self.active_incident_id == incident_id:
+                self.active_incident_id = prev_active_id
+        if hasattr(self.store, "release_reserved_incident"):
+            try:
+                self.store.release_reserved_incident(incident_id)
+            except Exception as db_exc:
+                log_event(
+                    _gw_logger,
+                    logging.ERROR,
+                    "trigger.rollback_failed",
+                    incident_id=incident_id,
+                    outcome="error",
+                    error=str(db_exc),
+                )
+        log_event(
+            _gw_logger,
+            logging.ERROR,
+            "trigger.rolled_back",
+            incident_id=incident_id,
+            outcome="rolled_back",
+            error=str(cause),
+        )
+
+    def trigger_scenario(
+        self,
+        scenario: str,
+        metrics_timeout: bool = False,
+        auto_replan: bool = False,
+    ) -> Dict[str, Any]:
+        inc_dir = _resolve_scenario_dir(scenario)
+        scenario = inc_dir.name
+        alert_file = inc_dir / "alert.json"
+
+        template_alert = load_alert_from_file(alert_file)
+        base_incident_id = template_alert.incident_id
+        now = datetime.now(timezone.utc).isoformat()
+
+        ready_ev = threading.Event()
+        dec_ev = threading.Event()
+        done_ev = threading.Event()
+        gate = {
+            "ready_event": ready_ev,
+            "decision_event": dec_ev,
+            "done_event": done_ev,
+            "decision": None,
+            "worker": None,
+            "auto_replan": bool(auto_replan),
+            "metrics_timeout": bool(metrics_timeout),
+        }
+
+        incident_id, alert, _st_init, prev_active_id = self._reserve_incident_run(
+            template_alert,
+            scenario,
+            now,
+            gate=gate,
+            use_cryptographic_secrets=False,
+        )
 
         try:
             self._emit(
@@ -989,7 +1142,7 @@ class GatewayController:
             log_event(_gw_logger, logging.INFO, "investigation.started", incident_id=incident_id, outcome="started", execution_mode=get_execution_mode())
             self._record_timeline(incident_id, "investigation.started", outcome="started", details={"execution_mode": get_execution_mode()})
         except Exception as exc:
-            _rollback_unstarted_reservation(exc)
+            self._rollback_unstarted_reservation(incident_id, prev_active_id, exc)
             raise HTTPException(status_code=503, detail=f"Failed initializing incident run: {exc}") from exc
 
         def approval_cb(proposal: RemediationProposal, st: IncidentState):
@@ -1180,17 +1333,7 @@ class GatewayController:
                     },
                 )
             except Exception as exc:
-                with self._lock:
-                    if incident_id in self.sessions:
-                        self.sessions[incident_id].status = IncidentStatus.ESCALATED
-                        self._update_timestamp(incident_id)
-                        self._persist_incident(
-                            self.sessions[incident_id],
-                            audit_events=[("incident.escalated", {"reason": str(exc)})],
-                        )
-                self._record_timeline(incident_id, "incident.escalated", outcome="error", details={"reason": str(exc)})
-                self._emit("incident.updated", {"incident_id": incident_id, "status": "escalated", "error": sanitize_log_text(exc)})
-                log_event(_gw_logger, logging.ERROR, "incident.escalated", incident_id=incident_id, outcome="error", error=str(exc))
+                self._escalate_worker_exception(incident_id, exc)
             finally:
                 ready_ev.set()
                 done_ev.set()
@@ -1221,7 +1364,16 @@ class GatewayController:
                     "threshold": alert.threshold,
                     "description": alert.description,
                 }
-                paused = adapter.start_incident_turn(alert_dict)
+                if metrics_timeout:
+                    alert_dict["inject_metrics_timeout"] = True
+                    alert_dict["failure_drill"] = (
+                        "FAILURE DRILL: Simulate query_metrics(inject_timeout=True). Fall back to logs+deploys "
+                        "only and call rank_root_causes(..., metrics_available=False) to lower stated confidence by 15%."
+                    )
+                try:
+                    paused = adapter.start_incident_turn(alert_dict)
+                finally:
+                    self._reconcile_trueforge_turn_budget(tf_res_id, incident_id, tf_est_cost, tf_model)
 
                 def _escalate_invalid_paused(reason_msg: str, outcome_label: str, audit_details: Dict[str, Any]) -> None:
                     try:
@@ -1321,7 +1473,7 @@ class GatewayController:
                         "target": proposal.target,
                         "change_id": proposal.change_id,
                         "risk": proposal.risk,
-                        "blast_radius": [proposal.target],
+                        "blast_radius": [proposal.target] + ([proposal.blast_radius] if proposal.blast_radius else []),
                         "status": "pending",
                         "execution_mode": "trueforge",
                         "trueforge_session_id": paused.session_id,
@@ -1436,23 +1588,26 @@ class GatewayController:
                     dec_reason=dec_reason or "",
                 )
             except Exception as exc:
-                with self._lock:
-                    if incident_id in self.sessions:
-                        self.sessions[incident_id].status = IncidentStatus.ESCALATED
-                        self._update_timestamp(incident_id)
-                        self._persist_incident(
-                            self.sessions[incident_id],
-                            audit_events=[("incident.escalated", {"reason": str(exc)})],
-                        )
-                self._record_timeline(incident_id, "incident.escalated", outcome="error", details={"reason": str(exc)})
-                self._emit("incident.updated", {"incident_id": incident_id, "status": "escalated", "error": sanitize_log_text(exc)})
-                log_event(_gw_logger, logging.ERROR, "incident.escalated", incident_id=incident_id, outcome="error", error=str(exc))
+                self._escalate_worker_exception(incident_id, exc)
             finally:
                 ready_ev.set()
                 done_ev.set()
 
+        tf_res_id: Optional[str] = None
+        tf_est_cost: float = 0.0
+        tf_model: str = ""
+        exec_mode = get_execution_mode()
+        if exec_mode == "trueforge":
+            try:
+                tf_res_id, tf_est_cost, tf_model = self._reserve_trueforge_turn_budget(
+                    incident_id,
+                    reasoning_round=1,
+                )
+            except BudgetExhaustedError as exc:
+                self._rollback_unstarted_reservation(incident_id, prev_active_id, exc)
+                raise HTTPException(status_code=429, detail=str(exc)) from exc
+
         try:
-            exec_mode = get_execution_mode()
             target_fn = worker_trueforge if exec_mode == "trueforge" else worker
             t = threading.Thread(
                 target=run_with_current_context(target_fn),
@@ -1462,10 +1617,237 @@ class GatewayController:
             gate["worker"] = t
             t.start()
         except Exception as exc:
-            _rollback_unstarted_reservation(exc)
+            if tf_res_id:
+                self._reconcile_trueforge_turn_budget(tf_res_id, incident_id, 0.0, tf_model)
+            self._rollback_unstarted_reservation(incident_id, prev_active_id, exc)
             raise HTTPException(status_code=503, detail=f"Failed starting incident worker: {exc}") from exc
         ready_ev.wait(timeout=30.0 if exec_mode == "trueforge" else 10.0)
         return self.get_incident_detail(incident_id)
+
+    def run_readonly_trueforge_investigation(
+        self,
+        scenario: str = "bad_deploy",
+        model_name: str = "google-gemini/gemini-3-6-flash",
+    ) -> Dict[str, Any]:
+        """Execute an isolated read-only TrueForge investigation turn with zero approvals or remediation."""
+        inc_dir = _resolve_scenario_dir(scenario)
+        scenario = inc_dir.name
+        template_alert = load_alert_from_file(inc_dir / "alert.json")
+        base_incident_id = template_alert.incident_id
+        now = datetime.now(timezone.utc).isoformat()
+
+        incident_id, alert, _st_init, prev_active_id = self._reserve_incident_run(
+            template_alert,
+            scenario,
+            now,
+            gate=None,
+            use_cryptographic_secrets=True,
+        )
+
+        try:
+            self._emit(
+                "incident.created",
+                {
+                    "incident_id": incident_id,
+                    "scenario": scenario,
+                    "source": "readonly_spike",
+                    "service": alert.service,
+                    "severity": _map_severity(alert.severity),
+                    "status": "investigating",
+                },
+            )
+            log_event(_gw_logger, logging.INFO, "incident.created", incident_id=incident_id, outcome="created", scenario=scenario)
+            self._record_timeline(incident_id, "incident.created", outcome="created", details={"scenario": scenario, "mode": "trueforge_readonly"})
+            log_event(_gw_logger, logging.INFO, "investigation.started", incident_id=incident_id, outcome="started", execution_mode="trueforge_readonly")
+            self._record_timeline(incident_id, "investigation.started", outcome="started", details={"execution_mode": "trueforge_readonly"})
+        except Exception as exc:
+            self._rollback_unstarted_reservation(incident_id, prev_active_id, exc)
+            raise HTTPException(status_code=503, detail=f"Failed initializing read-only investigation run: {exc}") from exc
+
+        st = IncidentState(
+            incident_id=incident_id,
+            alert=alert,
+            severity=alert.severity,
+            status=IncidentStatus.PARALLEL_INVESTIGATION,
+        )
+        with self._lock:
+            self.sessions[incident_id] = st
+            self._update_timestamp(incident_id)
+
+        def _escalate_readonly(reason_msg: str) -> Dict[str, Any]:
+            bounded_reason = sanitize_log_text(reason_msg, max_len=1024)
+            with self._lock:
+                st.status = IncidentStatus.ESCALATED
+                st.proposed_remediation = None
+                st.escalation_reason = bounded_reason
+                if bounded_reason not in st.errors:
+                    st.errors.append(bounded_reason)
+                st.report_text = sanitize_log_text(
+                    write_escalation_summary(st, bounded_reason),
+                    max_len=_MAX_REPORT_CHARS,
+                )
+                self.sessions[incident_id] = st
+                self._update_timestamp(incident_id)
+                try:
+                    self._persist_incident(
+                        st,
+                        audit_events=[
+                            (
+                                "incident.escalated",
+                                {"mode": "trueforge_readonly", "reason": bounded_reason},
+                            )
+                        ],
+                    )
+                except Exception as persist_exc:
+                    log_event(
+                        _gw_logger,
+                        logging.ERROR,
+                        "readonly_spike.escalation_persist_failed",
+                        incident_id=incident_id,
+                        outcome="error",
+                        error=str(persist_exc),
+                    )
+            try:
+                self._record_timeline(
+                    incident_id,
+                    "incident.escalated",
+                    outcome="error",
+                    details={"mode": "trueforge_readonly", "reason": bounded_reason},
+                )
+            except Exception:
+                pass
+            self._emit(
+                "incident.updated",
+                {
+                    "incident_id": incident_id,
+                    "status": "escalated",
+                    "raw_status": st.status.value,
+                    "mode": "trueforge_readonly",
+                    "error": bounded_reason,
+                },
+            )
+            log_event(
+                _gw_logger,
+                logging.ERROR,
+                "incident.escalated",
+                incident_id=incident_id,
+                outcome="error",
+                error=bounded_reason,
+            )
+            return self.get_incident_detail(incident_id)
+
+        ro_res_id: Optional[str] = None
+        ro_est_cost: float = 0.0
+        ro_model: str = ""
+        try:
+            ro_res_id, ro_est_cost, ro_model = self._reserve_trueforge_turn_budget(incident_id, reasoning_round=1)
+        except BudgetExhaustedError as exc:
+            self._rollback_unstarted_reservation(incident_id, prev_active_id, exc)
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
+
+        try:
+            adapter = TrueForgeAdapter(metrics=self.metrics)
+            alert_dict = {
+                "incident_id": alert.incident_id,
+                "template_incident_id": base_incident_id,
+                "scenario": scenario,
+                "alert_name": alert.alert_name,
+                "service": alert.service,
+                "severity": alert.severity,
+                "triggered_at": alert.triggered_at,
+                "metric": alert.metric,
+                "value": alert.value,
+                "threshold": alert.threshold,
+                "description": alert.description,
+            }
+            try:
+                tf_res = adapter.run_readonly_investigation_turn(alert_dict, model_name=model_name)
+            finally:
+                self._reconcile_trueforge_turn_budget(ro_res_id, incident_id, ro_est_cost, ro_model)
+            if tf_res.incident_id != incident_id:
+                raise TrueForgeAdapterError(
+                    f"Read-only investigation incident mismatch: expected '{incident_id}', got '{tf_res.incident_id}'."
+                )
+
+            raw_bytes = len(json.dumps(tf_res.artifacts).encode("utf-8"))
+            if raw_bytes > _MAX_INVESTIGATION_JSON_BYTES:
+                raise TrueForgeAdapterError(
+                    f"Investigation artifacts exceed size limit ({raw_bytes} > {_MAX_INVESTIGATION_JSON_BYTES} bytes)."
+                )
+
+            _populate_state_from_trueforge_artifacts(st, None, tf_res.artifacts)
+            has_structured = bool(
+                st.all_evidence
+                or st.root_cause_hypotheses
+                or (st.logs_findings and st.logs_findings.success)
+                or (st.metrics_findings and st.metrics_findings.success)
+                or (st.deployment_findings and st.deployment_findings.success)
+            )
+            if not has_structured:
+                raise TrueForgeAdapterError(
+                    "Read-only investigation artifacts failed to populate structured Gateway findings."
+                )
+
+            with self._lock:
+                st.proposed_remediation = None
+                st.status = IncidentStatus.ROOT_CAUSE_ANALYSIS
+                inv_json, _sel_json, _conf_val = _serialize_investigation_state(st)
+                if not inv_json or len(inv_json.encode("utf-8")) > _MAX_INVESTIGATION_JSON_BYTES:
+                    raise TrueForgeAdapterError("Serialized investigation state missing or exceeds size limit.")
+                base_report = write_report_from_state(st)
+                if tf_res.assistant_summary:
+                    combined_report = f"{base_report}\n\n── TRUEFORGE DIAGNOSTIC SUMMARY ──────────────────────────────────\n{tf_res.assistant_summary}"
+                else:
+                    combined_report = base_report
+                st.report_text = sanitize_log_text(combined_report, max_len=_MAX_REPORT_CHARS)
+                self.sessions[incident_id] = st
+                self._update_timestamp(incident_id)
+                self._persist_incident(
+                    st,
+                    audit_events=[
+                        (
+                            "investigation.completed",
+                            {
+                                "mode": "trueforge_readonly",
+                                "model": model_name,
+                                "evidence_tools": tf_res.evidence_tools_succeeded,
+                                "intel_tools": tf_res.intel_tools_succeeded,
+                            },
+                        )
+                    ],
+                )
+
+            self._record_timeline(
+                incident_id,
+                "investigation.completed",
+                outcome="completed",
+                details={
+                    "mode": "trueforge_readonly",
+                    "evidence_tools": tf_res.evidence_tools_succeeded,
+                    "intel_tools": tf_res.intel_tools_succeeded,
+                    "identity_limitations": tf_res.identity_limitations,
+                },
+            )
+            self._emit(
+                "incident.updated",
+                {
+                    "incident_id": incident_id,
+                    "status": "diagnosing",
+                    "raw_status": st.status.value,
+                    "mode": "trueforge_readonly",
+                },
+            )
+            log_event(
+                _gw_logger,
+                logging.INFO,
+                "investigation.completed",
+                incident_id=incident_id,
+                outcome="completed",
+                execution_mode="trueforge_readonly",
+            )
+            return self.get_incident_detail(incident_id)
+        except Exception as exc:
+            return _escalate_readonly(str(exc))
 
     def _execute_trueforge_decision(
         self,
@@ -1727,8 +2109,29 @@ class GatewayController:
             )
             return
 
-        v_res = adapter.run_verification_followup_turn(paused.session_id, st.incident_id, op_id)
-        self._apply_verification_result(st, v_res, op_id, apr_id, proposal.action_id)
+        try:
+            vf_res_id, vf_est_cost, vf_model = self._reserve_trueforge_turn_budget(st.incident_id, reasoning_round=2)
+        except BudgetExhaustedError as exc:
+            v_res = TrueForgeVerificationResult(
+                outcome=VerificationOutcome.VERIFICATION_ERROR,
+                turn_id="budget-exhausted",
+                turn_status="error",
+                error=str(exc),
+            )
+        else:
+            try:
+                v_res = adapter.run_verification_followup_turn(paused.session_id, st.incident_id, op_id)
+            finally:
+                self._reconcile_trueforge_turn_budget(vf_res_id, st.incident_id, vf_est_cost, vf_model)
+        self._apply_verification_result(
+            st,
+            v_res,
+            op_id,
+            apr_id,
+            proposal.action_id,
+            session_id=paused.session_id,
+            adapter=adapter,
+        )
 
     def _apply_verification_result(
         self,
@@ -1737,6 +2140,9 @@ class GatewayController:
         op_id: str,
         apr_id: str,
         proposal_id: str,
+        *,
+        session_id: Optional[str] = None,
+        adapter: Optional[TrueForgeAdapter] = None,
     ) -> None:
         alert = st.alert
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -1854,6 +2260,30 @@ class GatewayController:
                     ],
                 )
             self.metrics.record_verification_failure(verdict_enum.value)
+            gate_ref = self._approval_gates.get(st.incident_id)
+            want_replan = bool(
+                (gate_ref and gate_ref.get("auto_replan"))
+                or os.environ.get("AEGIS_TRUEFORGE_AUTO_REPLAN", "").strip() == "1"
+            )
+            if want_replan and st.retry_count < st.max_retries and session_id:
+                try:
+                    self._trigger_trueforge_replan(
+                        st=st,
+                        session_id=session_id,
+                        failed_proposal_id=proposal_id,
+                        failed_action=st.proposed_remediation.action if st.proposed_remediation else "",
+                        verification_details=st.verification_result.details if st.verification_result else "",
+                        adapter=adapter,
+                    )
+                    return
+                except Exception as replan_exc:
+                    log_event(
+                        _gw_logger,
+                        logging.WARNING,
+                        "trueforge.replan.failed",
+                        incident_id=st.incident_id,
+                        error=str(replan_exc),
+                    )
             self.metrics.record_escalation("verification_failed")
             self._emit(
                 "verification.failed",
@@ -1912,6 +2342,202 @@ class GatewayController:
             self._record_timeline(st.incident_id, "verification.failed", event_id=f"{st.incident_id}:verification.failed:{op_id}", approval_id=apr_id, proposal_id=proposal_id, operation_id=op_id, outcome=v_res.outcome.value)
             self._emit("incident.updated", {"incident_id": st.incident_id, "status": "escalated", "raw_status": st.status.value})
             self._record_timeline(st.incident_id, "incident.escalated", event_id=f"{st.incident_id}:incident.escalated:{op_id}", approval_id=apr_id, proposal_id=proposal_id, operation_id=op_id, outcome="escalated")
+
+    def _escalate_worker_exception(self, incident_id: str, exc: Exception) -> None:
+        """Finalize escalated status and non-empty failure report when a background worker aborts."""
+        err_clean = sanitize_log_text(exc, max_len=1024) or type(exc).__name__
+        with self._lock:
+            st = self.sessions.get(incident_id)
+            if st is not None:
+                last_stage = st.status.value
+                st.status = IncidentStatus.ESCALATED
+                st.escalation_reason = err_clean
+                if err_clean not in st.errors:
+                    st.errors.append(err_clean)
+                st.add_timeline_event(f"Aborted at stage {last_stage}: {err_clean}")
+                if not st.all_evidence and not st.missing_evidence:
+                    st.missing_evidence.append(f"Investigation halted at stage '{last_stage}' before evidence capture completed.")
+                if not st.report_text:
+                    st.report_text = sanitize_log_text(
+                        write_escalation_summary(st, f"[{last_stage}] {err_clean}"),
+                        max_len=_MAX_REPORT_CHARS,
+                    )
+                self._update_timestamp(incident_id)
+                self._persist_incident(
+                    st,
+                    audit_events=[("incident.escalated", {"reason": err_clean, "last_stage": last_stage})],
+                )
+        self._record_timeline(incident_id, "incident.escalated", outcome="error", details={"reason": err_clean})
+        self._emit("incident.updated", {"incident_id": incident_id, "status": "escalated", "error": err_clean})
+        log_event(_gw_logger, logging.ERROR, "incident.escalated", incident_id=incident_id, outcome="error", error=err_clean)
+
+    def _trigger_trueforge_replan(
+        self,
+        st: IncidentState,
+        session_id: str,
+        failed_proposal_id: str,
+        failed_action: str,
+        verification_details: str,
+        adapter: Optional[TrueForgeAdapter] = None,
+    ) -> Dict[str, Any]:
+        """Run a follow-up TrueForge re-plan turn targeting the next candidate root cause."""
+        tf = adapter or TrueForgeAdapter(metrics=self.metrics)
+        attempt_num = st.retry_count + 2
+        try:
+            rp_res_id, rp_est_cost, rp_model = self._reserve_trueforge_turn_budget(
+                st.incident_id,
+                reasoning_round=min(attempt_num + 1, self.budget_controller.config.max_reasoning_rounds),
+            )
+        except BudgetExhaustedError as exc:
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
+        try:
+            paused = tf.run_replan_turn(
+                session_id=session_id,
+                incident_id=st.incident_id,
+                failed_proposal_id=failed_proposal_id,
+                failed_action=failed_action,
+                verification_details=verification_details,
+                attempt_number=attempt_num,
+            )
+        finally:
+            self._reconcile_trueforge_turn_budget(rp_res_id, st.incident_id, rp_est_cost, rp_model)
+        raw_prop_id = (paused.proposal_id or "").strip()
+        if (
+            not raw_prop_id
+            or not _SAFE_PROPOSAL_ID_RE.fullmatch(raw_prop_id)
+            or st.incident_id not in raw_prop_id
+            or self._is_proposal_id_in_use(raw_prop_id)
+        ):
+            raise HTTPException(status_code=409, detail=f"Invalid or reused re-plan proposal_id '{raw_prop_id}'.")
+
+        if st.proposed_remediation:
+            st.remediation_history.append(st.proposed_remediation)
+
+        proposal = RemediationProposal(
+            action_id=raw_prop_id,
+            action=paused.action,
+            target=paused.target,
+            change_id=paused.change_id,
+            description=paused.reason,
+            reason=paused.reason,
+            risk="medium",
+            requires_approval=True,
+        )
+        _populate_state_from_trueforge_artifacts(st, proposal, getattr(paused, "investigation_artifacts", {}))
+        apr_id = f"APR-{st.incident_id}-{proposal.action_id}"
+
+        with self._lock:
+            self._approval_gates.pop(st.incident_id, None)
+            st.retry_count += 1
+            st.status = IncidentStatus.AWAITING_HUMAN_APPROVAL
+            st.proposed_remediation = proposal
+            st.report_text = ""
+            self.reconciliation_required[st.incident_id] = False
+            self.sessions[st.incident_id] = st
+            self._update_timestamp(st.incident_id)
+            self.approvals[apr_id] = {
+                "approval_id": apr_id,
+                "incident_id": st.incident_id,
+                "proposal_id": proposal.action_id,
+                "action": proposal.action,
+                "target": proposal.target,
+                "change_id": proposal.change_id,
+                "risk": proposal.risk,
+                "blast_radius": [proposal.target] + ([proposal.blast_radius] if proposal.blast_radius else []),
+                "status": "pending",
+                "execution_mode": "trueforge",
+                "trueforge_session_id": paused.session_id,
+                "trueforge_turn_id": paused.turn_id,
+                "trueforge_tool_call_id": paused.tool_call_id,
+                "trueforge_thread_id": paused.thread_id,
+                "executed_tools": paused.executed_tools,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            }
+            self._persist_incident_and_approval(
+                st,
+                self.approvals[apr_id],
+                audit_events=[
+                    (
+                        "remediation.replanned",
+                        {"previous_proposal_id": failed_proposal_id, "new_proposal_id": proposal.action_id, "attempt": attempt_num},
+                    ),
+                    (
+                        "approval.requested",
+                        {"approval_id": apr_id, "proposal_id": proposal.action_id, "action": proposal.action, "target": proposal.target, "mode": "trueforge", "attempt": attempt_num},
+                    ),
+                ],
+            )
+        self._emit(
+            "remediation.proposed",
+            {
+                "incident_id": st.incident_id,
+                "proposal_id": proposal.action_id,
+                "action": proposal.action,
+                "target": proposal.target,
+                "execution_mode": "trueforge",
+                "attempt": attempt_num,
+            },
+        )
+        self._record_timeline(
+            st.incident_id,
+            "remediation.proposed",
+            event_id=f"{st.incident_id}:remediation.proposed:{proposal.action_id}",
+            proposal_id=proposal.action_id,
+            outcome="replanned",
+            details={"previous_proposal_id": failed_proposal_id, "action": proposal.action, "attempt": attempt_num},
+        )
+        self._emit(
+            "approval.requested",
+            {
+                "approval_id": apr_id,
+                "incident_id": st.incident_id,
+                "proposal_id": proposal.action_id,
+                "action": proposal.action,
+                "target": proposal.target,
+                "status": "pending",
+                "execution_mode": "trueforge",
+                "attempt": attempt_num,
+            },
+        )
+        self._record_timeline(
+            st.incident_id,
+            "approval.requested",
+            event_id=f"{st.incident_id}:approval.requested:{apr_id}",
+            approval_id=apr_id,
+            proposal_id=proposal.action_id,
+            outcome="pending",
+            details={"action": proposal.action, "target": proposal.target, "attempt": attempt_num},
+        )
+        self._emit("incident.updated", {"incident_id": st.incident_id, "status": "awaiting_approval", "raw_status": st.status.value})
+        return self.approvals[apr_id]
+
+    def replan_incident(self, incident_id: str, operator: str = "operator") -> Dict[str, Any]:
+        """Trigger a candidate-cause TrueForge re-plan for a failed verification incident."""
+        with self._lock:
+            st = self.sessions.get(incident_id)
+            if not st:
+                raise HTTPException(status_code=404, detail=f"Incident '{incident_id}' not found")
+            if st.status not in (IncidentStatus.NOT_RECOVERED, IncidentStatus.ESCALATED):
+                raise HTTPException(status_code=409, detail=f"Incident '{incident_id}' is in state '{st.status.value}' and cannot re-plan.")
+            if st.retry_count >= st.max_retries:
+                raise HTTPException(status_code=409, detail=f"Incident '{incident_id}' exhausted max retries ({st.max_retries}).")
+            inc_apprs = [a for a in self.approvals.values() if a.get("incident_id") == incident_id and a.get("trueforge_session_id")]
+            if not inc_apprs:
+                raise HTTPException(status_code=400, detail="TrueForge session not found for incident re-plan.")
+            latest_apr = inc_apprs[-1]
+            sess_id = str(latest_apr["trueforge_session_id"])
+            failed_prop = str(latest_apr.get("proposal_id") or "")
+            failed_act = str(latest_apr.get("action") or "")
+            ver_details = st.verification_result.details if st.verification_result else "Previous remediation failed verification."
+
+        self._trigger_trueforge_replan(
+            st=st,
+            session_id=sess_id,
+            failed_proposal_id=failed_prop,
+            failed_action=failed_act,
+            verification_details=ver_details,
+        )
+        return self.get_incident_detail(incident_id)
 
     def decide_approval(
         self,
@@ -2222,7 +2848,14 @@ class GatewayController:
 
         tf_session_id = str(apr.get("trueforge_session_id") or "") if apr else ""
         if tf_session_id:
-            v_res = TrueForgeAdapter(metrics=self.metrics).run_verification_followup_turn(tf_session_id, incident_id, op_id)
+            try:
+                rec_res_id, rec_est_cost, rec_model = self._reserve_trueforge_turn_budget(incident_id, reasoning_round=2)
+            except BudgetExhaustedError as exc:
+                raise HTTPException(status_code=429, detail=str(exc)) from exc
+            try:
+                v_res = TrueForgeAdapter(metrics=self.metrics).run_verification_followup_turn(tf_session_id, incident_id, op_id)
+            finally:
+                self._reconcile_trueforge_turn_budget(rec_res_id, incident_id, rec_est_cost, rec_model)
         else:
             import incident_intel_server
 
@@ -2673,7 +3306,18 @@ def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
 
     @app.post("/api/incidents/trigger", dependencies=[Depends(require_operator_csrf)])
     def api_trigger_incident(req: TriggerRequest):
-        return ctrl.trigger_scenario(req.scenario)
+        return ctrl.trigger_scenario(
+            req.scenario,
+            metrics_timeout=req.metrics_timeout,
+            auto_replan=req.auto_replan,
+        )
+
+    @app.post("/api/incidents/{incident_id}/replan")
+    def api_replan_incident(
+        incident_id: str,
+        operator: Operator = Depends(require_operator_csrf),
+    ):
+        return ctrl.replan_incident(incident_id, operator.username)
 
     @app.post("/api/incidents/{incident_id}/reconcile")
     def api_reconcile_incident(
@@ -2756,7 +3400,10 @@ def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
         if last_event_id is not None and last_event_id.strip().isdigit():
             parsed_last = int(last_event_id.strip())
 
-        sub_id, queue = ctrl.bus.subscribe()
+        try:
+            sub_id, queue = ctrl.bus.subscribe()
+        except SubscriberLimitError as exc:
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
 
         async def event_generator():
             try:

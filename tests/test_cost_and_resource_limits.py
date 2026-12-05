@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -12,7 +14,7 @@ from unittest import mock
 from fastapi.testclient import TestClient
 
 from gateway.app import create_app
-from gateway.event_bus import EventBus
+from gateway.event_bus import EventBus, SubscriberLimitError
 from gateway.services.trueforge_adapter import TrueForgePausedProposal
 
 
@@ -125,7 +127,7 @@ class TestCostAndResourceLimits(unittest.TestCase):
                 r1 = client.post("/api/incidents/trigger", json={"scenario": "bad_deploy"}, headers=headers)
                 self.assertEqual(r1.status_code, 200, r1.text)
                 # BudgetController must have been charged/recorded on the real path (> 0)
-                cost_summary = client.get("/api/cost").json()
+                cost_summary = client.get("/api/cost/summary").json()
                 self.assertGreater(
                     cost_summary.get("total_cost_usd", 0.0),
                     0.0,
@@ -138,15 +140,18 @@ class TestCostAndResourceLimits(unittest.TestCase):
 
     def test_c_sse_subscriber_limit_enforced_and_released_on_disconnect(self) -> None:
         """(c) EventBus / SSE subscriber count must be bounded and release slots on unsubscribe."""
-        bus = EventBus(max_subscribers=2)
-        sub1, _q1 = bus.subscribe()
-        sub2, _q2 = bus.subscribe()
-        with self.assertRaises(Exception):
-            bus.subscribe()
-        bus.unsubscribe(sub1)
-        sub3, _q3 = bus.subscribe()
-        bus.unsubscribe(sub2)
-        bus.unsubscribe(sub3)
+        async def _run() -> None:
+            bus = EventBus(max_subscribers=2)
+            sub1, _q1 = bus.subscribe()
+            sub2, _q2 = bus.subscribe()
+            with self.assertRaises(SubscriberLimitError):
+                bus.subscribe()
+            bus.unsubscribe(sub1)
+            sub3, _q3 = bus.subscribe()
+            bus.unsubscribe(sub2)
+            bus.unsubscribe(sub3)
+
+        asyncio.run(_run())
 
     def test_d_limit_hit_fails_cleanly_without_leaking_or_dropping_pending_approval(self) -> None:
         """(d) Hitting concurrent/budget limits leaves no half-started incident and preserves pending approvals."""
@@ -157,19 +162,17 @@ class TestCostAndResourceLimits(unittest.TestCase):
 
             r1 = client.post("/api/incidents/trigger", json={"scenario": "bad_deploy"}, headers=headers)
             self.assertEqual(r1.status_code, 200, r1.text)
-            inc1 = r1.json()["incident_id"]
+            inc1 = r1.json()["id"]
 
             # Second trigger hits limit (429)
             r2 = client.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=headers)
             self.assertEqual(r2.status_code, 429, f"Expected 429 on limit hit, got {r2.status_code}")
 
-            # Only inc1 exists — no half-started second incident
-            incs = client.get("/api/incidents").json()
-            self.assertEqual(len(incs), 1)
-            self.assertEqual(incs[0]["id"], inc1)
+            # Only inc1 exists in controller sessions — no half-started second incident
+            self.assertEqual(list(app.state.controller.sessions.keys()), [inc1])
 
             # Pending approval for inc1 is still intact and approvable
-            apprs = client.get("/api/approvals").json()
+            apprs = client.get("/api/approvals").json().get("items") or client.get("/api/approvals").json().get("approvals", [])
             pending = [a for a in apprs if a["incident_id"] == inc1 and a["status"] == "pending"]
             self.assertEqual(len(pending), 1)
             apr_id = pending[0]["approval_id"]
@@ -180,6 +183,14 @@ class TestCostAndResourceLimits(unittest.TestCase):
                 headers=headers,
             )
             self.assertEqual(r_app.status_code, 200, r_app.text)
+
+            # Wait briefly for worker thread to finish verification & close inc1
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline:
+                det = client.get(f"/api/incidents/{inc1}").json()
+                if det.get("status") in ("resolved", "escalated", "not_recovered", "closed"):
+                    break
+                time.sleep(0.1)
 
             # Once inc1 completes/closes, its slot is released so a new incident can run
             r3 = client.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=headers)

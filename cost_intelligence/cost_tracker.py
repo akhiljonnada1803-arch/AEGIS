@@ -39,7 +39,10 @@ class CostTracker:
         out_tok = int(usage.get("output_tokens", 0))
         tool_calls = int(usage.get("tool_calls", 0))
         duration_ms = float(usage.get("duration_ms", 0.0))
-        cost_usd = self.pricing.calculate_cost(model, in_tok, out_tok)
+        if in_tok == 0 and out_tok == 0 and usage.get("cost_usd") is not None:
+            cost_usd = float(usage["cost_usd"])
+        else:
+            cost_usd = self.pricing.calculate_cost(model, in_tok, out_tok)
         rec = UsageRecord(
             incident_id=incident_id,
             provider=provider,
