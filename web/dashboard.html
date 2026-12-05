@@ -1216,7 +1216,7 @@
           <div class="p-2 rounded-xl bg-white border border-stone-200 text-[10px] space-y-0.5">
             <div class="flex items-center justify-between text-stone-700">
               <span class="font-bold text-emerald-400 font-mono">${escapeHtml(r.action)} &rarr; ${escapeHtml(r.target)}</span>
-              <span class="text-stone-400 text-[9px]">${r.timestamp ? r.timestamp.substring(11, 19) : ''}</span>
+              <span class="text-stone-400 text-[9px]">${escapeHtml(r.timestamp ? r.timestamp.substring(11, 19) : '')}</span>
             </div>
             <div class="text-stone-500 text-[9px] flex items-center justify-between">
               <span>${escapeHtml(r.incident_id || r.scenario || '')}</span>

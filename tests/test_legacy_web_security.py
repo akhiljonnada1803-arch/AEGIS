@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import threading
 import unittest
 import urllib.error
@@ -152,6 +153,57 @@ class TestLegacyWebSecurity(unittest.TestCase):
                 for path in api_paths:
                     code, _hdrs, _body = self._get_raw(f"{base}{path}")
                     self.assertEqual(code, 401, f"Unauthenticated GET {path} under AEGIS_ENABLE_LEGACY_WEB=1 should return 401, got {code}")
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+                t.join(timeout=2)
+
+    def test_e_escape_html_escapes_all_five_chars_and_blocks_attribute_breakout_and_js_urls(self) -> None:
+        """(B) escapeHtml escapes & < > \" ', blocks attribute breakout, and dashboard.html has no dynamic href/src sinks."""
+        html = Path("web/dashboard.html").read_text(encoding="utf-8")
+        fn_match = re.search(r"function escapeHtml\(str\)\s*\{[\s\S]*?\n\s*\}", html)
+        self.assertIsNotNone(fn_match, "escapeHtml function not found in web/dashboard.html")
+        fn_src = fn_match.group(0)
+
+        js_check = (
+            fn_src
+            + """
+const outAll = escapeHtml("&<>\\"'");
+const outAttr = escapeHtml('" onmouseover="alert(1)');
+const outJs = escapeHtml('javascript:alert(1)');
+console.log(JSON.stringify({ outAll, outAttr, outJs }));
+"""
+        )
+        proc = subprocess.run(["node", "-e", js_check], capture_output=True, text=True, check=True, timeout=10)
+        res = json.loads(proc.stdout.strip())
+        self.assertEqual(res["outAll"], "&amp;&lt;&gt;&quot;&#039;")
+        self.assertEqual(res["outAttr"], "&quot; onmouseover=&quot;alert(1)")
+        self.assertNotIn('"', res["outAttr"])
+
+        # Ensure no dynamic ${...} appears in any href= or src= attribute in dashboard.html
+        dynamic_urls = re.findall(r"""(?:href|src)\s*=\s*["'][^"']*\$\{[^"']*["']""", html, flags=re.IGNORECASE)
+        self.assertEqual(dynamic_urls, [], f"Found dynamic href/src attributes in dashboard.html: {dynamic_urls}")
+        # Also ensure no javascript: URLs exist anywhere in dashboard.html
+        self.assertNotIn("javascript:", html.lower())
+
+    def test_f_legacy_csp_allows_dashboard_scripts_under_opt_in(self) -> None:
+        """(D) With AEGIS_ENABLE_LEGACY_WEB=1, CSP permits dashboard.html's own scripts while restricting object/base."""
+        html = Path("web/dashboard.html").read_text(encoding="utf-8")
+        external_srcs = re.findall(r'<script[^>]+src=["\']([^"\']+)["\']', html, flags=re.IGNORECASE)
+        with mock.patch.dict(os.environ, {"AEGIS_ENABLE_LEGACY_WEB": "1"}):
+            httpd, base, t = self._start_test_server()
+            try:
+                code, hdrs, _body = self._get_raw(f"{base}/dashboard.html")
+                self.assertEqual(code, 200)
+                csp = hdrs.get("Content-Security-Policy", "")
+                self.assertIn("script-src", csp)
+                self.assertIn("'self'", csp)
+                self.assertIn("'unsafe-inline'", csp)
+                for src in external_srcs:
+                    origin = "/".join(src.split("/")[:3])
+                    self.assertIn(origin, csp, f"CSP script-src must permit {origin} used by dashboard.html")
+                self.assertIn("object-src 'none'", csp)
+                self.assertIn("base-uri 'self'", csp)
             finally:
                 httpd.shutdown()
                 httpd.server_close()
