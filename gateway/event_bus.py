@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import threading
 import uuid
 from collections import deque
@@ -21,6 +22,11 @@ from datetime import datetime, timezone
 from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 
 MAX_EVENT_HISTORY = 500
+DEFAULT_MAX_SSE_SUBSCRIBERS = 64
+
+
+class SubscriberLimitError(RuntimeError):
+    """Raised when the maximum concurrent SSE subscriber limit is reached."""
 
 SUPPORTED_EVENT_CATEGORIES = {
     "system.health",
@@ -57,13 +63,24 @@ class BusEvent:
 class EventBus:
     """Thread-safe event bus bridging sync orchestrator threads and async SSE streams."""
 
-    def __init__(self, max_history: int = MAX_EVENT_HISTORY) -> None:
+    def __init__(
+        self,
+        max_history: int = MAX_EVENT_HISTORY,
+        max_subscribers: Optional[int] = None,
+    ) -> None:
         self._lock = threading.Lock()
         self._next_id: int = 1
         self._history: Deque[BusEvent] = deque(maxlen=max_history)
         self._seen_dedupe_keys: Deque[str] = deque(maxlen=max_history)
         self._seen_set: Set[str] = set()
         self._subscribers: Dict[str, Tuple[asyncio.AbstractEventLoop, asyncio.Queue[BusEvent]]] = {}
+        if max_subscribers is None:
+            raw_limit = os.environ.get("AEGIS_MAX_SSE_SUBSCRIBERS", "").strip()
+            try:
+                max_subscribers = int(raw_limit) if raw_limit else DEFAULT_MAX_SSE_SUBSCRIBERS
+            except ValueError:
+                max_subscribers = DEFAULT_MAX_SSE_SUBSCRIBERS
+        self.max_subscribers = max(1, int(max_subscribers))
 
     def publish(
         self,
@@ -119,8 +136,16 @@ class EventBus:
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[BusEvent] = asyncio.Queue(maxsize=256)
         with self._lock:
+            if len(self._subscribers) >= self.max_subscribers:
+                raise SubscriberLimitError(
+                    f"Maximum concurrent SSE subscribers reached ({self.max_subscribers})."
+                )
             self._subscribers[sub_id] = (loop, queue)
         return sub_id, queue
+
+    def subscriber_count(self) -> int:
+        with self._lock:
+            return len(self._subscribers)
 
     def unsubscribe(self, sub_id: str) -> None:
         with self._lock:
