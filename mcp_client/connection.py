@@ -91,9 +91,14 @@ class MCPConnection:
 
                         validate_transport_config(str(self.config.url))
                     if self.config.transport == "stdio":
-                        # Prepare process environment
-                        proc_env = dict(os.environ)
-                        proc_env.update(self.config.env)
+                        from security.process_isolation import build_subprocess_env
+
+                        # Pass only allowlisted OS/runtime + per-server env vars
+                        proc_env = build_subprocess_env(
+                            purpose="mcp",
+                            server_name=self.config.name,
+                            extra_env=self.config.env,
+                        )
 
                         # Resolve python command to current executable if needed
                         cmd = self.config.command

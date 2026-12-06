@@ -10,6 +10,7 @@ from unittest import mock
 
 from agents.sandbox_runner import run_onset_check, run_pattern_check
 from gateway.services.trueforge_adapter import TrueForgeAdapter
+from mcp_client import MCPClientManager
 from mcp_client.connection import MCPConnection, MCPConnectionConfig
 from security.transport_policy import TransportSecurityError
 
@@ -137,6 +138,21 @@ class TestTransportAndProcessIsolation(unittest.TestCase):
             self.assertNotIn("ACTIONS_MCP_TOKEN", env)
             self.assertNotIn("GROQ_API_KEY", env)
             self.assertNotIn("AEGIS_OPERATOR_PASSWORD", env)
+
+    def test_d_all_mcp_servers_start_and_sandbox_runs_with_allowlisted_env(self) -> None:
+        """All MCP servers start in stdio mode and sandbox checks succeed under the minimal env allowlist."""
+        mgr = MCPClientManager()
+        try:
+            mgr.initialize()
+            tools = mgr.list_all_tools()
+            self.assertGreater(len(tools), 0, "Expected MCP tools after stdio startup under env allowlist")
+        finally:
+            mgr.close()
+
+        onset = run_onset_check("2026-01-01T00:01:00Z", "2026-01-01T00:00:00Z")
+        self.assertTrue(onset.get("passes"), f"Sandbox onset check failed under env allowlist: {onset}")
+        pat = run_pattern_check("OutOfMemoryError", "restart_service")
+        self.assertTrue(pat.get("passes"), f"Sandbox pattern check failed under env allowlist: {pat}")
 
 
 if __name__ == "__main__":
