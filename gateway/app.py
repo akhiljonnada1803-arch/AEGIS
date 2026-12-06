@@ -99,6 +99,7 @@ from state import (
     SandboxValidationResult,
     VerificationResult,
     VerificationVerdict,
+    get_approval_signing_secret,
     issue_approval_token,
     sanitize_evidence_text,
 )
@@ -611,6 +612,7 @@ class GatewayController:
     def __init__(self, store: Optional[GatewayStateStoreProtocol] = None) -> None:
         self.bus = EventBus()
         self._lock = threading.Lock()
+        get_approval_signing_secret()
         db_path = os.environ.get("GATEWAY_DB_PATH", "").strip() or str(ROOT_DIR / "data" / "gateway_state.db")
         self.store: GatewayStateStoreProtocol = store or SQLiteGatewayStore(db_path)
         self.sessions: Dict[str, IncidentState] = {}

@@ -19,6 +19,11 @@ from types import SimpleNamespace
 import apply_fix_server
 from evidence_mcp_server import query_metrics
 from gateway.app import create_app
+from gateway.services.trueforge_adapter import (
+    TrueForgePausedProposal,
+    TrueForgeVerificationResult,
+    VerificationOutcome,
+)
 from incident_intel_server import record_incident_resolution, validate_proposal, verify_fix
 from mcp_client import MCPClientConfig, MCPClientManager, MCPConnectionConfig
 from security.key_manager import KeyManagementError
@@ -406,6 +411,233 @@ class TestClosingChecks245_247_248(unittest.TestCase):
             self.assertEqual(r_dec.status_code, 409, f"Expired approval must return 409 Conflict, got {r_dec.status_code}: {r_dec.text}")
             fixes_path = Path(os.environ["APPLIED_FIXES_PATH"])
             self.assertFalse(fixes_path.exists() and fixes_path.read_text(encoding="utf-8").strip())
+            gate = app.state.controller._approval_gates.get(inc1)
+            if gate and gate.get("worker"):
+                gate["worker"].join(timeout=5)
+
+    def test_e_failure_drills_complete_under_default_budgets(self) -> None:
+        """(E) Metrics timeout, wrong-hypothesis re-plan, and rejected approval all complete under default budgets."""
+        # 1) Metrics timeout + 3) Rejected approval (stdio mode, default budgets)
+        with mock.patch.dict(
+            os.environ,
+            {
+                "AEGIS_OPERATOR_USERNAME": "sec-operator",
+                "AEGIS_OPERATOR_PASSWORD": "ValidOperatorPassword!245",
+                "AEGIS_AUTH_DB_PATH": str(self.tmp_dir / "operator_auth_e.sqlite3"),
+                "GATEWAY_DB_PATH": str(self.tmp_dir / "gateway_state_e.db"),
+                "APPLIED_FIXES_PATH": str(self.tmp_dir / "applied_fixes_e.jsonl"),
+                "VALIDATIONS_PATH": str(self.tmp_dir / "validations_e.jsonl"),
+                "APPROVAL_STORE_PATH": str(self.tmp_dir / "approvals_e.db"),
+                "MEMORY_STORE_PATH": str(self.tmp_dir / "memory_e.json"),
+                "AEGIS_BUDGET_DB_PATH": str(self.tmp_dir / "budget_e.sqlite3"),
+                "ENFORCE_VALIDATION": "1",
+                "ENFORCE_APPROVAL": "1",
+                "PRODUCTION_MODE": "0",
+            },
+            clear=False,
+        ):
+            for k in (
+                "AEGIS_PER_INCIDENT_BUDGET_USD",
+                "AEGIS_MONTHLY_BUDGET_USD",
+                "AEGIS_MAX_LLM_CALLS_PER_INCIDENT",
+                "AEGIS_MAX_REASONING_ROUNDS",
+                "AEGIS_ESTIMATED_TURN_COST_USD",
+            ):
+                os.environ.pop(k, None)
+
+            app = create_app()
+            ctrl = app.state.controller
+            client = TestClient(app)
+            login_resp = client.post(
+                "/api/auth/login",
+                json={"username": "sec-operator", "password": "ValidOperatorPassword!245"},
+            )
+            self.assertEqual(login_resp.status_code, 200)
+            headers = {"X-CSRF-Token": client.cookies.get("aegis_csrf", "")}
+
+            # Drill 1: Metrics timeout
+            r_mt = client.post(
+                "/api/incidents/trigger",
+                json={"scenario": "bad_deploy", "metrics_timeout": True},
+                headers=headers,
+            )
+            self.assertEqual(r_mt.status_code, 200, r_mt.text)
+            inc_mt = r_mt.json()["id"]
+            apprs = client.get("/api/approvals").json().get("items") or client.get("/api/approvals").json().get("approvals", [])
+            apr_mt = [a for a in apprs if a["incident_id"] == inc_mt and a["status"] == "pending"][0]["approval_id"]
+            r_mt_app = client.post(
+                f"/api/approvals/{apr_mt}/decision",
+                json={"decision": "approve", "approver": "sec-operator", "reason": "Logs+deploys verified"},
+                headers=headers,
+            )
+            self.assertEqual(r_mt_app.status_code, 200, r_mt_app.text)
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline:
+                if ctrl.sessions[inc_mt].status.value in ("CLOSED", "ESCALATED", "NOT_RECOVERED"):
+                    break
+                time.sleep(0.1)
+            self.assertEqual(
+                ctrl.sessions[inc_mt].status.value,
+                "CLOSED",
+                f"Metrics timeout drill failed: errors={ctrl.sessions[inc_mt].errors}, reason={ctrl.sessions[inc_mt].escalation_reason}",
+            )
+
+            # Drill 3: Rejected approval
+            r_rej_trig = client.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=headers)
+            self.assertEqual(r_rej_trig.status_code, 200, r_rej_trig.text)
+            inc_rej = r_rej_trig.json()["id"]
+            apprs = client.get("/api/approvals").json().get("items") or client.get("/api/approvals").json().get("approvals", [])
+            apr_rej = [a for a in apprs if a["incident_id"] == inc_rej and a["status"] == "pending"][0]["approval_id"]
+            r_rej_dec = client.post(
+                f"/api/approvals/{apr_rej}/decision",
+                json={"decision": "reject", "approver": "sec-operator", "reason": "Change freeze"},
+                headers=headers,
+            )
+            self.assertEqual(r_rej_dec.status_code, 200, r_rej_dec.text)
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline:
+                if ctrl.sessions[inc_rej].status.value in ("CLOSED", "ESCALATED", "NOT_RECOVERED"):
+                    break
+                time.sleep(0.1)
+            self.assertEqual(ctrl.sessions[inc_rej].status.value, "ESCALATED")
+
+        # Drill 2: Wrong top hypothesis with re-plan (TrueForge mode, default budgets)
+        with mock.patch.dict(
+            os.environ,
+            {
+                "AEGIS_EXECUTION_MODE": "trueforge",
+                "AEGIS_OPERATOR_USERNAME": "sec-operator",
+                "AEGIS_OPERATOR_PASSWORD": "ValidOperatorPassword!245",
+                "AEGIS_AUTH_DB_PATH": str(self.tmp_dir / "operator_auth_rp.sqlite3"),
+                "GATEWAY_DB_PATH": str(self.tmp_dir / "gateway_state_rp.db"),
+                "APPLIED_FIXES_PATH": str(self.tmp_dir / "applied_fixes_rp.jsonl"),
+                "VALIDATIONS_PATH": str(self.tmp_dir / "validations_rp.jsonl"),
+                "APPROVAL_STORE_PATH": str(self.tmp_dir / "approvals_rp.db"),
+                "MEMORY_STORE_PATH": str(self.tmp_dir / "memory_rp.json"),
+                "AEGIS_BUDGET_DB_PATH": str(self.tmp_dir / "budget_rp.sqlite3"),
+                "ENFORCE_VALIDATION": "1",
+                "ENFORCE_APPROVAL": "1",
+                "PRODUCTION_MODE": "0",
+            },
+            clear=False,
+        ):
+            app_rp = create_app()
+            ctrl_rp = app_rp.state.controller
+            client_rp = TestClient(app_rp)
+            login_rp = client_rp.post(
+                "/api/auth/login",
+                json={"username": "sec-operator", "password": "ValidOperatorPassword!245"},
+            )
+            self.assertEqual(login_rp.status_code, 200)
+            headers_rp = {"X-CSRF-Token": client_rp.cookies.get("aegis_csrf", "")}
+
+            def fake_start_wrong(adapter_self, alert_payload, agent_name="incident-orchestrator"):
+                inc_id = alert_payload["incident_id"]
+                return TrueForgePausedProposal(
+                    session_id=f"sess-{inc_id}",
+                    turn_id="turn-1",
+                    tool_call_id="tc-1",
+                    thread_id="main",
+                    agent_id="agent-1",
+                    tool_name="apply_fix",
+                    incident_id=inc_id,
+                    proposal_id=f"PROP-{inc_id}-1",
+                    action="restart_service",
+                    target="registration-api",
+                    change_id="",
+                    reason="Initial hypothesis: restart_service",
+                    executed_tools=["search_logs", "query_metrics", "get_deploy_history"],
+                    investigation_artifacts={"hypotheses": [{"id": "H1", "label": "Transient pool wedge", "confidence": 0.65}]},
+                )
+
+            def fake_replan(adapter_self, session_id, incident_id, failed_proposal_id, failed_action, verification_details, attempt_number):
+                return TrueForgePausedProposal(
+                    session_id=session_id,
+                    turn_id="turn-3",
+                    tool_call_id="tc-3",
+                    thread_id="main",
+                    agent_id="agent-1",
+                    tool_name="apply_fix",
+                    incident_id=incident_id,
+                    proposal_id=f"PROP-{incident_id}-2",
+                    action="revert_config",
+                    target="registration-api",
+                    change_id="CFG-204",
+                    reason="Re-plan hypothesis: revert_config CFG-204",
+                    executed_tools=["rank_root_causes", "validate_proposal"],
+                    investigation_artifacts={"hypotheses": [{"id": "H2", "label": "Config change CFG-204", "confidence": 0.92}]},
+                )
+
+            verify_results = [
+                TrueForgeVerificationResult(
+                    outcome=VerificationOutcome.VERIFIED_FAILED,
+                    turn_id="turn-2",
+                    turn_status="done",
+                    verdict="still_failing",
+                    metric_checked="db_connections_active",
+                    post_fix_value=10.0,
+                    threshold=9.0,
+                    reasoning="Still failing after restart_service",
+                ),
+                TrueForgeVerificationResult(
+                    outcome=VerificationOutcome.VERIFIED_RECOVERED,
+                    turn_id="turn-4",
+                    turn_status="done",
+                    verdict="recovered",
+                    metric_checked="db_connections_active",
+                    post_fix_value=4.0,
+                    threshold=9.0,
+                    reasoning="Recovered after revert_config CFG-204",
+                ),
+            ]
+
+            with (
+                mock.patch("gateway.services.trueforge_adapter.TrueForgeAdapter.start_incident_turn", new=fake_start_wrong),
+                mock.patch("gateway.services.trueforge_adapter.TrueForgeAdapter.run_replan_turn", new=fake_replan),
+                mock.patch("gateway.services.trueforge_adapter.TrueForgeAdapter.submit_tool_approval", return_value="done"),
+                mock.patch(
+                    "gateway.services.trueforge_adapter.TrueForgeAdapter.execute_approved_fix_via_mcp",
+                    side_effect=[
+                        {"status": "simulated_applied", "operation_id": "op-rp-1"},
+                        {"status": "simulated_applied", "operation_id": "op-rp-2"},
+                    ],
+                ),
+                mock.patch(
+                    "gateway.services.trueforge_adapter.TrueForgeAdapter.run_verification_followup_turn",
+                    side_effect=verify_results,
+                ),
+            ):
+                r_rp = client_rp.post(
+                    "/api/incidents/trigger",
+                    json={"scenario": "db_conn_leak", "auto_replan": True},
+                    headers=headers_rp,
+                )
+                self.assertEqual(r_rp.status_code, 200, r_rp.text)
+                inc_rp = r_rp.json()["id"]
+
+                apprs1 = client_rp.get("/api/approvals").json().get("items") or client_rp.get("/api/approvals").json().get("approvals", [])
+                apr1 = [a for a in apprs1 if a["incident_id"] == inc_rp and a["status"] == "pending"][0]["approval_id"]
+                r_app1 = client_rp.post(
+                    f"/api/approvals/{apr1}/decision",
+                    json={"decision": "approve", "approver": "sec-operator", "reason": "Try H1"},
+                    headers=headers_rp,
+                )
+                self.assertEqual(r_app1.status_code, 200, r_app1.text)
+
+                apprs2 = client_rp.get("/api/approvals").json().get("items") or client_rp.get("/api/approvals").json().get("approvals", [])
+                apr2 = [a for a in apprs2 if a["incident_id"] == inc_rp and a["status"] == "pending"][0]["approval_id"]
+                r_app2 = client_rp.post(
+                    f"/api/approvals/{apr2}/decision",
+                    json={"decision": "approve", "approver": "sec-operator", "reason": "Approve re-plan H2"},
+                    headers=headers_rp,
+                )
+                self.assertEqual(r_app2.status_code, 200, r_app2.text)
+
+                self.assertEqual(ctrl_rp.sessions[inc_rp].status.value, "CLOSED")
+                inc_cost = ctrl_rp.cost_tracker.get_incident_summary(inc_rp)
+                # 4 LLM turns: start (round 1), verify 1 (round 2), replan (round 2), verify 2 (round 2)
+                self.assertEqual(inc_cost["llm_calls"], 4)
+                self.assertAlmostEqual(inc_cost["total_cost_usd"], 0.08, places=6)
 
 
 if __name__ == "__main__":
