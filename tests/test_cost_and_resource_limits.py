@@ -112,15 +112,13 @@ class TestCostAndResourceLimits(unittest.TestCase):
                     tool_call_id=f"tc-{inc_id}",
                     thread_id="main",
                     agent_id="agent-1",
+                    tool_name="apply_fix",
                     incident_id=inc_id,
                     proposal_id=f"PROP-{inc_id}-1",
                     action="rollback_deploy",
                     target="checkout-api",
                     change_id="DEPLOY-087",
-                    risk="low",
-                    description="Rollback DEPLOY-087",
-                    blast_radius="checkout-api",
-                    raw_arguments={},
+                    reason="Rollback DEPLOY-087",
                     executed_tools=["search_logs"],
                     investigation_artifacts={"hypotheses": [{"id": "H1", "label": "bad_deploy", "confidence": 0.9}]},
                 )
@@ -283,6 +281,80 @@ class TestCostAndResourceLimits(unittest.TestCase):
             self.assertEqual(ctrl2.sessions[inc1].status.value, "ESCALATED")
             fixes_path = Path(os.environ["APPLIED_FIXES_PATH"])
             self.assertFalse(fixes_path.exists() and fixes_path.read_text(encoding="utf-8").strip())
+
+    def test_h_budget_exhausted_between_approval_and_verification_ends_applied_unverified(self) -> None:
+        """(F) Budget exhausted after approval but before verification ends applied-but-unverified (ESCALATED, report, slot released)."""
+        with mock.patch.dict(
+            os.environ,
+            {
+                "AEGIS_EXECUTION_MODE": "trueforge",
+                "AEGIS_MAX_CONCURRENT_INCIDENTS": "1",
+                "AEGIS_PER_INCIDENT_BUDGET_USD": "0.05",
+                "AEGIS_MONTHLY_BUDGET_USD": "10.00",
+                "AEGIS_ESTIMATED_TURN_COST_USD": "0.04",
+            },
+        ):
+            app = create_app()
+            ctrl = app.state.controller
+            client = TestClient(app)
+            headers = self._login(client)
+
+            def fake_start(adapter_self, alert_payload, agent_name="incident-orchestrator"):
+                inc_id = alert_payload["incident_id"]
+                return TrueForgePausedProposal(
+                    session_id=f"sess-{inc_id}",
+                    turn_id=f"turn-{inc_id}",
+                    tool_call_id=f"tc-{inc_id}",
+                    thread_id="main",
+                    agent_id="agent-1",
+                    tool_name="apply_fix",
+                    incident_id=inc_id,
+                    proposal_id=f"PROP-{inc_id}-1",
+                    action="rollback_deploy",
+                    target="checkout-api",
+                    change_id="DEPLOY-087",
+                    reason="Rollback DEPLOY-087",
+                    executed_tools=["search_logs"],
+                    investigation_artifacts={"hypotheses": [{"id": "H1", "label": "bad_deploy", "confidence": 0.9}]},
+                )
+
+            with (
+                mock.patch("gateway.services.trueforge_adapter.TrueForgeAdapter.start_incident_turn", new=fake_start),
+                mock.patch("gateway.services.trueforge_adapter.TrueForgeAdapter.submit_tool_approval", return_value="done"),
+                mock.patch(
+                    "gateway.services.trueforge_adapter.TrueForgeAdapter.execute_approved_fix_via_mcp",
+                    return_value={"status": "simulated_applied", "operation_id": "op-tf-245"},
+                ),
+                mock.patch(
+                    "gateway.services.trueforge_adapter.TrueForgeAdapter.run_verification_followup_turn"
+                ) as mock_verify_turn,
+            ):
+                r1 = client.post("/api/incidents/trigger", json={"scenario": "bad_deploy"}, headers=headers)
+                self.assertEqual(r1.status_code, 200, r1.text)
+                inc1 = r1.json()["id"]
+
+                apprs = client.get("/api/approvals").json().get("items") or client.get("/api/approvals").json().get("approvals", [])
+                pending = [a for a in apprs if a["incident_id"] == inc1 and a["status"] == "pending"]
+                self.assertEqual(len(pending), 1)
+                apr_id = pending[0]["approval_id"]
+
+                # Second turn (verification) needs 0.04 more -> 0.04 + 0.04 > 0.05 per-incident cap
+                r_app = client.post(
+                    f"/api/approvals/{apr_id}/decision",
+                    json={"decision": "approve", "approver": "sec-operator", "reason": "Verified"},
+                    headers=headers,
+                )
+                self.assertEqual(r_app.status_code, 200, r_app.text)
+
+                mock_verify_turn.assert_not_called()
+                det = client.get(f"/api/incidents/{inc1}").json()
+                self.assertNotIn(det.get("status"), ("resolved", "closed"))
+                self.assertEqual(ctrl.sessions[inc1].status.value, "ESCALATED")
+                self.assertTrue(ctrl.reconciliation_required.get(inc1))
+                self.assertIn("recovery unverified", (ctrl.sessions[inc1].verification_result.details or ""))
+                self.assertTrue((ctrl.sessions[inc1].report_text or "").strip())
+                with ctrl._lock:
+                    self.assertEqual(ctrl._active_incident_count_locked(), 0)
 
 
 if __name__ == "__main__":
