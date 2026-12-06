@@ -13,9 +13,14 @@ from pathlib import Path
 from unittest import mock
 
 from types import SimpleNamespace
+import apply_fix_server
+from evidence_mcp_server import query_metrics
+from incident_intel_server import record_incident_resolution, validate_proposal, verify_fix
 from mcp_client import MCPClientConfig, MCPClientManager, MCPConnectionConfig
+from security.key_manager import KeyManagementError
 from security.process_isolation import build_subprocess_env
-from state import ApprovalDecision, HumanApprovalRecord, IncidentState, AlertDetails, issue_approval_token
+from state import AlertDetails, ApprovalDecision, HumanApprovalRecord, IncidentState, issue_approval_token
+from storage.encrypted_records import append_jsonl_record, encryption_at_rest_enabled
 
 
 class TestClosingChecks245_247_248(unittest.TestCase):
@@ -278,6 +283,79 @@ class TestClosingChecks245_247_248(unittest.TestCase):
                     self.assertTrue(rec.get("provenance", {}).get("from_verification"), rec)
             finally:
                 mgr.close()
+
+    def test_c_production_no_encryption_key_fails_closed_and_encrypted_flow_with_rust_flag(self) -> None:
+        """(C) Production without AEGIS_DATA_ENCRYPTION_KEY fails closed; encrypted verify/query/record works with & without Rust flag."""
+        ledger = self.tmp_dir / "prod_no_key.jsonl"
+        with mock.patch.dict(os.environ, {"PRODUCTION_MODE": "1"}, clear=False):
+            os.environ.pop("AEGIS_DATA_ENCRYPTION_KEY", None)
+            os.environ.pop("AEGIS_ENCRYPT_AT_REST", None)
+            self.assertTrue(encryption_at_rest_enabled())
+            with self.assertRaises(KeyManagementError):
+                append_jsonl_record(ledger, {"operation_id": "op-fail"}, aad="applied_fixes")
+            self.assertFalse(ledger.exists())
+
+        key_b64 = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii")
+        for idx, rust_flag in enumerate(("0", "1"), start=1):
+            sub_dir = self.tmp_dir / f"enc_rust_{rust_flag}"
+            sub_dir.mkdir(parents=True, exist_ok=True)
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "AEGIS_ENCRYPT_AT_REST": "1",
+                    "AEGIS_DATA_ENCRYPTION_KEY": key_b64,
+                    "AEGIS_USE_RUST_LEDGER_INDEX": rust_flag,
+                    "APPLIED_FIXES_PATH": str(sub_dir / "applied_fixes.jsonl"),
+                    "VALIDATIONS_PATH": str(sub_dir / "validations.jsonl"),
+                    "APPROVAL_STORE_PATH": str(sub_dir / "approvals.db"),
+                    "MEMORY_STORE_PATH": str(sub_dir / "memory.json"),
+                    "APPROVAL_SIGNING_SECRET": "closing-c-signing-secret",
+                    "ENFORCE_VALIDATION": "1",
+                    "ENFORCE_APPROVAL": "1",
+                    "PRODUCTION_MODE": "0",
+                },
+                clear=False,
+            ):
+                prop_id = f"PROP-ENC-{idx}"
+                val = validate_proposal("bad_deploy", "rollback_deploy", "checkout-api", "DEPLOY-087", proposal_id=prop_id)
+                self.assertEqual(val.get("status"), "passed", val)
+                tok = issue_approval_token(
+                    "bad_deploy",
+                    prop_id,
+                    "rollback_deploy",
+                    "checkout-api",
+                    "DEPLOY-087",
+                    approver="closing-operator",
+                    approval_id=f"APR-ENC-{idx}",
+                )
+                app_res = apply_fix_server.apply_fix(
+                    action="rollback_deploy",
+                    target="checkout-api",
+                    change_id="DEPLOY-087",
+                    incident_id="bad_deploy",
+                    proposal_id=prop_id,
+                    approval_token=tok,
+                )
+                self.assertEqual(app_res.get("status"), "simulated_applied", app_res)
+                op_id = app_res["operation_id"]
+
+                vf = verify_fix(incident_id="bad_deploy", operation_id=op_id)
+                self.assertEqual(vf.get("verdict"), "recovered", vf)
+
+                qm = query_metrics(incident_id="bad_deploy", service="checkout-api", post_fix=True)
+                self.assertTrue(qm.get("success"), qm)
+                self.assertEqual(qm.get("verdict"), "recovered", qm)
+                self.assertIn("DEPLOY-087", qm.get("service_state", {}).get("rolled_back_deploys", []), qm)
+
+                rec = record_incident_resolution(
+                    incident_id="bad_deploy",
+                    service="checkout-api",
+                    top_cause="Bad code deploy DEPLOY-087",
+                    fix_applied="rollback_deploy",
+                    operation_id=op_id,
+                    proposal_id=prop_id,
+                )
+                self.assertTrue(rec.get("saved"), rec)
 
 
 if __name__ == "__main__":

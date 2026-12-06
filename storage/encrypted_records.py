@@ -63,17 +63,14 @@ def _cross_process_jsonl_lock(target: Path, timeout_s: float = 10.0) -> Iterator
 
 
 def encryption_at_rest_enabled() -> bool:
-    """Return True when AEGIS_ENCRYPT_AT_REST=1, or in production when AEGIS_DATA_ENCRYPTION_KEY is set."""
-    raw = os.environ.get("AEGIS_ENCRYPT_AT_REST", "").strip()
-    if raw == "1":
-        return True
-    if raw == "0":
-        return False
+    """Enable AES-256-GCM at-rest encryption unconditionally in production; opt-in in dev."""
     is_prod = (
         os.environ.get("PRODUCTION_MODE", "").strip() == "1"
         or os.environ.get("AEGIS_ENV", "").strip().lower() == "production"
     )
-    return is_prod and bool(os.environ.get("AEGIS_DATA_ENCRYPTION_KEY", "").strip())
+    if is_prod:
+        return True
+    return os.environ.get("AEGIS_ENCRYPT_AT_REST", "0").strip() == "1"
 
 
 def is_encrypted_envelope(obj: Any) -> bool:
