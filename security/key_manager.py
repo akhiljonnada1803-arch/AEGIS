@@ -7,7 +7,7 @@ import hashlib
 import hmac
 import os
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Protocol
+from typing import Dict, List, Mapping, Optional, Protocol
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -136,3 +136,40 @@ class KeyManager:
             return AESGCM(kek).decrypt(nonce, ct, target_id.encode("utf-8"))
         except Exception as exc:
             raise KeyManagementError(f"Failed to unwrap DEK for '{target_id}': {exc}") from exc
+
+
+def validate_production_encryption_preflight(env: Optional[Mapping[str, str]] = None) -> None:
+    """Fail-closed startup preflight for production or explicit encryption-at-rest mode.
+
+    Requires AEGIS_DATA_ENCRYPTION_KEY to be a valid 32-byte base64-encoded key,
+    rejects placeholders and key reuse with APPROVAL_SIGNING_SECRET, and never
+    logs or exposes key material.
+    """
+    e = os.environ if env is None else env
+    is_prod = (
+        str(e.get("PRODUCTION_MODE", "")).strip() == "1"
+        or str(e.get("AEGIS_ENV", "")).strip().lower() == "production"
+    )
+    enc_on = str(e.get("AEGIS_ENCRYPT_AT_REST", "")).strip() == "1"
+    if not (is_prod or enc_on):
+        return
+
+    raw = str(e.get("AEGIS_DATA_ENCRYPTION_KEY", "")).strip()
+    if not raw or raw.startswith("replace_with_") or raw.startswith("your_") or raw.endswith("_here"):
+        raise KeyManagementError(
+            "AEGIS_DATA_ENCRYPTION_KEY is missing or set to a placeholder; refusing startup in production/encrypted mode."
+        )
+    try:
+        decoded = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
+    except Exception as exc:
+        raise KeyManagementError(
+            "AEGIS_DATA_ENCRYPTION_KEY is not valid base64; refusing startup in production/encrypted mode."
+        ) from exc
+    if len(decoded) != 32:
+        raise KeyManagementError(
+            f"AEGIS_DATA_ENCRYPTION_KEY must decode to 32 bytes (256-bit AES key), got {len(decoded)} bytes."
+        )
+
+    signing = str(e.get("APPROVAL_SIGNING_SECRET", "")).strip()
+    if signing and hmac.compare_digest(raw.encode("utf-8"), signing.encode("utf-8")):
+        raise KeyManagementError("AEGIS_DATA_ENCRYPTION_KEY must not match APPROVAL_SIGNING_SECRET.")

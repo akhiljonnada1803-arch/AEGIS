@@ -3260,6 +3260,12 @@ class GatewayController:
 
 
 def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
+    if (
+        os.environ.get("PRODUCTION_MODE", "").strip() == "1"
+        or os.environ.get("AEGIS_ENCRYPT_AT_REST", "").strip() == "1"
+    ):
+        from security.key_manager import validate_production_encryption_preflight
+        validate_production_encryption_preflight()
     if os.environ.get("AEGIS_ENV", "development").strip().lower() == "production":
         validate_transport_config(
             url=os.environ.get("AEGIS_PUBLIC_URL", "http://127.0.0.1:8088"),

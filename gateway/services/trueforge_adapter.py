@@ -223,6 +223,7 @@ class TrueForgeAdapter:
                     "complete remaining investigation/ranking/validate_proposal checks, and pause at apply_fix."
                 ),
                 max_rl_retries=18,
+                require_approval_pause=True,
             )
 
             if status == "error":
@@ -277,6 +278,29 @@ class TrueForgeAdapter:
             )
             raise
 
+    @classmethod
+    def _latest_validate_proposal_status(cls, events: List[Dict[str, Any]]) -> Optional[str]:
+        """Return 'passed' or 'failed' from the latest validate_proposal tool.response, if any."""
+        call_map: Dict[str, str] = {}
+        for ev in events:
+            for tc in ev.get("tool_calls") or ev.get("toolCalls") or []:
+                tc_id = str(tc.get("id") or tc.get("tool_call_id") or "")
+                fn = cls._resolve_tool_call_name(tc)
+                if tc_id and fn:
+                    call_map[tc_id] = fn
+        latest: Optional[str] = None
+        for ev in events:
+            if ev.get("type") != "tool.response":
+                continue
+            tc_id = str(ev.get("tool_call_id") or "")
+            t_name = cls._normalize_tool_name(ev.get("tool_name") or call_map.get(tc_id) or "")
+            if t_name != "validate_proposal":
+                continue
+            parsed = cls._unwrap_tool_response_json(ev.get("content"))
+            if isinstance(parsed, dict) and parsed.get("status"):
+                latest = str(parsed.get("status")).strip().lower()
+        return latest
+
     def _poll_with_rate_limit_resume(
         self,
         session_id: str,
@@ -285,8 +309,10 @@ class TrueForgeAdapter:
         incident_id: str,
         resume_prompt: str,
         max_rl_retries: int = 18,
+        require_approval_pause: bool = False,
+        max_progression_resumes: int = 2,
     ) -> tuple[str, str, Dict[str, Any], List[Dict[str, Any]], List[str]]:
-        """Poll a TrueForge turn and resume cleanly on provider HTTP 429 rate limits (never retrying past apply_fix)."""
+        """Poll a TrueForge turn, resuming on HTTP 429 and enforcing mandatory workflow progression."""
         status = self._poll_turn_until_settled(session_id, turn_id)
         turn_state = self._request("GET", f"/api/v1/sessions/{session_id}/turns/{turn_id}").get("data", {}).get("state", {})
         events = self.list_turn_events(session_id, turn_id)
@@ -294,28 +320,69 @@ class TrueForgeAdapter:
         accumulated_tools = list(self._extract_tool_names(events))
 
         rl_attempt = 0
-        while status == "error" and rl_attempt < max_rl_retries:
-            err_msg = str(turn_state.get("message", ""))
-            if not self._is_rate_limit_error(err_msg) or self._is_daily_quota_error(err_msg):
-                break
+        prog_attempt = 0
+        while True:
             if any(self._normalize_tool_name(t) == "apply_fix" for t in accumulated_tools):
                 break
-            retry_after_s = self._extract_retry_after_seconds(err_msg, default_s=0.0)
-            exp_s = min(5.0 * (2 ** rl_attempt), 55.0)
-            base_wait = max(retry_after_s + 1.0, exp_s * 0.5) if retry_after_s > 0.0 else exp_s
-            wait_s = round(min(max(base_wait + random.uniform(0.5, 2.5), 2.0), 64.0), 2)
-            if (time.monotonic() - t0) + wait_s + 5.0 >= self.timeout_s:
+
+            val_status = self._latest_validate_proposal_status(accumulated_events)
+            if val_status == "failed":
+                raise TrueForgeAdapterError(
+                    f"Proposal validation failed on incident {incident_id or 'unknown'}; refusing to proceed to apply_fix."
+                )
+
+            if status == "error":
+                if rl_attempt >= max_rl_retries:
+                    break
+                err_msg = str(turn_state.get("message", ""))
+                if not self._is_rate_limit_error(err_msg) or self._is_daily_quota_error(err_msg):
+                    break
+                retry_after_s = self._extract_retry_after_seconds(err_msg, default_s=0.0)
+                exp_s = min(5.0 * (2 ** rl_attempt), 55.0)
+                base_wait = max(retry_after_s + 1.0, exp_s * 0.5) if retry_after_s > 0.0 else exp_s
+                wait_s = round(min(max(base_wait + random.uniform(0.5, 2.5), 2.0), 64.0), 2)
+                if (time.monotonic() - t0) + wait_s + 5.0 >= self.timeout_s:
+                    break
+                rl_attempt += 1
+                log_event(_tf_logger, logging.WARNING, "trueforge.turn.rate_limit_backoff", incident_id=incident_id, attempt=rl_attempt, wait_s=wait_s)
+                time.sleep(wait_s)
+                next_prompt = resume_prompt
+            elif status == "done" and require_approval_pause:
+                if prog_attempt >= max_progression_resumes:
+                    break
+                if (time.monotonic() - t0) + 5.0 >= self.timeout_s:
+                    break
+                prog_attempt += 1
+                if val_status == "passed":
+                    next_prompt = (
+                        "validate_proposal already passed. Do NOT re-run validate_proposal or earlier tools. "
+                        "Immediately call apply_fix(incident_id, proposal_id, action, target, change_id, reason) "
+                        "using the exact validated IDs to pause for human approval."
+                    )
+                else:
+                    next_prompt = (
+                        "Mandatory workflow incomplete: do NOT repeat already-executed evidence or ranking tools. "
+                        "Call validate_proposal(incident_id, proposal_id, action, target, change_id) for the leading root cause, "
+                        "and once status='passed', immediately call apply_fix(...) to pause for human approval."
+                    )
+                log_event(
+                    _tf_logger,
+                    logging.INFO,
+                    "trueforge.turn.progression_resume",
+                    incident_id=incident_id,
+                    attempt=prog_attempt,
+                    validation_status=val_status or "pending",
+                )
+            else:
                 break
-            rl_attempt += 1
-            log_event(_tf_logger, logging.WARNING, "trueforge.turn.rate_limit_backoff", incident_id=incident_id, attempt=rl_attempt, wait_s=wait_s)
-            time.sleep(wait_s)
+
             retry_turn = self._request(
                 "POST",
                 f"/api/v1/sessions/{session_id}/turns",
                 {
                     "stream": False,
                     "previous_turn_id": "auto",
-                    "input": [{"type": "user.message", "content": resume_prompt}],
+                    "input": [{"type": "user.message", "content": next_prompt}],
                 },
             )
             turn_id = str(retry_turn.get("data", {}).get("id", ""))
