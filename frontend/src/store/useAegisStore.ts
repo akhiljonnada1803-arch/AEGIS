@@ -1,13 +1,18 @@
 import { create } from "zustand";
 import type {
   ApprovalRecord,
+  AuditVerifyResponse,
   ConnectionState,
   CostSummaryResponse,
   HealthResponse,
   IncidentDetail,
   IncidentSummary,
+  IncidentTimelineEntry,
+  IncidentTimelineResponse,
   MemoryEpisode,
   NavSection,
+  OperationalMetricsResponse,
+  ReconcileIncidentResponse,
   SecurityStatusResponse,
   StreamEventEntry,
   TopologyResponse,
@@ -15,6 +20,8 @@ import type {
 
 const MAX_EVENTS = 500;
 const DEFAULT_STALE_MS = 15000;
+const DEFAULT_TIMEOUT_MS = 10000;
+const RECONCILE_TIMEOUT_MS = 25000;
 
 interface AegisStore {
   authStatus: "loading" | "authenticated" | "unauthenticated";
@@ -36,6 +43,21 @@ interface AegisStore {
   ledgerRecords: Record<string, unknown>[];
   costSummary: CostSummaryResponse | null;
   securityStatus: SecurityStatusResponse | null;
+  metrics: OperationalMetricsResponse | null;
+  isLoadingMetrics: boolean;
+  metricsError: string | null;
+  auditVerification: AuditVerifyResponse | null;
+  isVerifyingAudit: boolean;
+  auditError: string | null;
+  lastAuditVerifiedAt: string | null;
+  incidentTimeline: IncidentTimelineEntry[];
+  isLoadingTimeline: boolean;
+  timelineError: string | null;
+  timelineHasMore: boolean;
+  timelineCursor: string | null;
+  isReconcilingIncidentId: string | null;
+  reconcileResult: ReconcileIncidentResponse | null;
+  reconcileError: string | null;
   isLoadingSnapshot: boolean;
   snapshotError: string | null;
   selectedNodeId: string | null;
@@ -51,15 +73,20 @@ interface AegisStore {
   setSelectedNodeId: (nodeId: string | null) => void;
   setStaleThresholdMs: (ms: number) => void;
   clearActionError: () => void;
+  clearReconcileState: () => void;
 
   fetchSnapshot: () => Promise<void>;
+  fetchMetrics: () => Promise<void>;
+  verifyAuditChain: () => Promise<void>;
+  fetchIncidentTimeline: (incidentId: string, cursor?: string) => Promise<void>;
   selectIncident: (incidentId: string) => Promise<void>;
   triggerIncident: (scenario: string) => Promise<void>;
+  reconcileIncident: (incidentId: string) => Promise<ReconcileIncidentResponse | null>;
   submitApprovalDecision: (
     approvalId: string,
     decision: "approve" | "reject",
     reason: string
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   connectSSE: () => void;
   disconnectSSE: () => void;
   checkStaleness: () => void;
@@ -70,11 +97,83 @@ let reconnectTimer: number | null = null;
 let rafHandle: number | null = null;
 let pendingEventBatch: StreamEventEntry[] = [];
 const seenEventIds = new Set<number>();
+let incidentSelectSeq = 0;
+let activeIncidentAbort: AbortController | null = null;
+
+function generateRequestId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `aegis-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 function csrfHeaders(headers: Record<string, string> = {}): Record<string, string> {
   const match = document.cookie.match(/(?:^|; )aegis_csrf=([^;]+)/);
   const token = match ? decodeURIComponent(match[1]) : "";
   return token ? { ...headers, "X-CSRF-Token": token } : headers;
+}
+
+interface AegisFetchOptions extends RequestInit {
+  timeoutMs?: number;
+}
+
+async function aegisFetch(url: string, options: AegisFetchOptions = {}): Promise<Response> {
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, signal: externalSignal, headers: rawHeaders, ...rest } = options;
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onExternalAbort = () => controller.abort(externalSignal?.reason);
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  const mergedHeaders = new Headers(rawHeaders);
+  if (!mergedHeaders.has("X-Request-ID")) {
+    mergedHeaders.set("X-Request-ID", generateRequestId());
+  }
+
+  try {
+    return await fetch(url, {
+      ...rest,
+      credentials: "same-origin",
+      headers: mergedHeaders,
+      signal: controller.signal,
+    });
+  } catch (err: unknown) {
+    if (timedOut) {
+      throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s`);
+    }
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new Error("Request cancelled");
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
+  }
+}
+
+async function extractErrorDetail(res: Response, fallback: string): Promise<string> {
+  if (res.status === 401) {
+    return "Authentication required (401). Please sign in again.";
+  }
+  if (res.status === 403) {
+    const body = await res.json().catch(() => ({}));
+    return body.detail || "Forbidden (403): Invalid CSRF token or insufficient permissions.";
+  }
+  const body = await res.json().catch(() => ({}));
+  return body.detail || body.error || `${fallback} (HTTP ${res.status})`;
 }
 
 export const useAegisStore = create<AegisStore>((set, get) => ({
@@ -83,7 +182,7 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
   authError: null,
   checkAuth: async () => {
     try {
-      const res = await fetch("/api/auth/me", { credentials: "same-origin" });
+      const res = await aegisFetch("/api/auth/me");
       if (!res.ok) {
         set({ authStatus: "unauthenticated", operator: null });
         return;
@@ -97,9 +196,8 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
   login: async (username, password) => {
     set({ authError: null });
     try {
-      const res = await fetch("/api/auth/login", {
+      const res = await aegisFetch("/api/auth/login", {
         method: "POST",
-        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username, password }),
       });
@@ -113,13 +211,16 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
   },
   logout: async () => {
     try {
-      await fetch("/api/auth/logout", {
+      await aegisFetch("/api/auth/logout", {
         method: "POST",
-        credentials: "same-origin",
         headers: csrfHeaders(),
       });
     } finally {
       get().disconnectSSE();
+      if (activeIncidentAbort) {
+        activeIncidentAbort.abort();
+        activeIncidentAbort = null;
+      }
       set({
         authStatus: "unauthenticated",
         operator: null,
@@ -127,12 +228,25 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
         health: null,
         topology: null,
         incidents: [],
+        selectedIncidentId: null,
+        selectedIncidentDetail: null,
         approvals: [],
         events: [],
         memoryEpisodes: [],
         ledgerRecords: [],
         costSummary: null,
         securityStatus: null,
+        metrics: null,
+        metricsError: null,
+        auditVerification: null,
+        auditError: null,
+        lastAuditVerifiedAt: null,
+        incidentTimeline: [],
+        timelineError: null,
+        timelineHasMore: false,
+        timelineCursor: null,
+        reconcileResult: null,
+        reconcileError: null,
       });
     }
   },
@@ -155,6 +269,21 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
   ledgerRecords: [],
   costSummary: null,
   securityStatus: null,
+  metrics: null,
+  isLoadingMetrics: false,
+  metricsError: null,
+  auditVerification: null,
+  isVerifyingAudit: false,
+  auditError: null,
+  lastAuditVerifiedAt: null,
+  incidentTimeline: [],
+  isLoadingTimeline: false,
+  timelineError: null,
+  timelineHasMore: false,
+  timelineCursor: null,
+  isReconcilingIncidentId: null,
+  reconcileResult: null,
+  reconcileError: null,
   isLoadingSnapshot: false,
   snapshotError: null,
   selectedNodeId: null,
@@ -171,23 +300,31 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
   setStaleThresholdMs: (ms) =>
     set((s) => ({ connection: { ...s.connection, staleThresholdMs: Math.max(3000, ms) } })),
   clearActionError: () => set({ actionError: null }),
+  clearReconcileState: () => set({ reconcileResult: null, reconcileError: null }),
 
   fetchSnapshot: async () => {
     set({ isLoadingSnapshot: true, snapshotError: null });
     try {
-      const [hRes, tRes, iRes, aRes, mRes, lRes, cRes, sRes] = await Promise.all([
-        fetch("/api/health"),
-        fetch("/api/topology"),
-        fetch("/api/incidents"),
-        fetch("/api/approvals"),
-        fetch("/api/memory"),
-        fetch("/api/ledger"),
-        fetch("/api/cost/summary"),
-        fetch("/api/security/status"),
+      const [hRes, tRes, iRes, aRes, mRes, lRes, cRes, sRes, metRes] = await Promise.all([
+        aegisFetch("/api/health"),
+        aegisFetch("/api/topology"),
+        aegisFetch("/api/incidents"),
+        aegisFetch("/api/approvals"),
+        aegisFetch("/api/memory"),
+        aegisFetch("/api/ledger"),
+        aegisFetch("/api/cost/summary"),
+        aegisFetch("/api/security/status"),
+        aegisFetch("/api/metrics").catch(() => null),
       ]);
 
+      if ([hRes, tRes, iRes, aRes].some((r) => r.status === 401)) {
+        set({ authStatus: "unauthenticated", operator: null, isLoadingSnapshot: false });
+        return;
+      }
+
       if (!hRes.ok || !tRes.ok || !iRes.ok || !aRes.ok) {
-        throw new Error("Gateway returned non-OK status");
+        const failed = [hRes, tRes, iRes, aRes].find((r) => !r.ok)!;
+        throw new Error(await extractErrorDetail(failed, "Gateway returned non-OK status"));
       }
 
       const [health, topology, incData, aprData, memData, ledData, costSummary, securityStatus] = await Promise.all([
@@ -201,6 +338,16 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
         sRes.ok ? (sRes.json() as Promise<SecurityStatusResponse>) : Promise.resolve(null),
       ]);
 
+      let metrics: OperationalMetricsResponse | null = null;
+      let metricsError: string | null = null;
+      if (metRes && metRes.ok) {
+        metrics = (await metRes.json()) as OperationalMetricsResponse;
+      } else if (metRes) {
+        metricsError = await extractErrorDetail(metRes, "Failed to load operational metrics");
+      } else {
+        metricsError = "Operational metrics unavailable";
+      }
+
       const nowIso = new Date().toISOString();
       const items = incData.items || [];
       const curSelected = get().selectedIncidentId;
@@ -210,40 +357,71 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
         items[0] ||
         null;
 
+      const snapSeq = incidentSelectSeq;
       let detail: IncidentDetail | null = get().selectedIncidentDetail;
+      let timelineItems: IncidentTimelineEntry[] = get().incidentTimeline;
+      let timelineError: string | null = null;
+      let timelineHasMore = false;
+      let timelineCursor: string | null = null;
+
       if (activeItem) {
-        const dRes = await fetch(`/api/incidents/${encodeURIComponent(activeItem.id)}`);
+        const [dRes, tlRes] = await Promise.all([
+          aegisFetch(`/api/incidents/${encodeURIComponent(activeItem.id)}`),
+          aegisFetch(`/api/incidents/${encodeURIComponent(activeItem.id)}/timeline`).catch(() => null),
+        ]);
         if (dRes.ok) {
           detail = (await dRes.json()) as IncidentDetail;
         }
+        if (tlRes && tlRes.ok) {
+          const tlData = (await tlRes.json()) as IncidentTimelineResponse;
+          timelineItems = [...(tlData.items || [])].sort((a, b) => a.seq - b.seq);
+          timelineHasMore = Boolean(tlData.has_more);
+          timelineCursor = tlData.next_cursor ?? null;
+        } else if (tlRes && tlRes.status !== 404) {
+          timelineError = await extractErrorDetail(tlRes, "Failed to load incident timeline");
+        }
       } else {
         detail = null;
+        timelineItems = [];
       }
 
-      set((s) => ({
-        backendReachable: true,
-        health,
-        topology,
-        incidents: items,
-        selectedIncidentId: activeItem ? activeItem.id : null,
-        selectedIncidentDetail: detail,
-        approvals: aprData.items || [],
-        memoryEpisodes: memData.episodes || [],
-        ledgerRecords: ledData.records || [],
-        costSummary,
-        securityStatus,
-        isLoadingSnapshot: false,
-        snapshotError: null,
-        connection: {
-          ...s.connection,
-          lastSnapshotAt: nowIso,
-          status: activeEventSource && activeEventSource.readyState === EventSource.OPEN ? s.connection.status : "connecting",
-        },
-      }));
+      set((s) => {
+        const canApplySelected = incidentSelectSeq === snapSeq;
+        return {
+          backendReachable: true,
+          health,
+          topology,
+          incidents: items,
+          ...(canApplySelected
+            ? {
+                selectedIncidentId: activeItem ? activeItem.id : null,
+                selectedIncidentDetail: detail,
+                incidentTimeline: timelineItems,
+                timelineError,
+                timelineHasMore,
+                timelineCursor,
+              }
+            : {}),
+          approvals: aprData.items || [],
+          memoryEpisodes: memData.episodes || [],
+          ledgerRecords: ledData.records || [],
+          costSummary,
+          securityStatus,
+          metrics,
+          metricsError,
+          isLoadingSnapshot: false,
+          snapshotError: null,
+          connection: {
+            ...s.connection,
+            lastSnapshotAt: nowIso,
+            status: activeEventSource && activeEventSource.readyState === EventSource.OPEN ? s.connection.status : "connecting",
+          },
+        };
+      });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Gateway unreachable";
       if (msg.includes("401") || msg.includes("non-OK status")) {
-        const authRes = await fetch("/api/auth/me").catch(() => null);
+        const authRes = await aegisFetch("/api/auth/me").catch(() => null);
         if (authRes && authRes.status === 401) {
           set({ authStatus: "unauthenticated", operator: null });
         }
@@ -261,31 +439,202 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
     }
   },
 
-  selectIncident: async (incidentId) => {
-    set({ selectedIncidentId: incidentId });
+  fetchMetrics: async () => {
+    set({ isLoadingMetrics: true, metricsError: null });
     try {
-      const res = await fetch(`/api/incidents/${encodeURIComponent(incidentId)}`);
-      if (res.ok) {
-        const detail = (await res.json()) as IncidentDetail;
-        set({ selectedIncidentDetail: detail });
+      const res = await aegisFetch("/api/metrics");
+      if (res.status === 401) {
+        set({ authStatus: "unauthenticated", operator: null, isLoadingMetrics: false });
+        return;
       }
-    } catch {
-      // handled by connection state
+      if (!res.ok) {
+        throw new Error(await extractErrorDetail(res, "Failed to load metrics"));
+      }
+      const metrics = (await res.json()) as OperationalMetricsResponse;
+      set({ metrics, isLoadingMetrics: false, metricsError: null });
+    } catch (e: unknown) {
+      set({
+        metrics: null,
+        isLoadingMetrics: false,
+        metricsError: e instanceof Error ? e.message : "Failed to load metrics",
+      });
+    }
+  },
+
+  verifyAuditChain: async () => {
+    if (get().isVerifyingAudit) return;
+    set({ isVerifyingAudit: true, auditError: null });
+    try {
+      const res = await aegisFetch("/api/audit/verify");
+      if (res.status === 401) {
+        set({
+          authStatus: "unauthenticated",
+          operator: null,
+          isVerifyingAudit: false,
+          auditVerification: null,
+        });
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(await extractErrorDetail(res, "Audit verification failed"));
+      }
+      const data = (await res.json()) as AuditVerifyResponse;
+      const verifiedAt = new Date().toISOString();
+      if (!data.valid) {
+        set({
+          auditVerification: { ...data, valid: false },
+          isVerifyingAudit: false,
+          auditError: data.error || "Audit chain integrity verification failed.",
+          lastAuditVerifiedAt: verifiedAt,
+        });
+        return;
+      }
+      set({
+        auditVerification: data,
+        isVerifyingAudit: false,
+        auditError: null,
+        lastAuditVerifiedAt: verifiedAt,
+      });
+    } catch (e: unknown) {
+      set({
+        auditVerification: null,
+        isVerifyingAudit: false,
+        auditError: e instanceof Error ? e.message : "Audit verification request failed",
+      });
+    }
+  },
+
+  fetchIncidentTimeline: async (incidentId, cursor) => {
+    set({ isLoadingTimeline: true, timelineError: null });
+    try {
+      const qs = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
+      const res = await aegisFetch(`/api/incidents/${encodeURIComponent(incidentId)}/timeline${qs}`);
+      if (res.status === 401) {
+        set({ authStatus: "unauthenticated", operator: null, isLoadingTimeline: false });
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(await extractErrorDetail(res, "Failed to load incident timeline"));
+      }
+      const data = (await res.json()) as IncidentTimelineResponse;
+      if (get().selectedIncidentId !== incidentId) {
+        set({ isLoadingTimeline: false });
+        return;
+      }
+      const incoming = [...(data.items || [])].sort((a, b) => a.seq - b.seq);
+      set((s) => {
+        if (!cursor) {
+          return {
+            incidentTimeline: incoming,
+            isLoadingTimeline: false,
+            timelineError: null,
+            timelineHasMore: Boolean(data.has_more),
+            timelineCursor: data.next_cursor ?? null,
+          };
+        }
+        const byId = new Map<string, IncidentTimelineEntry>();
+        for (const item of s.incidentTimeline) byId.set(item.event_id, item);
+        for (const item of incoming) byId.set(item.event_id, item);
+        const merged = Array.from(byId.values()).sort((a, b) => a.seq - b.seq);
+        return {
+          incidentTimeline: merged,
+          isLoadingTimeline: false,
+          timelineError: null,
+          timelineHasMore: Boolean(data.has_more),
+          timelineCursor: data.next_cursor ?? null,
+        };
+      });
+    } catch (e: unknown) {
+      set({
+        isLoadingTimeline: false,
+        timelineError: e instanceof Error ? e.message : "Failed to load incident timeline",
+      });
+    }
+  },
+
+  selectIncident: async (incidentId) => {
+    const reqSeq = ++incidentSelectSeq;
+    if (activeIncidentAbort) {
+      activeIncidentAbort.abort();
+    }
+    const controller = new AbortController();
+    activeIncidentAbort = controller;
+
+    set({
+      selectedIncidentId: incidentId,
+      isLoadingTimeline: true,
+      timelineError: null,
+      reconcileResult: null,
+      reconcileError: null,
+    });
+
+    try {
+      const [detailRes, timelineRes] = await Promise.all([
+        aegisFetch(`/api/incidents/${encodeURIComponent(incidentId)}`, { signal: controller.signal }),
+        aegisFetch(`/api/incidents/${encodeURIComponent(incidentId)}/timeline`, { signal: controller.signal }).catch(
+          () => null,
+        ),
+      ]);
+
+      if (reqSeq !== incidentSelectSeq || get().selectedIncidentId !== incidentId) {
+        return;
+      }
+
+      if (detailRes.status === 401 || timelineRes?.status === 401) {
+        set({ authStatus: "unauthenticated", operator: null, isLoadingTimeline: false });
+        return;
+      }
+
+      const detail = detailRes.ok ? ((await detailRes.json()) as IncidentDetail) : null;
+
+      let timelineItems: IncidentTimelineEntry[] = [];
+      let timelineError: string | null = null;
+      let timelineHasMore = false;
+      let timelineCursor: string | null = null;
+      if (timelineRes && timelineRes.ok) {
+        const tlData = (await timelineRes.json()) as IncidentTimelineResponse;
+        timelineItems = [...(tlData.items || [])].sort((a, b) => a.seq - b.seq);
+        timelineHasMore = Boolean(tlData.has_more);
+        timelineCursor = tlData.next_cursor ?? null;
+      } else if (timelineRes && timelineRes.status !== 404) {
+        timelineError = await extractErrorDetail(timelineRes, "Failed to load incident timeline");
+      }
+
+      if (reqSeq !== incidentSelectSeq || get().selectedIncidentId !== incidentId) {
+        return;
+      }
+
+      set((s) => ({
+        selectedIncidentDetail: detail ?? s.selectedIncidentDetail,
+        incidentTimeline: timelineItems,
+        isLoadingTimeline: false,
+        timelineError,
+        timelineHasMore,
+        timelineCursor,
+      }));
+    } catch (e: unknown) {
+      if (reqSeq !== incidentSelectSeq) return;
+      const msg = e instanceof Error ? e.message : "Failed to load incident";
+      if (msg !== "Request cancelled") {
+        set({ isLoadingTimeline: false, timelineError: msg });
+      }
     }
   },
 
   triggerIncident: async (scenario) => {
     set({ triggeringScenario: scenario, actionError: null });
     try {
-      const res = await fetch("/api/incidents/trigger", {
+      const res = await aegisFetch("/api/incidents/trigger", {
         method: "POST",
-        credentials: "same-origin",
         headers: csrfHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ scenario }),
       });
+      if (res.status === 401) {
+        set({ authStatus: "unauthenticated", operator: null });
+        return;
+      }
       if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
-        throw new Error(errBody.detail || `Trigger failed (${res.status})`);
+        throw new Error(await extractErrorDetail(res, "Trigger failed"));
       }
       const detail = (await res.json()) as IncidentDetail;
       set({ selectedIncidentId: detail.id, selectedIncidentDetail: detail });
@@ -298,25 +647,69 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
     }
   },
 
+  reconcileIncident: async (incidentId) => {
+    if (get().isReconcilingIncidentId === incidentId) return null;
+    set({ isReconcilingIncidentId: incidentId, reconcileError: null, reconcileResult: null });
+    try {
+      const res = await aegisFetch(`/api/incidents/${encodeURIComponent(incidentId)}/reconcile`, {
+        method: "POST",
+        timeoutMs: RECONCILE_TIMEOUT_MS,
+        headers: csrfHeaders({ "Content-Type": "application/json" }),
+      });
+      if (res.status === 401) {
+        set({
+          authStatus: "unauthenticated",
+          operator: null,
+          isReconcilingIncidentId: null,
+          reconcileError: "Authentication required (401). Please sign in again.",
+        });
+        return null;
+      }
+      if (!res.ok) {
+        throw new Error(await extractErrorDetail(res, "Reconciliation failed"));
+      }
+      const result = (await res.json()) as ReconcileIncidentResponse;
+      set((s) => ({
+        reconcileResult: result,
+        reconcileError: null,
+        selectedIncidentDetail:
+          s.selectedIncidentId === incidentId && result.incident ? result.incident : s.selectedIncidentDetail,
+      }));
+      await Promise.all([get().fetchIncidentTimeline(incidentId), get().fetchSnapshot()]);
+      return result;
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : "Incident reconciliation failed";
+      set({ reconcileError: msg, reconcileResult: null });
+      return null;
+    } finally {
+      set({ isReconcilingIncidentId: null });
+    }
+  },
+
   submitApprovalDecision: async (approvalId, decision, reason) => {
     set({ submittingApprovalId: approvalId, actionError: null });
     try {
-      const res = await fetch(`/api/approvals/${encodeURIComponent(approvalId)}/decision`, {
+      const res = await aegisFetch(`/api/approvals/${encodeURIComponent(approvalId)}/decision`, {
         method: "POST",
-        credentials: "same-origin",
         headers: csrfHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ decision, reason }),
       });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(body.detail || `HTTP ${res.status}: Decision rejected`);
+      if (res.status === 401) {
+        set({ authStatus: "unauthenticated", operator: null });
+        return false;
       }
+      if (!res.ok) {
+        throw new Error(await extractErrorDetail(res, "Decision rejected"));
+      }
+      await res.json().catch(() => ({}));
       // Update strictly from confirmed backend response (never optimistic)
       await get().fetchSnapshot();
+      return true;
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : "Approval submission failed";
       set({ actionError: msg });
       await get().fetchSnapshot();
+      return false;
     } finally {
       set({ submittingApprovalId: null });
     }

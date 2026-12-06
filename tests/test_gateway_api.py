@@ -169,7 +169,7 @@ class TestGatewayAPI(unittest.TestCase):
                 break
             time.sleep(0.25)
         if not pending:
-            self.skipTest("Scenario did not reach human approval within 10 seconds")
+            self.fail("Scenario did not reach human approval within 10 seconds")
 
         approval_id = pending[0]["approval_id"]
         anon = TestClient(self.app)
@@ -199,6 +199,69 @@ class TestGatewayAPI(unittest.TestCase):
             json={"decision": "approve", "reason": "double submit"},
         )
         self.assertEqual(conflict.status_code, 409)
+
+    def test_trigger_demo_scenarios_reach_pending_approval_in_stdio_mode(self):
+        demo_scenarios = (
+            "Apache",
+            "SSH",
+            "bad_deploy",
+            "db_conn_leak",
+            "db_conn_leak_repeat",
+            "memory_leak",
+        )
+        for scenario_name in demo_scenarios:
+            with self.subTest(scenario=scenario_name):
+                trig = self.client.post(
+                    "/api/incidents/trigger",
+                    json={"scenario": scenario_name},
+                    headers=self.csrf_headers,
+                )
+                self.assertEqual(trig.status_code, 200)
+                body = trig.json()
+                incident_id = body.get("id") or body.get("incident_id") or body.get("incident", {}).get("id")
+                self.assertTrue(incident_id)
+                pending = []
+                for _ in range(40):
+                    approvals = self.client.get("/api/approvals").json()["items"]
+                    pending = [a for a in approvals if a["incident_id"] == incident_id and a["status"] == "pending"]
+                    if pending:
+                        break
+                    time.sleep(0.25)
+                self.assertTrue(pending, f"{scenario_name} did not reach pending approval in stdio mode")
+
+    def test_trigger_with_metrics_timeout_falls_back_to_logs_and_lowers_confidence(self):
+        normal_trig = self.client.post(
+            "/api/incidents/trigger",
+            json={"scenario": "bad_deploy"},
+            headers=self.csrf_headers,
+        )
+        self.assertEqual(normal_trig.status_code, 200)
+        normal_id = normal_trig.json().get("id") or normal_trig.json().get("incident_id")
+
+        timeout_trig = self.client.post(
+            "/api/incidents/trigger",
+            json={"scenario": "bad_deploy", "metrics_timeout": True},
+            headers=self.csrf_headers,
+        )
+        self.assertEqual(timeout_trig.status_code, 200)
+        timeout_id = timeout_trig.json().get("id") or timeout_trig.json().get("incident_id")
+
+        for inc_id in (normal_id, timeout_id):
+            pending = []
+            for _ in range(40):
+                approvals = self.client.get("/api/approvals").json()["items"]
+                pending = [a for a in approvals if a["incident_id"] == inc_id and a["status"] == "pending"]
+                if pending:
+                    break
+                time.sleep(0.25)
+            self.assertTrue(pending, f"Incident {inc_id} did not reach pending approval")
+
+        normal_detail = self.client.get(f"/api/incidents/{normal_id}").json()
+        timeout_detail = self.client.get(f"/api/incidents/{timeout_id}").json()
+        normal_conf = float(normal_detail["hypotheses"][0]["confidence"])
+        timeout_conf = float(timeout_detail["hypotheses"][0]["confidence"])
+        self.assertLess(timeout_conf, normal_conf)
+        self.assertIn("timeout", str(timeout_detail).lower())
 
 
 if __name__ == "__main__":

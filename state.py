@@ -23,26 +23,103 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 
+ALLOWED_REMEDIATION_ACTIONS = {"revert_config", "rollback_deploy", "restart_service", "scale_down"}
+ALLOWED_REMEDIATION_TARGETS = {
+    "checkout-api",
+    "registration-api",
+    "notification-service",
+    "apache-service",
+    "ssh-service",
+}
+SERVICE_ALLOWED_ACTIONS: Dict[str, set[str]] = {
+    "apache-service": {"revert_config", "restart_service"},
+    "checkout-api": {"rollback_deploy", "revert_config", "restart_service"},
+    "registration-api": {"revert_config", "restart_service"},
+    "notification-service": {"restart_service", "scale_down"},
+    "ssh-service": {"revert_config", "restart_service"},
+}
+
 _EPHEMERAL_APPROVAL_SECRET = secrets.token_hex(32)
+
+
+def resolve_production_mode(env: Optional[Dict[str, str]] = None) -> Tuple[bool, Optional[str]]:
+    """Authoritative production-mode resolver failing closed on contradictory or invalid flags."""
+    e = env if env is not None else os.environ
+    raw_pm = e.get("PRODUCTION_MODE")
+    raw_ae = e.get("AEGIS_ENV")
+    pm_s = str(raw_pm).strip() if raw_pm is not None else ""
+    ae_s = str(raw_ae).strip().lower() if raw_ae is not None else ""
+    pm_true = pm_s == "1"
+    pm_false = pm_s == "0"
+    ae_prod = ae_s == "production"
+    ae_dev = ae_s in ("development", "dev", "local", "test")
+
+    if (pm_true and ae_dev) or (pm_false and ae_prod):
+        return (
+            True,
+            "Contradictory production configuration: PRODUCTION_MODE and AEGIS_ENV disagree; failing closed.",
+        )
+    if raw_pm is not None and pm_s != "" and pm_s not in ("0", "1"):
+        return (
+            True,
+            f"Invalid PRODUCTION_MODE={pm_s!r}; expected '0' or '1' (failing closed).",
+        )
+    if raw_ae is not None and ae_s != "" and ae_s not in ("production", "development", "dev", "local", "test"):
+        return (
+            True,
+            f"Invalid AEGIS_ENV={ae_s!r}; expected 'production' or 'development' (failing closed).",
+        )
+    return (pm_true or ae_prod), None
+
+
+def is_production_mode(env: Optional[Dict[str, str]] = None) -> bool:
+    """Return True when production mode is active; raise RuntimeError on contradictory flags."""
+    is_prod, err = resolve_production_mode(env)
+    if err:
+        raise RuntimeError(err)
+    return is_prod
 
 
 def get_approval_signing_secret(require_persistent: Optional[bool] = None) -> str:
     """Returns the dedicated HMAC signing secret for approval tokens (never shares ACTIONS_MCP_TOKEN)."""
     secret = os.environ.get("APPROVAL_SIGNING_SECRET", "").strip()
-    is_prod = (
-        require_persistent
-        if require_persistent is not None
-        else (
-            os.environ.get("PRODUCTION_MODE", "").strip() == "1"
-            or os.environ.get("AEGIS_ENV", "").strip().lower() == "production"
-        )
-    )
+    is_prod = require_persistent if require_persistent is not None else is_production_mode()
     if not secret:
         if is_prod:
             raise RuntimeError("APPROVAL_SIGNING_SECRET must be configured in production mode.")
         secret = _EPHEMERAL_APPROVAL_SECRET
         os.environ.setdefault("APPROVAL_SIGNING_SECRET", secret)
     return secret
+
+
+def build_canonical_action_payload(
+    *,
+    action: str,
+    target: str,
+    change_id: str = "",
+    environment: str = "",
+    config_key: str = "",
+    expected_current_value: Any = None,
+    proposed_value: Any = None,
+    rollback_params: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Build a canonical, type-preserving action parameter dictionary for integrity hashing."""
+    return {
+        "action": (action or "").strip().lower(),
+        "target": (target or "").strip(),
+        "change_id": (change_id or "").strip().upper(),
+        "environment": (environment or "").strip().lower(),
+        "config_key": (config_key or "").strip(),
+        "expected_current_value": expected_current_value,
+        "proposed_value": proposed_value,
+        "rollback_params": dict(rollback_params) if isinstance(rollback_params, dict) else {},
+    }
+
+
+def compute_action_payload_hash(payload: Dict[str, Any]) -> str:
+    """Compute a deterministic SHA-256 hex digest of a canonical action payload."""
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def issue_approval_token(
@@ -55,10 +132,11 @@ def issue_approval_token(
     approver: str = "human-operator",
     ttl_seconds: int = 300,
     approval_id: Optional[str] = None,
+    action_payload_hash: str = "",
 ) -> str:
     """Issues a short-lived HMAC-SHA256 signed approval token bound to exact proposal fields."""
     now = time.time()
-    payload = {
+    payload: Dict[str, Any] = {
         "approval_id": approval_id or str(uuid.uuid4()),
         "incident_id": (incident_id or "").strip(),
         "proposal_id": (proposal_id or "").strip(),
@@ -70,6 +148,9 @@ def issue_approval_token(
         "issued_at": now,
         "expires_at": now + ttl_seconds,
     }
+    ap_hash = (action_payload_hash or "").strip()
+    if ap_hash:
+        payload["action_payload_hash"] = ap_hash
     raw_json = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     b64_payload = base64.urlsafe_b64encode(raw_json).decode("ascii").rstrip("=")
     sig = hmac.new(
@@ -87,6 +168,7 @@ def verify_approval_token(
     expected_action: str,
     expected_target: str,
     expected_change_id: str = "",
+    expected_action_payload_hash: str = "",
 ) -> Tuple[bool, Dict[str, Any], str]:
     """Verifies HMAC signature, expiration, decision, and exact proposal binding."""
     tok = (token or "").strip()
@@ -134,6 +216,15 @@ def verify_approval_token(
             return False, payload, (
                 f"Approval enforcement failed: {field_name} mismatch "
                 f"(token='{got}', requested='{want}')."
+            )
+
+    tok_hash = str(payload.get("action_payload_hash") or "").strip()
+    exp_hash = (expected_action_payload_hash or "").strip()
+    if tok_hash or exp_hash:
+        if not tok_hash or not exp_hash or not hmac.compare_digest(tok_hash, exp_hash):
+            return False, payload, (
+                "Approval enforcement failed: action_payload_hash mismatch "
+                "(token payload does not match authorized action parameters)."
             )
 
     return True, payload, ""
@@ -345,6 +436,12 @@ class RemediationProposal:
     rollback_plan: List[str] = field(default_factory=list)
     blast_radius: str = ""
     requires_approval: bool = True
+    environment: str = ""
+    config_key: str = ""
+    expected_current_value: Any = None
+    proposed_value: Any = None
+    rollback_params: Dict[str, Any] = field(default_factory=dict)
+    action_payload_hash: str = ""
 
 
 @dataclass
@@ -442,6 +539,7 @@ class IncidentState:
     discovered_mcp_tools: List[str] = field(default_factory=list)
     selected_mcp_tools: List[str] = field(default_factory=list)
     mcp_execution_history: List[Dict[str, Any]] = field(default_factory=list)
+    report_text: str = ""
 
     def add_timeline_event(self, description: str, actor: str = "orchestrator") -> None:
         now_iso = datetime.now(timezone.utc).isoformat()

@@ -17,7 +17,7 @@ from cost_intelligence import (
     CostTracker,
 )
 from gateway.app import create_app
-from security import EncryptionError, EncryptionManager, KeyManager
+from security import EncryptionError, EncryptionManager, KeyManagementError, KeyManager
 from security.transport_policy import TransportSecurityError
 from storage.encrypted_records import EncryptedRecordStore, append_jsonl_record
 
@@ -37,9 +37,21 @@ def _mp_shared_budget_worker(db_path: str, q: multiprocessing.Queue) -> None:
 
 class TestSlice4AdversarialReview(unittest.TestCase):
     def test_production_gateway_and_bridge_reject_insecure_http(self):
-        with patch.dict(os.environ, {"AEGIS_ENV": "production", "AEGIS_PUBLIC_URL": "http://127.0.0.1:8088"}, clear=False):
-            with self.assertRaises(TransportSecurityError):
-                create_app()
+        test_kek = base64.urlsafe_b64encode(b"slice4-prod-test-kek-32-bytes-01").decode("ascii")
+        with tempfile.TemporaryDirectory() as tmp:
+            prod_env = {
+                "AEGIS_ENV": "production",
+                "PRODUCTION_MODE": "1",
+                "AEGIS_DATA_ENCRYPTION_KEY": test_kek,
+                "APPROVAL_SIGNING_SECRET": "slice4-prod-approval-secret-2026",
+                "AEGIS_PUBLIC_URL": "http://127.0.0.1:8088",
+                "GATEWAY_DB_PATH": str(Path(tmp) / "gw_http.db"),
+                "APPLIED_FIXES_PATH": str(Path(tmp) / "fixes_http.jsonl"),
+                "VALIDATIONS_PATH": str(Path(tmp) / "vals_http.jsonl"),
+            }
+            with patch.dict(os.environ, prod_env, clear=False):
+                with self.assertRaises(TransportSecurityError):
+                    create_app()
 
         with patch.dict(os.environ, {"AEGIS_ENV": "production"}, clear=False):
             with self.assertRaises(TransportSecurityError):
@@ -62,12 +74,18 @@ class TestSlice4AdversarialReview(unittest.TestCase):
                 os.environ,
                 {
                     "AEGIS_ENV": "production",
+                    "PRODUCTION_MODE": "1",
+                    "AEGIS_DATA_ENCRYPTION_KEY": test_kek,
+                    "APPROVAL_SIGNING_SECRET": "slice4-prod-approval-secret-2026",
                     "AEGIS_PUBLIC_URL": "https://aegis.internal:8443",
                     "AEGIS_TLS_CERT_PATH": str(cert),
                     "AEGIS_TLS_KEY_PATH": str(key),
                     "AEGIS_OPERATOR_USERNAME": "slice4-operator",
                     "AEGIS_OPERATOR_PASSWORD": "a-unique-slice4-test-password-2026",
                     "AEGIS_AUTH_DB_PATH": str(Path(tmp) / "auth.sqlite3"),
+                    "GATEWAY_DB_PATH": str(Path(tmp) / "gw_https.db"),
+                    "APPLIED_FIXES_PATH": str(Path(tmp) / "fixes_https.jsonl"),
+                    "VALIDATIONS_PATH": str(Path(tmp) / "vals_https.jsonl"),
                 },
                 clear=False,
             ):
@@ -81,6 +99,18 @@ class TestSlice4AdversarialReview(unittest.TestCase):
                 res = client.get("/api/security/status")
                 self.assertEqual(res.status_code, 200)
                 self.assertTrue(res.json()["tls_enforced"])
+
+    def test_production_gateway_missing_encryption_key_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {
+                "AEGIS_ENV": "production",
+                "AEGIS_PUBLIC_URL": "https://aegis.internal:8443",
+                "GATEWAY_DB_PATH": str(Path(tmp) / "gw_nokey.db"),
+            }
+            with patch.dict(os.environ, env, clear=False):
+                os.environ.pop("AEGIS_DATA_ENCRYPTION_KEY", None)
+                with self.assertRaises(KeyManagementError):
+                    create_app()
 
     def test_multiprocess_shared_budget_store_prevents_overspend(self):
         with tempfile.TemporaryDirectory() as tmp:

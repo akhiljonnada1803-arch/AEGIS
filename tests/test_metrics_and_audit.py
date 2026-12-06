@@ -87,7 +87,7 @@ class TestMetricsAndAuditChain(unittest.TestCase):
         db_path = Path(tmp.name) / "audit.db"
         try:
             store = SQLiteGatewayStore(db_path)
-            self.assertEqual(store.get_schema_version(), 4)
+            self.assertEqual(store.get_schema_version(), SQLiteGatewayStore.LATEST_VERSION)
 
             # Concurrent appends
             barrier = threading.Barrier(4)
@@ -275,25 +275,31 @@ class TestMetricsAndAuditChain(unittest.TestCase):
                 self.assertEqual(c.post("/api/auth/login", json={"username": "audit-op", "password": env["AEGIS_OPERATOR_PASSWORD"]}).status_code, 200)
                 csrf = {"X-CSRF-Token": c.cookies.get("aegis_csrf")}
 
-                paused = TrueForgePausedProposal(
-                    session_id="s-rec",
-                    turn_id="t-rec",
-                    agent_id="ag-rec",
-                    tool_call_id="tc-rec",
-                    thread_id="main",
-                    tool_name="apply_fix",
-                    proposal_id="PROP-IR-001-REC",
-                    incident_id="IR-001",
-                    action="restart_pod",
-                    target="db-pool",
-                    change_id="CHG-REC",
-                    reason="Pool leak",
-                )
-                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", return_value=paused):
-                    self.assertEqual(c.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf).status_code, 200)
+                def _mk_paused(alert_dict):
+                    return TrueForgePausedProposal(
+                        session_id="s-rec",
+                        turn_id="t-rec",
+                        agent_id="ag-rec",
+                        tool_call_id="tc-rec",
+                        thread_id="main",
+                        tool_name="apply_fix",
+                        proposal_id=f"PROP-{alert_dict['incident_id']}-REC",
+                        incident_id=alert_dict["incident_id"],
+                        action="restart_pod",
+                        target="db-pool",
+                        change_id="CHG-REC",
+                        reason="Pool leak",
+                    )
+
+                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", side_effect=_mk_paused):
+                    trig = c.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=csrf)
+                    self.assertEqual(trig.status_code, 200)
+                    run_id = trig.json()["id"]
+                    apr_id = trig.json()["approval"]["approval_id"]
+                    prop_id = trig.json()["proposal"]["proposal_id"]
 
                 with mock.patch.object(app.state.controller, "_load_actions_ledgers", return_value=({}, {}, set(), set())):
-                    rec = c.post("/api/incidents/IR-001/reconcile", headers=csrf)
+                    rec = c.post(f"/api/incidents/{run_id}/reconcile", headers=csrf)
                 self.assertEqual(rec.status_code, 200)
                 self.assertEqual(rec.json()["reconciliation"]["outcome"], "NO_APPLIED_FIX_FOUND")
 
@@ -304,14 +310,14 @@ class TestMetricsAndAuditChain(unittest.TestCase):
                 self.assertTrue(v["valid"])
                 self.assertGreaterEqual(v["count"], 2)
 
-                tl = c.get("/api/incidents/IR-001/timeline").json()
+                tl = c.get(f"/api/incidents/{run_id}/timeline").json()
                 self.assertIn("reconciliation.failed", [e["event_type"] for e in tl["items"]])
 
                 # Verify retrying reconciliation after resolution is idempotent (no duplicate metrics/audit)
                 with mock.patch.object(
                     app.state.controller,
                     "_load_actions_ledgers",
-                    return_value=({"APR-IR-001-PROP-IR-001-REC": {"operation_id": "op-rec-2", "incident_id": "IR-001", "approval_id": "APR-IR-001-PROP-IR-001-REC"}}, {}, set(), set()),
+                    return_value=({apr_id: {"operation_id": "op-rec-2", "incident_id": run_id, "approval_id": apr_id, "proposal_id": prop_id}}, {}, set(), set()),
                 ), mock.patch.object(
                     TrueForgeAdapter,
                     "run_verification_followup_turn",
@@ -324,12 +330,12 @@ class TestMetricsAndAuditChain(unittest.TestCase):
                         reasoning="Recovered",
                     ),
                 ):
-                    r_ok = c.post("/api/incidents/IR-001/reconcile", headers=csrf)
+                    r_ok = c.post(f"/api/incidents/{run_id}/reconcile", headers=csrf)
                     self.assertEqual(r_ok.status_code, 200)
                     count_after_ok = c.get("/api/audit/verify").json()["count"]
                     m_ok = c.get("/api/metrics").json()["counters"]["reconciliations_total"]
 
-                    r_dup = c.post("/api/incidents/IR-001/reconcile", headers=csrf)
+                    r_dup = c.post(f"/api/incidents/{run_id}/reconcile", headers=csrf)
                     self.assertEqual(r_dup.status_code, 200)
                     self.assertTrue(r_dup.json().get("idempotent_replay"))
                     self.assertEqual(c.get("/api/audit/verify").json()["count"], count_after_ok)

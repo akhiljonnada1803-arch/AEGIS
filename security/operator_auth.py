@@ -19,6 +19,8 @@ from urllib.parse import urlparse
 
 from fastapi import HTTPException, Request, Response
 
+from state import resolve_production_mode
+
 SESSION_COOKIE = "aegis_session"
 CSRF_COOKIE = "aegis_csrf"
 SESSION_TTL_SECONDS = 8 * 60 * 60
@@ -47,10 +49,10 @@ class OperatorAuth:
         self.username = (username if username is not None else os.getenv("AEGIS_OPERATOR_USERNAME", "")).strip()
         self.password = password if password is not None else os.getenv("AEGIS_OPERATOR_PASSWORD", "")
         self.db_path = Path(db_path or os.getenv("AEGIS_AUTH_DB_PATH", "data/auth/operator_auth.sqlite3"))
-        self.secure_cookie = (
-            secure_cookie if secure_cookie is not None
-            else os.getenv("AEGIS_ENV", "development").lower() == "production"
-        )
+        is_prod, prod_err = resolve_production_mode()
+        if prod_err:
+            raise RuntimeError(prod_err)
+        self.secure_cookie = secure_cookie if secure_cookie is not None else is_prod
         self.configured = bool(self.username and self.password)
         if self.configured:
             if self.password == "replace_with_a_unique_14_plus_character_password":

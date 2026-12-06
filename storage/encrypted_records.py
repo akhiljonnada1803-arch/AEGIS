@@ -13,6 +13,7 @@ from typing import Any, Dict, Iterator, List, Optional
 
 from security.encryption_manager import EncryptionError, EncryptionManager
 from security.key_manager import KeyManager
+from state import resolve_production_mode
 
 _THREAD_APPEND_LOCK = threading.Lock()
 
@@ -63,6 +64,10 @@ def _cross_process_jsonl_lock(target: Path, timeout_s: float = 10.0) -> Iterator
 
 
 def encryption_at_rest_enabled() -> bool:
+    """Enable AES-256-GCM at-rest encryption unconditionally in production; opt-in in dev."""
+    is_prod, prod_err = resolve_production_mode()
+    if prod_err or is_prod:
+        return True
     return os.environ.get("AEGIS_ENCRYPT_AT_REST", "0").strip() == "1"
 
 

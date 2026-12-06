@@ -75,6 +75,8 @@ class TestIncidentResponseAgent(unittest.TestCase):
         shutil.rmtree(cls.temp_suite_dir, ignore_errors=True)
 
     def setUp(self):
+        if hasattr(self, "temp_fixes_file"):
+            self.temp_fixes_file.with_suffix(".state.json").unlink(missing_ok=True)
         self.test_dir = Path("data/incidents/db_conn_leak")
         with open(self.test_dir / "alert.json", "r", encoding="utf-8") as f:
             data = json.load(f)

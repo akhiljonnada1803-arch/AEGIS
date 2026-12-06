@@ -203,6 +203,7 @@ class TestTrueForgeApprovalBridge(unittest.TestCase):
 
     def test_missing_signing_secret_in_production_mode_fails_closed(self):
         os.environ["PRODUCTION_MODE"] = "1"
+        os.environ["AEGIS_DATA_ENCRYPTION_KEY"] = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
         os.environ.pop("APPROVAL_SIGNING_SECRET", None)
         # Even when ACTIONS_MCP_TOKEN is set, production mode MUST NOT fall back to it
         os.environ["ACTIONS_MCP_TOKEN"] = "bearer-only-token"

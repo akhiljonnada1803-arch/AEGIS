@@ -64,10 +64,61 @@ class TestIncidentIntelServer(unittest.TestCase):
 
         cls.test_fixes_file = Path(cls.temp_dir) / "test_applied_fixes.jsonl"
         test_applied = [
-            {"operation_id": "op-correct-deploy", "action": "rollback_deploy", "target": "checkout-api", "change_id": "DEPLOY-087", "mode": "SIMULATION"},
-            {"operation_id": "op-wrong-deploy", "action": "scale_down", "target": "checkout-api", "change_id": "", "mode": "SIMULATION"},
-            {"operation_id": "op-partial-deploy", "action": "restart_service", "target": "checkout-api", "change_id": "", "mode": "SIMULATION"},
-            {"operation_id": "op-correct-config", "action": "revert_config", "target": "registration-api", "change_id": "CFG-204", "mode": "SIMULATION"}
+            {
+                "operation_id": "op-correct-deploy",
+                "execution_id": "op-correct-deploy",
+                "incident_id": "bad_deploy",
+                "proposal_id": "PROP-TEST-1",
+                "service": "checkout-api",
+                "action": "rollback_deploy",
+                "target": "checkout-api",
+                "change_id": "DEPLOY-087",
+                "mode": "SIMULATION",
+            },
+            {
+                "operation_id": "op-wrong-deploy",
+                "execution_id": "op-wrong-deploy",
+                "incident_id": "bad_deploy",
+                "proposal_id": "PROP-TEST-2",
+                "service": "checkout-api",
+                "action": "scale_down",
+                "target": "checkout-api",
+                "change_id": "",
+                "mode": "SIMULATION",
+            },
+            {
+                "operation_id": "op-partial-deploy",
+                "execution_id": "op-partial-deploy",
+                "incident_id": "bad_deploy",
+                "proposal_id": "PROP-TEST-3",
+                "service": "checkout-api",
+                "action": "restart_service",
+                "target": "checkout-api",
+                "change_id": "",
+                "mode": "SIMULATION",
+            },
+            {
+                "operation_id": "op-correct-config",
+                "execution_id": "op-correct-config",
+                "incident_id": "db_conn_leak",
+                "proposal_id": "PROP-TEST-4",
+                "service": "registration-api",
+                "action": "revert_config",
+                "target": "registration-api",
+                "change_id": "CFG-204",
+                "mode": "SIMULATION",
+            },
+            {
+                "operation_id": "op-missing-outcomes",
+                "execution_id": "op-missing-outcomes",
+                "incident_id": "empty_scenario",
+                "proposal_id": "PROP-TEST-5",
+                "service": "checkout-api",
+                "action": "rollback_deploy",
+                "target": "checkout-api",
+                "change_id": "DEPLOY-087",
+                "mode": "SIMULATION",
+            },
         ]
         with open(cls.test_fixes_file, "w", encoding="utf-8") as f:
             for item in test_applied:
@@ -327,12 +378,16 @@ class TestIncidentIntelServer(unittest.TestCase):
         self.assertEqual(res.get("verdict"), "partially_recovered")
 
     def test_verify_fix_missing_outcomes(self):
-        # Point to a temporary valid scenario directory without outcomes.json
+        import evidence_mcp_server
+        from unittest.mock import patch
+
+        # Point to a temporary contained scenario directory without outcomes.json
         empty_dir = Path(self.temp_dir) / "empty_scenario"
         empty_dir.mkdir(parents=True, exist_ok=True)
         with open(empty_dir / "alert.json", "w", encoding="utf-8") as f:
             json.dump({"incident_id": "TEST-NO-OUTCOMES", "service": "checkout-api"}, f)
-        res = verify_fix(str(empty_dir), "op-correct-deploy")
+        with patch.object(evidence_mcp_server, "DATA_DIR", Path(self.temp_dir)):
+            res = verify_fix("empty_scenario", "op-missing-outcomes")
         self.assertFalse(res.get("success"))
         self.assertIn("Outcomes model file missing", res.get("error", ""))
 
@@ -389,6 +444,65 @@ class TestIncidentIntelServer(unittest.TestCase):
             get_causality_window_seconds(None, None),
             600
         )
+
+    def test_record_incident_resolution_and_evidence_hooks(self):
+        from incident_intel_server import record_incident_resolution
+        from evidence_mcp_server import search_logs, query_metrics
+        import apply_fix_server
+
+        bad_rec = record_incident_resolution("IR-999", "checkout-api", "Bad deploy", "rollback_deploy", outcome="still_failing")
+        self.assertFalse(bad_rec["success"])
+
+        to_res = query_metrics("db_conn_leak", inject_timeout=True)
+        self.assertFalse(to_res["success"])
+        self.assertEqual(to_res["status"], "timeout")
+
+        raw_res = search_logs("bad_deploy", raw_window=True)
+        self.assertTrue(raw_res["success"])
+        self.assertIn("raw_window_lines", raw_res)
+        self.assertGreater(raw_res["raw_line_count"], 0)
+
+        # Stateful synthetic runtime transition via apply_fix -> verify_fix -> record_incident_resolution & post_fix query_metrics
+        from unittest import mock
+        with mock.patch.dict(os.environ, {
+            "VALIDATIONS_PATH": str(Path(self.temp_dir) / "test_validations.jsonl"),
+            "APPROVAL_STORE_PATH": str(Path(self.temp_dir) / "test_approvals.db"),
+        }):
+            val = validate_proposal("bad_deploy", action="rollback_deploy", target="checkout-api", change_id="DEPLOY-087", proposal_id="PROP-STATE-1")
+            self.assertEqual(val["status"], "passed")
+            from state import issue_approval_token
+            tok = issue_approval_token("bad_deploy", "PROP-STATE-1", "rollback_deploy", "checkout-api", "DEPLOY-087", approval_id="APR-STATE-1")
+            app_res = apply_fix_server.apply_fix(
+                action="rollback_deploy",
+                target="checkout-api",
+                change_id="DEPLOY-087",
+                incident_id="bad_deploy",
+                proposal_id="PROP-STATE-1",
+                approval_token=tok,
+            )
+            self.assertEqual(app_res["status"], "simulated_applied", app_res)
+            ver_res = verify_fix("bad_deploy", app_res["operation_id"])
+            self.assertEqual(ver_res["verification_source"], "stateful_synthetic_telemetry")
+
+            ok_rec = record_incident_resolution(
+                "bad_deploy",
+                "checkout-api",
+                "Bad code deploy",
+                "rollback_deploy",
+                approver_edit="Canary first",
+                operation_id=app_res["operation_id"],
+                proposal_id="PROP-STATE-1",
+            )
+            self.assertTrue(ok_rec["success"])
+            self.assertTrue(ok_rec["saved"])
+
+            recalled = recall_similar_incidents("bad_deploy")
+            self.assertTrue(recalled["match_found"])
+            self.assertIsNotNone(recalled.get("fast_path_hint"))
+
+            post_m = query_metrics("bad_deploy", post_fix=True)
+            self.assertTrue(post_m["post_fix"])
+            self.assertEqual(post_m["verdict"], "recovered")
 
 
 if __name__ == "__main__":

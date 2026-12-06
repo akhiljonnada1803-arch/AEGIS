@@ -16,7 +16,7 @@
 [CmdletBinding()]
 param(
     [switch]$Stop,
-    [int]$TimeoutSeconds = 30
+    [int]$TimeoutSeconds = 60
 )
 
 $RootDir = $PSScriptRoot
@@ -103,6 +103,11 @@ Write-Host "`n[1/3] Terminating any stale MCP processes and starting fresh daemo
 $env:ENFORCE_VALIDATION = "1"
 $env:ENFORCE_APPROVAL = "1"
 $env:PRODUCTION_MODE = "1"
+python -c "from security.key_manager import validate_production_encryption_preflight; validate_production_encryption_preflight()"
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "`n[SECURITY ERROR] Production encryption preflight failed. Set a valid 32-byte base64 AEGIS_DATA_ENCRYPTION_KEY in .env or environment." -ForegroundColor Red
+    exit 1
+}
 if (-not $env:VALIDATIONS_PATH) {
     $env:VALIDATIONS_PATH = Join-Path $RootDir "validations.jsonl"
 }
@@ -160,8 +165,9 @@ if ($tfOnline) {
     $savedInt = $env:INTEL_MCP_TOKEN
     $savedAppr = $env:APPROVAL_SIGNING_SECRET
     Remove-Item Env:EVIDENCE_MCP_TOKEN, Env:ACTIONS_MCP_TOKEN, Env:INTEL_MCP_TOKEN, Env:APPROVAL_SIGNING_SECRET -ErrorAction SilentlyContinue
+    $tfProc = $null
     try {
-        Start-Process -FilePath $npxCmd -ArgumentList "@truefoundry/trueforge" -NoNewWindow
+        $tfProc = Start-Process -FilePath $npxCmd -ArgumentList "--yes", "@truefoundry/trueforge" -NoNewWindow -PassThru
     } finally {
         if ($savedEv) { $env:EVIDENCE_MCP_TOKEN = $savedEv }
         if ($savedAct) { $env:ACTIONS_MCP_TOKEN = $savedAct }
@@ -169,9 +175,13 @@ if ($tfOnline) {
         if ($savedAppr) { $env:APPROVAL_SIGNING_SECRET = $savedAppr }
     }
     
-    # Wait for health
+    # Wait for HTTP health endpoint response (never assume ready from process launch alone)
     $elapsed = 0
     while ($elapsed -lt $TimeoutSeconds) {
+        if ($tfProc -and $tfProc.HasExited) {
+            Write-Warning "  TrueForge launcher process exited prematurely with code $($tfProc.ExitCode)."
+            break
+        }
         Start-Sleep -Seconds 2
         $elapsed += 2
         foreach ($candidate in @("http://localhost:8790", "http://127.0.0.1:8790")) {

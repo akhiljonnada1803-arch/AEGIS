@@ -12,7 +12,9 @@
 [CmdletBinding()]
 param(
     [switch]$DryRun,
-    [string]$RootDir = ""
+    [string]$RootDir = "",
+    [ValidateSet("seeded", "empty")]
+    [string]$MemoryMode = "seeded"
 )
 
 if (-not $RootDir) {
@@ -85,15 +87,28 @@ if (Test-Path $ValidationsFile) {
     }
 }
 
-# 3. Restore baseline_memory.json as memory.json
-if (Test-Path $BaselineMemory) {
+# 3. Reset memory.json according to -MemoryMode ("seeded" | "empty")
+if ($MemoryMode -eq "empty") {
     if ($DryRun) {
-        Write-Host "[DRY RUN] Would copy $BaselineMemory -> $MemoryFile" -ForegroundColor Yellow
+        Write-Host "[DRY RUN] Would initialize empty memory ([]) -> $MemoryFile" -ForegroundColor Yellow
+    }
+    else {
+        "[]" | Out-File -FilePath $MemoryFile -Encoding utf8
+        Write-Host "✅ [RESET] Initialized empty memory (0 records) -> memory.json" -ForegroundColor Green
+    }
+}
+elseif (Test-Path $BaselineMemory) {
+    if ($DryRun) {
+        Write-Host "[DRY RUN] Would copy $BaselineMemory -> $MemoryFile and run seed_verified_memory.py --output $MemoryFile" -ForegroundColor Yellow
     }
     else {
         Copy-Item -Path $BaselineMemory -Destination $MemoryFile -Force
+        $SeedScript = Join-Path $RootDir "scripts\dev\seed_verified_memory.py"
+        if (Test-Path $SeedScript) {
+            python $SeedScript --output $MemoryFile
+        }
         $SeedCount = (Get-Content -Path $MemoryFile | ConvertFrom-Json).Count
-        Write-Host "✅ [RESTORE] Restored baseline_memory.json ($SeedCount synthetic seed records) -> memory.json" -ForegroundColor Green
+        Write-Host "✅ [RESTORE] Restored & seeded verified memory ($SeedCount records) -> memory.json" -ForegroundColor Green
     }
 }
 else {
@@ -124,6 +139,20 @@ if ($GeneratedFiles) {
 }
 else {
     Write-Host "ℹ️  No generated report.md or escalation_summary.md files found in data/incidents/." -ForegroundColor Gray
+}
+
+# 5. Reset data/budget.sqlite3 (and WAL/SHM sidecars)
+$BudgetDb = Join-Path $RootDir "data\budget.sqlite3"
+foreach ($dbFile in @($BudgetDb, "$BudgetDb-wal", "$BudgetDb-shm")) {
+    if (Test-Path $dbFile) {
+        if ($DryRun) {
+            Write-Host "[DRY RUN] Would remove $dbFile" -ForegroundColor Yellow
+        }
+        else {
+            Remove-Item -Path $dbFile -Force
+            Write-Host "[RESET] Removed budget state file: $dbFile" -ForegroundColor Green
+        }
+    }
 }
 
 Write-Host "`n[DONE] Demo state reset completed successfully." -ForegroundColor Cyan

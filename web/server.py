@@ -8,14 +8,19 @@ MemoryStore, and real socket health checks. Never writes directly to applied_fix
 from __future__ import annotations
 
 import csv
+import hashlib
+import hmac
 import json
 import os
 import socket
+import sqlite3
 import sys
 import threading
+import time
 import urllib.parse
 from collections import deque
 from datetime import datetime, timezone
+from http.cookies import SimpleCookie
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
@@ -204,11 +209,15 @@ class BackendSessionManager:
             self._decision_event.clear()
             self._run_done.clear()
 
-            if os.path.exists(BASELINE_MEMORY_FILE):
-                with open(BASELINE_MEMORY_FILE, "r", encoding="utf-8") as f:
-                    base_data = f.read()
-                with open(MEMORY_FILE, "w", encoding="utf-8") as f:
-                    f.write(base_data)
+            target_mem = os.environ.get("MEMORY_STORE_PATH", "").strip() or MEMORY_FILE
+            try:
+                from scripts.dev.seed_verified_memory import seed_verified_demo_memory
+
+                seed_verified_demo_memory(Path(target_mem))
+            except Exception:
+                Path(target_mem).parent.mkdir(parents=True, exist_ok=True)
+                with open(target_mem, "w", encoding="utf-8") as f:
+                    json.dump([], f)
 
         return {"ok": True, "status": self.get_status_payload()}
 
@@ -406,13 +415,16 @@ def get_applied_fixes():
 
 
 def get_memory_data():
-    """Reads memory/memory.json."""
-    if os.path.exists(MEMORY_FILE):
+    """Reads persistent incident memory via MemoryStore (respects MEMORY_STORE_PATH)."""
+    env_path = os.environ.get("MEMORY_STORE_PATH", "").strip()
+    target = env_path if env_path else MEMORY_FILE
+    if os.path.exists(target):
         try:
-            with open(MEMORY_FILE, "r", encoding="utf-8") as f:
+            with open(target, "r", encoding="utf-8") as f:
                 return json.load(f)
         except Exception:
             pass
+    return []
     return []
 
 
@@ -421,10 +433,89 @@ class IncidentDashboardHandler(SimpleHTTPRequestHandler):
         web_dir = os.path.join(ROOT_DIR, "web")
         super().__init__(*args, directory=web_dir, **kwargs)
 
+    @staticmethod
+    def _is_legacy_web_enabled() -> bool:
+        return os.environ.get("AEGIS_ENABLE_LEGACY_WEB", "").strip() == "1"
+
+    @staticmethod
+    def _is_loopback_origin(origin: str) -> bool:
+        parsed = urllib.parse.urlparse(origin.strip())
+        return parsed.scheme in ("http", "https") and parsed.hostname in ("127.0.0.1", "localhost")
+
+    def _authorize_legacy_session(self) -> Tuple[Optional[str], Optional[Tuple[int, str]]]:
+        """Validate authenticated operator session cookie against SQLite operator_sessions."""
+        cookie_header = self.headers.get("Cookie", "")
+        jar: SimpleCookie = SimpleCookie()
+        try:
+            jar.load(cookie_header)
+        except Exception:
+            return None, (401, "Authentication required.")
+
+        session_morsel = jar.get("aegis_session")
+        session_token = session_morsel.value if session_morsel else ""
+        if not session_token:
+            return None, (401, "Authentication required.")
+
+        db_path = Path(os.getenv("AEGIS_AUTH_DB_PATH", os.path.join(ROOT_DIR, "data", "auth", "operator_auth.sqlite3")))
+        if not db_path.is_file():
+            return None, (401, "Authentication required.")
+
+        token_hash = hashlib.sha256(session_token.encode("utf-8")).hexdigest()
+        try:
+            conn = sqlite3.connect(str(db_path), timeout=5)
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                "SELECT csrf_hash, expires_at FROM operator_sessions WHERE token_hash=?",
+                (token_hash,),
+            ).fetchone()
+            conn.close()
+        except Exception:
+            return None, (401, "Authentication required.")
+
+        if not row or float(row["expires_at"]) <= time.time():
+            return None, (401, "Session is invalid or expired.")
+
+        return str(row["csrf_hash"]), None
+
+    def _authorize_legacy_post(self) -> Optional[Tuple[int, str]]:
+        """Enforce same-origin, authenticated operator session, and CSRF token on opt-in legacy POSTs."""
+        origin = self.headers.get("Origin", "").strip()
+        if origin and not self._is_loopback_origin(origin):
+            return 403, "Cross-origin request rejected."
+        referer = self.headers.get("Referer", "").strip()
+        if referer and not self._is_loopback_origin(referer):
+            return 403, "Cross-origin referer rejected."
+
+        expected_csrf_hash, auth_err = self._authorize_legacy_session()
+        if auth_err is not None:
+            return auth_err
+
+        cookie_header = self.headers.get("Cookie", "")
+        jar: SimpleCookie = SimpleCookie()
+        jar.load(cookie_header)
+        csrf_morsel = jar.get("aegis_csrf")
+        csrf_cookie = csrf_morsel.value if csrf_morsel else ""
+        csrf_header = self.headers.get("X-CSRF-Token", "").strip()
+
+        if not csrf_cookie or not csrf_header or not hmac.compare_digest(csrf_cookie, csrf_header):
+            return 403, "Invalid or missing CSRF token."
+        csrf_hash = hashlib.sha256(csrf_cookie.encode("utf-8")).hexdigest()
+        if not expected_csrf_hash or not hmac.compare_digest(csrf_hash, expected_csrf_hash):
+            return 403, "Invalid or missing CSRF token."
+        return None
+
     def end_headers(self):
-        self.send_header("Access-Control-Allow-Origin", "http://127.0.0.1:8088")
+        origin = self.headers.get("Origin", "").strip() if hasattr(self, "headers") and self.headers else ""
+        if origin and self._is_loopback_origin(origin):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-CSRF-Token")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; style-src 'self' 'unsafe-inline' https:; object-src 'none'; base-uri 'self'",
+        )
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
         super().end_headers()
 
@@ -436,6 +527,22 @@ class IncidentDashboardHandler(SimpleHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         query = urllib.parse.parse_qs(parsed.query)
+
+        if path.startswith("/api/"):
+            if not self._is_legacy_web_enabled():
+                self.send_json_response(
+                    {
+                        "ok": False,
+                        "error": "Legacy web server is obsolete and disabled by default (AEGIS_ENABLE_LEGACY_WEB=1 required).",
+                    },
+                    status=410,
+                )
+                return
+            _, auth_error = self._authorize_legacy_session()
+            if auth_error is not None:
+                status_code, msg = auth_error
+                self.send_json_response({"ok": False, "error": msg}, status=status_code)
+                return
 
         if path == "/api/status":
             self.send_json_response(SESSION_MGR.get_status_payload())
@@ -463,10 +570,31 @@ class IncidentDashboardHandler(SimpleHTTPRequestHandler):
             super().do_GET()
 
     def do_POST(self):
+        try:
+            drain_len = min(max(int(self.headers.get("Content-Length", 0) or 0), 0), 65536)
+        except ValueError:
+            drain_len = 0
+        raw_body = self.rfile.read(drain_len) if drain_len > 0 else b""
+
+        if not self._is_legacy_web_enabled():
+            self.send_json_response(
+                {
+                    "ok": False,
+                    "error": "Legacy web server is obsolete and disabled by default (AEGIS_ENABLE_LEGACY_WEB=1 required).",
+                },
+                status=410,
+            )
+            return
+
+        auth_error = self._authorize_legacy_post()
+        if auth_error is not None:
+            status_code, msg = auth_error
+            self.send_json_response({"ok": False, "error": msg}, status=status_code)
+            return
+
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
-        content_length = int(self.headers.get("Content-Length", 0))
-        body = self.rfile.read(content_length).decode("utf-8") if content_length > 0 else "{}"
+        body = raw_body.decode("utf-8", errors="replace") if raw_body else "{}"
         try:
             data = json.loads(body)
         except Exception:
@@ -515,6 +643,11 @@ class IncidentDashboardHandler(SimpleHTTPRequestHandler):
 
 
 def run_server(port=8088):
+    if os.environ.get("AEGIS_ENABLE_LEGACY_WEB", "").strip() != "1":
+        raise RuntimeError(
+            "Legacy web/server.py is obsolete and disabled by default. "
+            "Use gateway/app.py instead, or set AEGIS_ENABLE_LEGACY_WEB=1 to opt in on 127.0.0.1 only."
+        )
     server_address = ("127.0.0.1", port)
     httpd = HTTPServer(server_address, IncidentDashboardHandler)
     print(f"Incident Response Live Dashboard running at http://127.0.0.1:{port}/")

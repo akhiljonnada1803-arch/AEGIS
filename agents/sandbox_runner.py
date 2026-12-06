@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from security.process_isolation import build_subprocess_env
 from state import ONSET_WINDOW_SECONDS, SandboxValidationResult
 from storage.encrypted_records import append_jsonl_record
 
@@ -91,6 +92,7 @@ def run_onset_check(
             capture_output=True,
             text=True,
             timeout=10,
+            env=build_subprocess_env(purpose="sandbox"),
         )
         return json.loads(proc.stdout.strip())
     except Exception as e:
@@ -114,6 +116,7 @@ def run_pattern_check(dominant_error: str, proposed_action: str) -> Dict[str, An
             capture_output=True,
             text=True,
             timeout=10,
+            env=build_subprocess_env(purpose="sandbox"),
         )
         return json.loads(proc.stdout.strip())
     except Exception as e:

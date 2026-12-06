@@ -177,7 +177,23 @@ class TestStructuredLogging(unittest.TestCase):
                 client.post("/api/auth/login", json={"username": "log-op", "password": "a-unique-log-password-2026"})
                 csrf = {"X-CSRF-Token": client.cookies.get("aegis_csrf")}
 
-                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", return_value=paused), \
+                def _mk_paused(alert_dict):
+                    return TrueForgePausedProposal(
+                        session_id="sess-log-1",
+                        turn_id="turn-log-1",
+                        agent_id="agent-log-1",
+                        tool_call_id="tc-log-1",
+                        thread_id="main",
+                        tool_name="apply_fix",
+                        proposal_id=f"PROP-{alert_dict['incident_id']}-LOG",
+                        incident_id=alert_dict["incident_id"],
+                        action="revert_config",
+                        target="registration-api",
+                        change_id="CFG-204",
+                        reason="Config regression",
+                        executed_tools=["search_logs"],
+                    )
+                with mock.patch.object(TrueForgeAdapter, "start_incident_turn", side_effect=_mk_paused), \
                      mock.patch.object(TrueForgeAdapter, "submit_tool_approval", return_value="done"), \
                      mock.patch.object(TrueForgeAdapter, "execute_approved_fix_via_mcp", return_value={"status": "simulated_applied", "operation_id": "op-log-1"}), \
                      mock.patch.object(
@@ -198,8 +214,9 @@ class TestStructuredLogging(unittest.TestCase):
                         headers={**csrf, "X-Request-ID": "req-trig-777"},
                     )
                     self.assertEqual(trig.status_code, 200)
+                    apr_id = trig.json()["approval"]["approval_id"]
                     dec = client.post(
-                        "/api/approvals/APR-IR-001-PROP-IR-001-LOG/decision",
+                        f"/api/approvals/{apr_id}/decision",
                         json={"decision": "approve", "reason": "Go"},
                         headers={**csrf, "X-Request-ID": "req-dec-888"},
                     )

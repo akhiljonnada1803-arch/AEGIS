@@ -67,8 +67,17 @@ class TestMCPIntegration(unittest.TestCase):
         os.environ["MEMORY_STORE_PATH"] = str(cls.test_mem_file)
 
         cls.temp_fixes_file = Path(cls.temp_dir) / "test_applied_fixes.jsonl"
+        cls.temp_validations_file = Path(cls.temp_dir) / "test_validations.jsonl"
+        cls.temp_approval_db = Path(cls.temp_dir) / "test_consumed_approvals.db"
         cls.orig_fixes_env = os.environ.get("APPLIED_FIXES_PATH")
+        cls.orig_validations_env = os.environ.get("VALIDATIONS_PATH")
+        cls.orig_approval_db_env = os.environ.get("APPROVAL_STORE_PATH")
+        cls.orig_signing_secret_env = os.environ.get("APPROVAL_SIGNING_SECRET")
         os.environ["APPLIED_FIXES_PATH"] = str(cls.temp_fixes_file)
+        os.environ["VALIDATIONS_PATH"] = str(cls.temp_validations_file)
+        os.environ["APPROVAL_STORE_PATH"] = str(cls.temp_approval_db)
+        if not os.environ.get("APPROVAL_SIGNING_SECRET", "").strip():
+            os.environ["APPROVAL_SIGNING_SECRET"] = "mcp-integration-test-signing-secret"
 
         cls.config = MCPClientConfig(
             servers=[
@@ -104,6 +113,18 @@ class TestMCPIntegration(unittest.TestCase):
             os.environ["APPLIED_FIXES_PATH"] = cls.orig_fixes_env
         else:
             os.environ.pop("APPLIED_FIXES_PATH", None)
+        if cls.orig_validations_env is not None:
+            os.environ["VALIDATIONS_PATH"] = cls.orig_validations_env
+        else:
+            os.environ.pop("VALIDATIONS_PATH", None)
+        if cls.orig_approval_db_env is not None:
+            os.environ["APPROVAL_STORE_PATH"] = cls.orig_approval_db_env
+        else:
+            os.environ.pop("APPROVAL_STORE_PATH", None)
+        if cls.orig_signing_secret_env is not None:
+            os.environ["APPROVAL_SIGNING_SECRET"] = cls.orig_signing_secret_env
+        else:
+            os.environ.pop("APPROVAL_SIGNING_SECRET", None)
         cls.client.close()
         shutil.rmtree(cls.temp_dir, ignore_errors=True)
 

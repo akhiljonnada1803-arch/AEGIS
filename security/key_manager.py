@@ -7,9 +7,11 @@ import hashlib
 import hmac
 import os
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Protocol
+from typing import Dict, List, Mapping, Optional, Protocol
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from state import resolve_production_mode
 
 
 class KeyManagementError(RuntimeError):
@@ -60,14 +62,17 @@ class KeyManager:
                     )
                 self._keyring[key_id] = self._decode_env_key(raw_env)
             else:
+                is_prod, prod_err = resolve_production_mode()
+                if prod_err:
+                    raise KeyManagementError(prod_err)
                 dev_ok = (
                     allow_ephemeral_dev_key
                     if allow_ephemeral_dev_key is not None
-                    else os.environ.get("AEGIS_ALLOW_DEV_EPHEMERAL_KEY", "0") == "1"
+                    else (not is_prod and os.environ.get("AEGIS_ALLOW_DEV_EPHEMERAL_KEY", "0") == "1")
                 )
                 if not dev_ok:
                     raise KeyManagementError(
-                        "AEGIS_DATA_ENCRYPTION_KEY is not configured; refusing plaintext fallback (fail-closed)."
+                        "AEGIS_DATA_ENCRYPTION_KEY is not configured; refusing plaintext fallback or ephemeral dev key in production (fail-closed)."
                     )
                 self._keyring[key_id] = AESGCM.generate_key(bit_length=256)
 
@@ -132,3 +137,39 @@ class KeyManager:
             return AESGCM(kek).decrypt(nonce, ct, target_id.encode("utf-8"))
         except Exception as exc:
             raise KeyManagementError(f"Failed to unwrap DEK for '{target_id}': {exc}") from exc
+
+
+def validate_production_encryption_preflight(env: Optional[Mapping[str, str]] = None) -> None:
+    """Fail-closed startup preflight for production or explicit encryption-at-rest mode.
+
+    Requires AEGIS_DATA_ENCRYPTION_KEY to be a valid 32-byte base64-encoded key,
+    rejects placeholders and key reuse with APPROVAL_SIGNING_SECRET, and never
+    logs or exposes key material.
+    """
+    e = os.environ if env is None else env
+    is_prod, prod_err = resolve_production_mode(dict(e) if env is not None else None)
+    if prod_err:
+        raise KeyManagementError(prod_err)
+    enc_on = str(e.get("AEGIS_ENCRYPT_AT_REST", "")).strip() == "1"
+    if not (is_prod or enc_on):
+        return
+
+    raw = str(e.get("AEGIS_DATA_ENCRYPTION_KEY", "")).strip()
+    if not raw or raw.startswith("replace_with_") or raw.startswith("your_") or raw.endswith("_here"):
+        raise KeyManagementError(
+            "AEGIS_DATA_ENCRYPTION_KEY is missing or set to a placeholder; refusing startup in production/encrypted mode."
+        )
+    try:
+        decoded = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
+    except Exception as exc:
+        raise KeyManagementError(
+            "AEGIS_DATA_ENCRYPTION_KEY is not valid base64; refusing startup in production/encrypted mode."
+        ) from exc
+    if len(decoded) != 32:
+        raise KeyManagementError(
+            f"AEGIS_DATA_ENCRYPTION_KEY must decode to 32 bytes (256-bit AES key), got {len(decoded)} bytes."
+        )
+
+    signing = str(e.get("APPROVAL_SIGNING_SECRET", "")).strip()
+    if signing and hmac.compare_digest(raw.encode("utf-8"), signing.encode("utf-8")):
+        raise KeyManagementError("AEGIS_DATA_ENCRYPTION_KEY must not match APPROVAL_SIGNING_SECRET.")

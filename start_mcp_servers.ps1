@@ -106,6 +106,11 @@ Write-Host "[START] Launching Incident Intel Server (SSE on 127.0.0.1:8793)..." 
 $env:ENFORCE_VALIDATION = "1"
 $env:ENFORCE_APPROVAL = "1"
 $env:PRODUCTION_MODE = "1"
+python -c "from security.key_manager import validate_production_encryption_preflight; validate_production_encryption_preflight()"
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "`n[SECURITY ERROR] Production encryption preflight failed. Set a valid 32-byte base64 AEGIS_DATA_ENCRYPTION_KEY in .env or environment." -ForegroundColor Red
+    exit 1
+}
 if (-not $env:VALIDATIONS_PATH) {
     $env:VALIDATIONS_PATH = Join-Path $RootDir "validations.jsonl"
 }
@@ -122,25 +127,29 @@ $savedEvidence = $env:EVIDENCE_MCP_TOKEN
 $savedActions = $env:ACTIONS_MCP_TOKEN
 $savedIntel = $env:INTEL_MCP_TOKEN
 $savedApproval = $env:APPROVAL_SIGNING_SECRET
+$savedEncKey = $env:AEGIS_DATA_ENCRYPTION_KEY
 
 # Launch each MCP server with only the credentials it actually requires
-Remove-Item Env:ACTIONS_MCP_TOKEN, Env:INTEL_MCP_TOKEN, Env:APPROVAL_SIGNING_SECRET -ErrorAction SilentlyContinue
+Remove-Item Env:ACTIONS_MCP_TOKEN, Env:INTEL_MCP_TOKEN, Env:APPROVAL_SIGNING_SECRET, Env:AEGIS_DATA_ENCRYPTION_KEY -ErrorAction SilentlyContinue
 $env:EVIDENCE_MCP_TOKEN = $savedEvidence
 Start-Process -FilePath "python" -ArgumentList @("evidence_mcp_server.py", "sse", "8791") -WorkingDirectory $RootDir -WindowStyle Hidden -RedirectStandardOutput (Join-Path $LogsDir "evidence_mcp.out.log") -RedirectStandardError (Join-Path $LogsDir "evidence_mcp.err.log")
 
 Remove-Item Env:EVIDENCE_MCP_TOKEN, Env:INTEL_MCP_TOKEN -ErrorAction SilentlyContinue
 $env:ACTIONS_MCP_TOKEN = $savedActions
 $env:APPROVAL_SIGNING_SECRET = $savedApproval
+if ($savedEncKey) { $env:AEGIS_DATA_ENCRYPTION_KEY = $savedEncKey }
 Start-Process -FilePath "python" -ArgumentList @("apply_fix_server.py", "sse", "8792") -WorkingDirectory $RootDir -WindowStyle Hidden -RedirectStandardOutput (Join-Path $LogsDir "actions_mcp.out.log") -RedirectStandardError (Join-Path $LogsDir "actions_mcp.err.log")
 
 Remove-Item Env:EVIDENCE_MCP_TOKEN, Env:ACTIONS_MCP_TOKEN, Env:APPROVAL_SIGNING_SECRET -ErrorAction SilentlyContinue
 $env:INTEL_MCP_TOKEN = $savedIntel
+if ($savedEncKey) { $env:AEGIS_DATA_ENCRYPTION_KEY = $savedEncKey }
 Start-Process -FilePath "python" -ArgumentList @("incident_intel_server.py", "sse", "8793") -WorkingDirectory $RootDir -WindowStyle Hidden -RedirectStandardOutput (Join-Path $LogsDir "intel_mcp.out.log") -RedirectStandardError (Join-Path $LogsDir "intel_mcp.err.log")
 
 $env:EVIDENCE_MCP_TOKEN = $savedEvidence
 $env:ACTIONS_MCP_TOKEN = $savedActions
 $env:INTEL_MCP_TOKEN = $savedIntel
 $env:APPROVAL_SIGNING_SECRET = $savedApproval
+if ($savedEncKey) { $env:AEGIS_DATA_ENCRYPTION_KEY = $savedEncKey }
 
 Start-Sleep -Seconds 3
 

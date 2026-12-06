@@ -677,24 +677,24 @@
                 <span class="text-3xl">🚨</span>
                 <div>
                   <div class="flex items-center gap-2">
-                    <span class="px-2 py-0.5 rounded bg-red-600 text-white font-mono text-xs font-bold uppercase">${sc.severity} INCIDENT ALERT</span>
-                    <h2 class="text-lg font-bold text-stone-900">${sc.alertName}</h2>
+                    <span class="px-2 py-0.5 rounded bg-red-600 text-white font-mono text-xs font-bold uppercase">${escapeHtml(sc.severity)} INCIDENT ALERT</span>
+                    <h2 class="text-lg font-bold text-stone-900">${escapeHtml(sc.alertName)}</h2>
                   </div>
-                  <p class="text-xs text-stone-700 mt-1">${sc.alertDesc}</p>
+                  <p class="text-xs text-stone-700 mt-1">${escapeHtml(sc.alertDesc)}</p>
                 </div>
               </div>
               <div class="flex items-center gap-4 bg-stone-50 p-3 rounded-xl border border-stone-200 font-mono text-xs text-right">
                 <div>
                   <span class="text-stone-400 text-[10px] block">TARGET SERVICE</span>
-                  <span class="font-bold text-stone-900 text-sm">${sc.service}</span>
+                  <span class="font-bold text-stone-900 text-sm">${escapeHtml(sc.service)}</span>
                 </div>
                 <div>
                   <span class="text-stone-400 text-[10px] block">ANOMALY SPIKE</span>
-                  <span class="font-bold text-red-600 text-sm">${sc.triggerVal}${sc.metric.includes('pct') ? '%' : 'ms'}</span>
+                  <span class="font-bold text-red-600 text-sm">${escapeHtml(sc.triggerVal)}${escapeHtml(sc.metric.includes('pct') ? '%' : 'ms')}</span>
                 </div>
                 <div>
                   <span class="text-stone-400 text-[10px] block">SLA THRESHOLD</span>
-                  <span class="font-bold text-stone-700 text-sm">${sc.threshold}${sc.metric.includes('pct') ? '%' : 'ms'}</span>
+                  <span class="font-bold text-stone-700 text-sm">${escapeHtml(sc.threshold)}${escapeHtml(sc.metric.includes('pct') ? '%' : 'ms')}</span>
                 </div>
               </div>
             </div>
@@ -702,7 +702,7 @@
             <!-- Canvas Telemetry Spike Graph -->
             <div class="bg-stone-50 border border-stone-200 rounded-2xl p-4 space-y-2">
               <div class="flex items-center justify-between text-xs">
-                <span class="font-bold text-stone-800">Real-Time Telemetry Curve (${sc.metric})</span>
+                <span class="font-bold text-stone-800">Real-Time Telemetry Curve (${escapeHtml(sc.metric)})</span>
                 <span class="font-mono text-red-400 font-bold bg-red-500/10 px-2 py-0.5 rounded border border-red-500/20">Spike Exceeds SLA by ${(sc.triggerVal / sc.threshold).toFixed(1)}x</span>
               </div>
               <div class="relative w-full h-44">
@@ -753,7 +753,7 @@
                   <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-indigo-400"></span> Metrics Analyst</span>
                   <span class="font-mono text-[10px] text-emerald-700">query_metrics()</span>
                 </div>
-                <div class="text-xs text-stone-800 font-medium">Anomaly spike confirmed: ${sc.triggerVal} vs baseline normal</div>
+                <div class="text-xs text-stone-800 font-medium">Anomaly spike confirmed: ${escapeHtml(sc.triggerVal)} vs baseline normal</div>
                 <div class="bg-white p-2.5 rounded-xl border border-stone-200 font-mono text-[10px] text-indigo-300">
                   HikariPool active connections saturated at 10.0 / 10.0 max pool ceiling.
                 </div>
@@ -803,7 +803,7 @@
                 <p class="text-xs text-stone-500">4 candidate hypotheses evaluated in parallel sandbox. Causal temporal check verifies onset delta (&Delta;t &le; 300s).</p>
               </div>
               <span class="px-3 py-1 rounded-full text-xs font-mono ${sc.guardrailOk ? 'bg-emerald-50 text-emerald-800 border border-emerald-500/30' : 'bg-purple-50 text-purple-800 border border-purple-500/30'} font-bold">
-                ${sc.guardrail}
+                ${escapeHtml(sc.guardrail)}
               </span>
             </div>
 
@@ -818,10 +818,10 @@
                 return `
                   <div class="p-4 rounded-2xl border ${bg} space-y-1.5 flex flex-col justify-between">
                     <div class="flex items-center justify-between">
-                      <span class="${titleCol} text-xs font-mono font-bold">${h.id}: ${h.label}</span>
-                      <span class="text-[10px] font-mono px-2 py-0.5 rounded ${tag}">${h.status} (${h.conf})</span>
+                      <span class="${titleCol} text-xs font-mono font-bold">${escapeHtml(h.id)}: ${escapeHtml(h.label)}</span>
+                      <span class="text-[10px] font-mono px-2 py-0.5 rounded ${tag}">${escapeHtml(h.status)} (${escapeHtml(h.conf)})</span>
                     </div>
-                    <p class="text-xs text-stone-500">${h.reason}</p>
+                    <p class="text-xs text-stone-500">${escapeHtml(h.reason)}</p>
                   </div>
                 `;
               }).join('')}
@@ -831,9 +831,9 @@
             <div class="bg-stone-50 p-4 rounded-2xl border border-stone-200 flex items-center justify-between text-xs">
               <div>
                 <span class="text-stone-400 text-[10px] block uppercase font-mono">Winning Hypothesis Selected</span>
-                <span class="font-bold text-stone-900 text-sm">${sc.hypotheses[0].label}</span>
+                <span class="font-bold text-stone-900 text-sm">${escapeHtml(sc.hypotheses[0].label)}</span>
               </div>
-              <span class="text-emerald-800 font-mono font-bold text-sm bg-emerald-50 px-3 py-1 rounded-xl border border-emerald-500/20">${sc.hypotheses[0].conf} Confidence</span>
+              <span class="text-emerald-800 font-mono font-bold text-sm bg-emerald-50 px-3 py-1 rounded-xl border border-emerald-500/20">${escapeHtml(sc.hypotheses[0].conf)} Confidence</span>
             </div>
 
             <div class="flex items-center justify-between pt-2">
@@ -868,27 +868,27 @@
               <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                 <div>
                   <span class="text-stone-400 text-[10px] uppercase font-mono block">Target Service & Alert</span>
-                  <span class="font-bold text-stone-900 text-sm">${sc.service}</span>
-                  <span class="text-stone-500 block text-[11px] font-mono">${sc.alertName}</span>
+                  <span class="font-bold text-stone-900 text-sm">${escapeHtml(sc.service)}</span>
+                  <span class="text-stone-500 block text-[11px] font-mono">${escapeHtml(sc.alertName)}</span>
                 </div>
                 <div>
                   <span class="text-stone-400 text-[10px] uppercase font-mono block">Proposed Action</span>
-                  <span class="font-bold text-blue-400 font-mono text-sm">${sc.action}</span>
-                  <span class="text-emerald-400 block text-[11px]">Risk Level: ${sc.risk.toUpperCase()}</span>
+                  <span class="font-bold text-blue-400 font-mono text-sm">${escapeHtml(sc.action)}</span>
+                  <span class="text-emerald-400 block text-[11px]">Risk Level: ${escapeHtml(sc.risk.toUpperCase())}</span>
                 </div>
               </div>
 
               <div class="border-t border-stone-200 pt-3 space-y-2 text-xs">
                 <div>
                   <span class="text-stone-500 font-semibold">Blast Radius:</span>
-                  <span class="text-stone-800 ml-1">${sc.blast}</span>
+                  <span class="text-stone-800 ml-1">${escapeHtml(sc.blast)}</span>
                 </div>
                 <div>
                   <span class="text-stone-500 font-semibold">Rollback Plan:</span>
-                  <span class="text-stone-500 ml-1">${sc.rollback}</span>
+                  <span class="text-stone-500 ml-1">${escapeHtml(sc.rollback)}</span>
                 </div>
                 <div class="bg-blue-500/10 border border-blue-500/30 p-2.5 rounded-xl text-blue-300 font-mono text-[11px]">
-                  💡 <strong>Recalled Approver Memory:</strong> ${sc.memoryHint}
+                  💡 <strong>Recalled Approver Memory:</strong> ${escapeHtml(sc.memoryHint)}
                 </div>
               </div>
             </div>
@@ -918,7 +918,7 @@
             <div class="flex items-center justify-between pb-4 border-b border-stone-200">
               <div>
                 <span class="text-xs font-mono font-bold text-blue-400 uppercase tracking-wider">FastMCP Execution</span>
-                <h2 class="text-lg font-bold text-stone-900 mt-0.5">Remediation Dispatched: ${sc.rawAction} on ${sc.target}</h2>
+                <h2 class="text-lg font-bold text-stone-900 mt-0.5">Remediation Dispatched: ${escapeHtml(sc.rawAction)} on ${escapeHtml(sc.target)}</h2>
                 <p class="text-xs text-stone-500">Authenticated via Bearer token on loopback Port 8792. Target validated against strict allowlist.</p>
               </div>
               <span class="px-3 py-1 rounded-full text-xs font-mono bg-emerald-50 text-emerald-800 font-bold border border-emerald-500/30">HTTP 200 OK</span>
@@ -932,7 +932,7 @@
               </div>
               <div class="space-y-1.5 text-stone-700">
                 <div class="flex items-center gap-2"><span class="text-emerald-400">✔</span> Bearer Authorization Token validated</div>
-                <div class="flex items-center gap-2"><span class="text-emerald-400">✔</span> Target service allowlist checked: ['${sc.service}'] &isin; ALLOWLIST</div>
+                <div class="flex items-center gap-2"><span class="text-emerald-400">✔</span> Target service allowlist checked: ['${escapeHtml(sc.service)}'] &isin; ALLOWLIST</div>
                 <div class="flex items-center gap-2"><span class="text-emerald-400">✔</span> POST /apply_fix executed successfully</div>
                 <div class="flex items-center gap-2"><span class="text-emerald-400">✔</span> Audit record appended to applied_fixes.jsonl</div>
               </div>
@@ -957,11 +957,11 @@
                 <span class="text-3xl text-emerald-400">✓</span>
                 <div>
                   <span class="text-xs font-mono font-bold text-emerald-400 uppercase tracking-wider">Incident Resolved & Closed</span>
-                  <h2 class="text-lg font-bold text-stone-900 mt-0.5">Service Fully Recovered & Verified (${sc.service})</h2>
+                  <h2 class="text-lg font-bold text-stone-900 mt-0.5">Service Fully Recovered & Verified (${escapeHtml(sc.service)})</h2>
                 </div>
               </div>
               <span class="px-3 py-1 rounded-full text-xs font-mono bg-emerald-50 text-emerald-800 border border-emerald-500/30 font-bold">
-                MTTR: ${sc.report.mttr}
+                MTTR: ${escapeHtml(sc.report.mttr)}
               </span>
             </div>
 
@@ -969,12 +969,12 @@
             <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div class="bg-stone-50 p-4 rounded-2xl border border-stone-200 space-y-1">
                 <span class="text-stone-400 text-[10px] font-mono uppercase block">POST-FIX TELEMETRY</span>
-                <span class="text-emerald-700 font-bold text-lg font-mono">${sc.report.verifiedMetric}</span>
-                <span class="text-[11px] text-stone-500 block">Below recovery threshold (${sc.threshold}%)</span>
+                <span class="text-emerald-700 font-bold text-lg font-mono">${escapeHtml(sc.report.verifiedMetric)}</span>
+                <span class="text-[11px] text-stone-500 block">Below recovery threshold (${escapeHtml(sc.threshold)}%)</span>
               </div>
               <div class="bg-stone-50 p-4 rounded-2xl border border-stone-200 space-y-1">
                 <span class="text-stone-400 text-[10px] font-mono uppercase block">BLAST RADIUS ACTUALS</span>
-                <span class="text-stone-800 font-bold text-sm">${sc.report.blastRadiusActual}</span>
+                <span class="text-stone-800 font-bold text-sm">${escapeHtml(sc.report.blastRadiusActual)}</span>
                 <span class="text-[11px] text-stone-500 block">Matched pre-execution proposal</span>
               </div>
               <div class="bg-stone-50 p-4 rounded-2xl border border-stone-200 space-y-1">
@@ -1002,8 +1002,8 @@
                 <span class="text-stone-500 font-mono text-[10px]">Status: FINAL_REPORT</span>
               </div>
               <div class="space-y-1 text-stone-700 font-mono text-[11px] pt-1">
-                <div><strong>Primary Cause:</strong> ${sc.report.rootCause}</div>
-                <div><strong>Remediation Applied:</strong> ${sc.action} via FastMCP (Port 8792)</div>
+                <div><strong>Primary Cause:</strong> ${escapeHtml(sc.report.rootCause)}</div>
+                <div><strong>Remediation Applied:</strong> ${escapeHtml(sc.action)} via FastMCP (Port 8792)</div>
                 <div><strong>Human Approver:</strong> Governed via TrueForge Gate (Port 8790)</div>
               </div>
             </div>
@@ -1031,10 +1031,10 @@
         hContainer.innerHTML = sc.hypotheses.map(h => `
           <div class="p-2.5 rounded-xl border ${h.status === 'SELECTED' ? 'bg-emerald-500/10 border-emerald-500/40' : 'bg-stone-50 border-stone-200'} text-xs">
             <div class="flex items-center justify-between font-bold ${h.status === 'SELECTED' ? 'text-emerald-300' : 'text-stone-700'}">
-              <span>${h.id}: ${h.label}</span>
-              <span class="text-[10px] font-mono px-1.5 py-0.5 rounded ${h.status === 'SELECTED' ? 'bg-emerald-50 text-emerald-800' : 'bg-stone-100 text-stone-500'}">${h.status}</span>
+              <span>${escapeHtml(h.id)}: ${escapeHtml(h.label)}</span>
+              <span class="text-[10px] font-mono px-1.5 py-0.5 rounded ${h.status === 'SELECTED' ? 'bg-emerald-50 text-emerald-800' : 'bg-stone-100 text-stone-500'}">${escapeHtml(h.status)}</span>
             </div>
-            <div class="text-[11px] text-stone-500 mt-1">${h.reason}</div>
+            <div class="text-[11px] text-stone-500 mt-1">${escapeHtml(h.reason)}</div>
           </div>
         `).join('');
       } else {
@@ -1055,9 +1055,9 @@
       if (currentStep >= 3) {
         confBadge.textContent = sc.hypotheses[0].conf;
         appBody.innerHTML = `
-          <div><span class="text-stone-500">Action:</span> <span class="font-mono text-blue-400 font-bold">${sc.action}</span></div>
-          <div><span class="text-stone-500">Blast Radius:</span> <span class="text-stone-700">${sc.blast}</span></div>
-          <div class="text-[11px] p-2 rounded-lg bg-blue-500/10 text-blue-300 border border-blue-500/20">💡 ${sc.memoryHint}</div>
+          <div><span class="text-stone-500">Action:</span> <span class="font-mono text-blue-400 font-bold">${escapeHtml(sc.action)}</span></div>
+          <div><span class="text-stone-500">Blast Radius:</span> <span class="text-stone-700">${escapeHtml(sc.blast)}</span></div>
+          <div class="text-[11px] p-2 rounded-lg bg-blue-500/10 text-blue-300 border border-blue-500/20">💡 ${escapeHtml(sc.memoryHint)}</div>
           <div class="grid grid-cols-2 gap-2 pt-2">
             <button onclick="submitDecision('approve')" class="px-2 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold">Approve</button>
             <button onclick="submitDecision('reject')" class="px-2 py-1.5 bg-red-600/80 hover:bg-red-600 text-white rounded-lg text-xs font-bold">Reject</button>
@@ -1216,7 +1216,7 @@
           <div class="p-2 rounded-xl bg-white border border-stone-200 text-[10px] space-y-0.5">
             <div class="flex items-center justify-between text-stone-700">
               <span class="font-bold text-emerald-400 font-mono">${escapeHtml(r.action)} &rarr; ${escapeHtml(r.target)}</span>
-              <span class="text-stone-400 text-[9px]">${r.timestamp ? r.timestamp.substring(11, 19) : ''}</span>
+              <span class="text-stone-400 text-[9px]">${escapeHtml(r.timestamp ? r.timestamp.substring(11, 19) : '')}</span>
             </div>
             <div class="text-stone-500 text-[9px] flex items-center justify-between">
               <span>${escapeHtml(r.incident_id || r.scenario || '')}</span>

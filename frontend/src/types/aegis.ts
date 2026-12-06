@@ -13,6 +13,7 @@ export type ServiceStatus = "healthy" | "degraded" | "critical" | "unknown" | "u
 export interface HealthResponse {
   gateway: string;
   execution_mode: "simulated" | "production" | string;
+  orchestrator_mode?: "trueforge" | "stdio" | string;
   dependencies: Record<string, string>;
   timestamp: string;
 }
@@ -156,6 +157,7 @@ export interface ApprovalRecord {
   proposal_id: string;
   action: string;
   target: string;
+  environment?: string;
   change_id?: string | null;
   risk: string;
   blast_radius: string[];
@@ -207,6 +209,70 @@ export interface SecurityStatusResponse {
   transport_mode: string;
   enforce_validation: boolean;
   timestamp: string;
+}
+
+export interface LatencyMetricStat {
+  count: number;
+  total_ms: number;
+  min_ms: number;
+  max_ms: number;
+  avg_ms: number;
+}
+
+export interface OperationalMetricsResponse {
+  scope: string;
+  counters: Record<string, Record<string, number>>;
+  latencies_ms: Record<string, LatencyMetricStat>;
+  durable_summary: Record<string, number>;
+  timestamp: string;
+}
+
+export interface AuditVerifyResponse {
+  valid: boolean;
+  count?: number;
+  head_hash?: string;
+  error?: string;
+}
+
+export interface IncidentTimelineEntry {
+  seq: number;
+  event_id: string;
+  incident_id: string;
+  event_type: string;
+  timestamp: string;
+  request_id?: string | null;
+  approval_id?: string | null;
+  proposal_id?: string | null;
+  operation_id?: string | null;
+  outcome?: string | null;
+  details: Record<string, unknown>;
+}
+
+export interface IncidentTimelineResponse {
+  incident_id: string;
+  items: IncidentTimelineEntry[];
+  count: number;
+  next_cursor?: string | null;
+  has_more?: boolean;
+}
+
+export interface ReconciliationRecord {
+  id?: number;
+  incident_id?: string;
+  approval_id?: string | null;
+  proposal_id?: string | null;
+  operation_id?: string | null;
+  operator: string;
+  outcome: string;
+  reconciled_at: string;
+  details?: Record<string, unknown>;
+}
+
+export interface ReconcileIncidentResponse {
+  incident: IncidentDetail;
+  reconciliation: ReconciliationRecord;
+  history: ReconciliationRecord[];
+  idempotent_replay?: boolean;
 }
 
 export type NavSection =
