@@ -141,5 +141,19 @@ else {
     Write-Host "ℹ️  No generated report.md or escalation_summary.md files found in data/incidents/." -ForegroundColor Gray
 }
 
+# 5. Reset data/budget.sqlite3 (and WAL/SHM sidecars)
+$BudgetDb = Join-Path $RootDir "data\budget.sqlite3"
+foreach ($dbFile in @($BudgetDb, "$BudgetDb-wal", "$BudgetDb-shm")) {
+    if (Test-Path $dbFile) {
+        if ($DryRun) {
+            Write-Host "[DRY RUN] Would remove $dbFile" -ForegroundColor Yellow
+        }
+        else {
+            Remove-Item -Path $dbFile -Force
+            Write-Host "[RESET] Removed budget state file: $dbFile" -ForegroundColor Green
+        }
+    }
+}
+
 Write-Host "`n[DONE] Demo state reset completed successfully." -ForegroundColor Cyan
 

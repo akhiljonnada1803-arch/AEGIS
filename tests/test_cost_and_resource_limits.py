@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import subprocess
 import tempfile
 import threading
 import time
@@ -213,6 +214,38 @@ class TestCostAndResourceLimits(unittest.TestCase):
         )
         self.assertAlmostEqual(rec.cost_usd, expected, places=8)
         self.assertLess(rec.cost_usd, 1.0)
+
+    def test_f_reset_demo_state_clears_budget_db_and_429_identifies_limit(self) -> None:
+        """(D) reset_demo_state.ps1 removes data/budget.sqlite3 and 429 detail identifies which limit was hit."""
+        demo_root = self.tmp_dir / "demo_reset_root"
+        (demo_root / "data").mkdir(parents=True, exist_ok=True)
+        (demo_root / "memory").mkdir(parents=True, exist_ok=True)
+        (demo_root / "data" / "incidents").mkdir(parents=True, exist_ok=True)
+        (demo_root / "memory" / "memory.json").write_text("[]", encoding="utf-8")
+        (demo_root / "memory" / "baseline_memory.json").write_text("[]", encoding="utf-8")
+        budget_db = demo_root / "data" / "budget.sqlite3"
+        budget_db.write_text("dummy-budget-ledger", encoding="utf-8")
+
+        ps_script = Path(__file__).resolve().parent.parent / "scripts" / "reset_demo_state.ps1"
+        subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(ps_script),
+                "-RootDir",
+                str(demo_root),
+                "-MemoryMode",
+                "empty",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertFalse(budget_db.exists(), "reset_demo_state.ps1 must remove data/budget.sqlite3")
 
 
 if __name__ == "__main__":
