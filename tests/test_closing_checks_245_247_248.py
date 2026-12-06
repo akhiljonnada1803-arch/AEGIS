@@ -12,7 +12,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from types import SimpleNamespace
+from mcp_client import MCPClientConfig, MCPClientManager, MCPConnectionConfig
 from security.process_isolation import build_subprocess_env
+from state import ApprovalDecision, HumanApprovalRecord, IncidentState, AlertDetails, issue_approval_token
 
 
 class TestClosingChecks245_247_248(unittest.TestCase):
@@ -95,6 +98,186 @@ class TestClosingChecks245_247_248(unittest.TestCase):
             if script == "apply_fix_server.py":
                 self.assertEqual(ev.get("enforce_validation"), True)
                 self.assertEqual(ev.get("enforce_approval"), True)
+
+    def test_b_real_mcp_subprocesses_full_flow_with_minimised_env(self) -> None:
+        """(B) Full validate -> approve -> apply_fix -> verify_fix -> record_incident_resolution through real MCP subprocesses."""
+        cfg = MCPClientConfig(
+            servers=[
+                MCPConnectionConfig(
+                    name="incident-evidence",
+                    transport="stdio",
+                    command=sys.executable,
+                    args=["evidence_mcp_server.py", "stdio"],
+                    permissions="read_only",
+                    timeout_seconds=15.0,
+                ),
+                MCPConnectionConfig(
+                    name="incident-intel",
+                    transport="stdio",
+                    command=sys.executable,
+                    args=["incident_intel_server.py", "stdio"],
+                    permissions="read_only",
+                    timeout_seconds=15.0,
+                ),
+                MCPConnectionConfig(
+                    name="incident-actions",
+                    transport="stdio",
+                    command=sys.executable,
+                    args=["apply_fix_server.py", "stdio"],
+                    permissions="action",
+                    timeout_seconds=15.0,
+                ),
+            ],
+            audit_log_path=str(self.tmp_dir / "mcp_audit.jsonl"),
+        )
+        env_overrides = {
+            "APPLIED_FIXES_PATH": str(self.tmp_dir / "applied_fixes.jsonl"),
+            "VALIDATIONS_PATH": str(self.tmp_dir / "validations.jsonl"),
+            "APPROVAL_STORE_PATH": str(self.tmp_dir / "approvals.db"),
+            "MEMORY_STORE_PATH": str(self.tmp_dir / "memory.json"),
+            "APPROVAL_SIGNING_SECRET": "closing-b-signing-secret",
+            "ACTIONS_MCP_TOKEN": "closing-b-actions-token",
+            "GROQ_API_KEY": "gsk_unrelated_secret",
+            "ENFORCE_VALIDATION": "1",
+            "ENFORCE_APPROVAL": "1",
+            "PRODUCTION_MODE": "0",
+        }
+
+        def _unwrap(res: dict) -> dict:
+            if isinstance(res, dict) and "result" in res and isinstance(res["result"], dict):
+                return res["result"]
+            if isinstance(res, dict) and "content" in res and isinstance(res["content"], list) and res["content"]:
+                txt = res["content"][0].get("text", "")
+                if isinstance(txt, str) and txt.strip().startswith("{"):
+                    return json.loads(txt)
+            return res
+
+        with mock.patch.dict(os.environ, env_overrides, clear=False):
+            mgr = MCPClientManager(config=cfg)
+            mgr.initialize()
+            approved_state = IncidentState(
+                incident_id="db_conn_leak",
+                severity="critical",
+                alert=AlertDetails(
+                    incident_id="db_conn_leak",
+                    alert_name="db_pool_exhausted",
+                    service="registration-api",
+                    severity="critical",
+                    triggered_at="2026-12-06T00:00:00Z",
+                    metric="db_connections_active",
+                    value=10.0,
+                    threshold=9.0,
+                    description="DB pool exhausted",
+                ),
+                approval_status=HumanApprovalRecord(
+                    decision=ApprovalDecision.APPROVED,
+                    approver="closing-operator",
+                ),
+            )
+            try:
+                for idx, (scenario, act, cid) in enumerate(
+                    (("db_conn_leak", "revert_config", "CFG-204"), ("db_conn_leak_repeat", "revert_config", "CFG-211")),
+                    start=1,
+                ):
+                    prop_id = f"PROP-SUB-{idx}"
+                    val = _unwrap(
+                        mgr.invoke_tool(
+                            "validate_proposal",
+                            {
+                                "incident_id": scenario,
+                                "action": act,
+                                "target": "registration-api",
+                                "change_id": cid,
+                                "proposal_id": prop_id,
+                            },
+                        )
+                    )
+                    self.assertEqual(val.get("status"), "passed", val)
+
+                    tok = issue_approval_token(
+                        scenario,
+                        prop_id,
+                        act,
+                        "registration-api",
+                        cid,
+                        approver="closing-operator",
+                        approval_id=f"APR-SUB-{idx}",
+                    )
+
+                    missing_res = _unwrap(
+                        mgr.invoke_tool(
+                            "apply_fix",
+                            {
+                                "action": act,
+                                "target": "registration-api",
+                                "change_id": cid,
+                                "incident_id": scenario,
+                                "proposal_id": prop_id,
+                                "approval_token": "",
+                            },
+                            incident_state=approved_state,
+                        )
+                    )
+                    self.assertEqual(missing_res.get("status"), "rejected", missing_res)
+
+                    tampered_res = _unwrap(
+                        mgr.invoke_tool(
+                            "apply_fix",
+                            {
+                                "action": act,
+                                "target": "registration-api",
+                                "change_id": cid,
+                                "incident_id": scenario,
+                                "proposal_id": prop_id,
+                                "approval_token": tok + "tamper",
+                            },
+                            incident_state=approved_state,
+                        )
+                    )
+                    self.assertEqual(tampered_res.get("status"), "rejected", tampered_res)
+
+                    applied = _unwrap(
+                        mgr.invoke_tool(
+                            "apply_fix",
+                            {
+                                "action": act,
+                                "target": "registration-api",
+                                "change_id": cid,
+                                "incident_id": scenario,
+                                "proposal_id": prop_id,
+                                "approval_token": tok,
+                            },
+                            incident_state=approved_state,
+                        )
+                    )
+                    self.assertEqual(applied.get("status"), "simulated_applied", applied)
+                    op_id = applied["operation_id"]
+
+                    vf = _unwrap(
+                        mgr.invoke_tool(
+                            "verify_fix",
+                            {"incident_id": scenario, "operation_id": op_id},
+                        )
+                    )
+                    self.assertEqual(vf.get("verdict"), "recovered", vf)
+
+                    rec = _unwrap(
+                        mgr.invoke_tool(
+                            "record_incident_resolution",
+                            {
+                                "incident_id": scenario,
+                                "service": "registration-api",
+                                "top_cause": "HikariPool connection leak",
+                                "fix_applied": act,
+                                "operation_id": op_id,
+                                "proposal_id": prop_id,
+                            },
+                        )
+                    )
+                    self.assertTrue(rec.get("saved"), rec)
+                    self.assertTrue(rec.get("provenance", {}).get("from_verification"), rec)
+            finally:
+                mgr.close()
 
 
 if __name__ == "__main__":
