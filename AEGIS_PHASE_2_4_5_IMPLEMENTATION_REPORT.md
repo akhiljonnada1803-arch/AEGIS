@@ -39,18 +39,27 @@
 | Max LLM calls per incident | `AEGIS_MAX_LLM_CALLS_PER_INCIDENT` | `8` |
 | Max reasoning rounds | `AEGIS_MAX_REASONING_ROUNDS` | `4` |
 | Estimated TrueForge turn cost (USD) | `AEGIS_ESTIMATED_TURN_COST_USD` | `0.02` |
+| Pending approval TTL timeout (seconds) | `AEGIS_PENDING_APPROVAL_TTL_SECONDS` | `600` |
 | SQLite budget store path | `AEGIS_BUDGET_DB_PATH` | `data/budget.sqlite3` |
+
+- **Budget DB lifecycle:** `scripts/reset_demo_state.ps1` removes `data/budget.sqlite3` (plus `-wal` and `-shm` sidecars) on reset.
+- **Slot lifecycle across restarts:** `_reconcile_on_startup()` restores `AWAITING_HUMAN_APPROVAL` sessions into `self.sessions`, so `_active_incident_count_locked()` rebuilds the active slot count accurately. Stuck pending approvals can be rejected via `POST /api/approvals/{approval_id}/decision` (`decision="reject"`) or automatically expire past `AEGIS_PENDING_APPROVAL_TTL_SECONDS` to `ESCALATED` (never auto-approved), releasing their slot.
+- **429 error clarity:** Every `429` response `detail` names the specific limit hit (`Maximum concurrent incidents reached`, `Maximum concurrent SSE subscribers reached`, `Per-incident budget`, `Monthly budget`, `Max LLM call`, or `Max reasoning rounds`).
 
 ---
 
 ## 4. Verification Results
 
-- **Phase 2.4.5 Tests (`python -m pytest tests/test_cost_and_resource_limits.py -v`):** **4 passed** (`26.92s`).
+- **Phase 2.4.5 Tests (`python -m pytest tests/test_cost_and_resource_limits.py -v`):** **8 passed** (`30.15s`).
   - `test_a_concurrent_triggers_enforce_incident_limit`: 5 concurrent threads against `POST /api/incidents/trigger` with `AEGIS_MAX_CONCURRENT_INCIDENTS=2` → exactly 2 `200` and 3 `429`.
   - `test_b_real_gateway_trueforge_path_charges_and_enforces_budget_controller`: TrueForge trigger charges `/api/cost/summary` (`total_cost_usd > 0`) and rejects the second trigger (`429`) when monthly/per-incident budget is exhausted.
   - `test_c_sse_subscriber_limit_enforced_and_released_on_disconnect`: `EventBus(max_subscribers=2)` rejects the 3rd subscriber with `SubscriberLimitError` and allows a new subscriber after `unsubscribe()`.
   - `test_d_limit_hit_fails_cleanly_without_leaking_or_dropping_pending_approval`: Hitting `429` leaves `ctrl.sessions` clean (no half-started incident), preserves the pending approval for the active incident, allows approval & completion, and releases the slot for the next trigger.
-- **Full Backend Pytest Suite (`python -m pytest tests -v --tb=short`):** **310 passed, 2 skipped, 63 subtests passed** (`282.16s`).
+  - `test_e_cost_tracker_does_not_double_count_tokens_and_cost_usd`: Confirms `CostTracker.record_usage` computes cost from tokens when `input_tokens`/`output_tokens > 0` and does not double-count `cost_usd`.
+  - `test_f_reset_demo_state_clears_budget_db_and_429_identifies_limit`: Confirms `scripts/reset_demo_state.ps1` removes `data/budget.sqlite3`.
+  - `test_g_restart_rebuilds_active_slots_and_expires_stale_pending_approval`: Confirms Gateway restart rebuilds active slot count (`429` while active) and stale pending approvals past `AEGIS_PENDING_APPROVAL_TTL_SECONDS` expire to `ESCALATED` (never auto-approved) and free their slot.
+  - `test_h_budget_exhausted_between_approval_and_verification_ends_applied_unverified`: Confirms budget exhaustion after approval and before verification skips the verification turn and ends applied-but-unverified (`ESCALATED`, `reconciliation_required=True`, non-empty report, slot released).
+- **Full Backend Pytest Suite (prior to closing-check test/TTL additions):** `python -m pytest tests -v --tb=short` → **310 passed, 2 skipped, 63 subtests passed** (`282.16s`).
   - Skipped: `tests/test_backup_recovery.py::TestBackupAndRecovery::test_09_posix_permissions_enforced` (Windows host) and `tests/test_trueforge_readonly_spike.py::TestTrueForgeReadonlySpikeLive::test_live_readonly_trueforge_investigation_bad_deploy` (live TrueForge offline skip).
   - Regression-verified unchanged: `tests/test_gateway_api.py` (normal single-incident flow, approval, `409 Conflict`, CSRF, and all 6 approval-reaching demo scenarios in stdio mode).
 - **Frontend Tests & Build:**
@@ -59,11 +68,11 @@
 
 ---
 
-## 5. Test-Proven vs Not-Live-Verified & Limitations
+## 5. Test-Proven vs Not-Live-Verified & Router Finding
 
-- **Test-proven:** Concurrent-incident caps (`429` with threads), atomic SQLite WAL budget reservation/reconciliation on the `GatewayController` -> `TrueForgeAdapter` path (using a mocked `TrueForgeAdapter.start_incident_turn`), SSE subscriber limit + disconnect release, slot preservation for pending-approval incidents, and normal 6-scenario stdio flow.
+- **Test-proven:** Concurrent-incident caps (`429` with threads), atomic SQLite WAL budget reservation/reconciliation on the `GatewayController` → `TrueForgeAdapter` path (via mocked `TrueForgeAdapter` methods), `CostTracker` non-double-counting, SSE subscriber limit + disconnect release, `reset_demo_state.ps1` budget DB cleanup, restart slot rebuild + pending-approval TTL expiry (`ESCALATED`, never auto-approved), post-approval verification budget exhaustion (`ESCALATED` applied-but-unverified), and normal 6-scenario stdio flow.
 - **Not live-verified:** Live TrueForge / paid-model token billing and multi-turn TrueForge cost reconciliation were not run against a live TrueForge runtime or paid LLM provider (per offline constraint).
-- **Router limitation:** `ModelRouter.route()` is connected to `GatewayController._reserve_trueforge_turn_budget()` for budget-gated routing and `TIER_3_HUMAN_ESCALATION` enforcement, but TrueForge's agent model in `config/trueforge/agent_manifest.json` is static for standard turns (rather than dynamically swapped per turn), and `TrueForgeAdapter` does not yet extract per-turn token counts from TrueForge responses so turns are charged using `AEGIS_ESTIMATED_TURN_COST_USD`.
+- **Router finding:** On the real TrueForge path (`GatewayController._reserve_trueforge_turn_budget`), `ModelRouter.route()` is called with `deterministic_confidence=0.0` and `conflicting_evidence=False`, so it selects `TIER_2_ADVANCED` (`google-gemini/gemini-2.5-pro`) — or `TIER_3_HUMAN_ESCALATION` when budget is exhausted. **It only gates budget and records `google-gemini/gemini-2.5-pro` in `CostTracker`; it does NOT dynamically change which model TrueForge runs**, because standard TrueForge turns use the static agent configuration in `config/trueforge/agent_manifest.json`. Additionally, `TrueForgeAdapter` does not yet extract per-turn token counts from TrueForge responses, so turns are charged using `AEGIS_ESTIMATED_TURN_COST_USD`.
 
 ---
 
