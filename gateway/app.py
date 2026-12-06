@@ -2475,9 +2475,6 @@ class GatewayController:
         ):
             raise HTTPException(status_code=409, detail=f"Invalid or reused re-plan proposal_id '{raw_prop_id}'.")
 
-        if st.proposed_remediation:
-            st.remediation_history.append(st.proposed_remediation)
-
         proposal = RemediationProposal(
             action_id=raw_prop_id,
             action=paused.action,
@@ -2488,10 +2485,12 @@ class GatewayController:
             risk="medium",
             requires_approval=True,
         )
-        _populate_state_from_trueforge_artifacts(st, proposal, getattr(paused, "investigation_artifacts", {}))
         apr_id = f"APR-{st.incident_id}-{proposal.action_id}"
 
         with self._lock:
+            if st.proposed_remediation:
+                st.remediation_history.append(st.proposed_remediation)
+            _populate_state_from_trueforge_artifacts(st, proposal, getattr(paused, "investigation_artifacts", {}))
             self._approval_gates.pop(st.incident_id, None)
             st.retry_count += 1
             st.status = IncidentStatus.AWAITING_HUMAN_APPROVAL
@@ -2594,14 +2593,24 @@ class GatewayController:
             failed_prop = str(latest_apr.get("proposal_id") or "")
             failed_act = str(latest_apr.get("action") or "")
             ver_details = st.verification_result.details if st.verification_result else "Previous remediation failed verification."
+            prev_status = st.status
+            st.status = IncidentStatus.RETRYING
+            self._update_timestamp(incident_id)
 
-        self._trigger_trueforge_replan(
-            st=st,
-            session_id=sess_id,
-            failed_proposal_id=failed_prop,
-            failed_action=failed_act,
-            verification_details=ver_details,
-        )
+        try:
+            self._trigger_trueforge_replan(
+                st=st,
+                session_id=sess_id,
+                failed_proposal_id=failed_prop,
+                failed_action=failed_act,
+                verification_details=ver_details,
+            )
+        except Exception:
+            with self._lock:
+                if st.status == IncidentStatus.RETRYING:
+                    st.status = prev_status
+                    self._update_timestamp(incident_id)
+            raise
         return self.get_incident_detail(incident_id)
 
     def decide_approval(
