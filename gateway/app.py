@@ -622,7 +622,12 @@ class GatewayController:
         self.active_incident_id: Optional[str] = None
         self.cost_tracker = CostTracker()
         self.max_concurrent_incidents = _parse_pos_int_env("AEGIS_MAX_CONCURRENT_INCIDENTS", 10)
-        self.pending_approval_ttl_seconds = _parse_pos_float_env("AEGIS_PENDING_APPROVAL_TTL_SECONDS", 600.0)
+        is_prod_mode = (
+            os.environ.get("PRODUCTION_MODE", "").strip() == "1"
+            or os.environ.get("AEGIS_ENV", "").strip().lower() == "production"
+        )
+        default_ttl_s = 600.0 if is_prod_mode else 1800.0
+        self.pending_approval_ttl_seconds = _parse_pos_float_env("AEGIS_PENDING_APPROVAL_TTL_SECONDS", default_ttl_s)
         self.estimated_turn_cost_usd = _parse_pos_float_env("AEGIS_ESTIMATED_TURN_COST_USD", 0.02)
         budget_cfg = BudgetConfig(
             per_incident_usd=_parse_pos_float_env("AEGIS_PER_INCIDENT_BUDGET_USD", 0.25),
@@ -1293,7 +1298,7 @@ class GatewayController:
                 details={"action": proposal.action, "target": proposal.target},
             )
             ready_ev.set()
-            if not dec_ev.wait(timeout=600):
+            if not dec_ev.wait(timeout=self.pending_approval_ttl_seconds):
                 return ApprovalDecision.REJECTED, "Gateway-Timeout", "Approval timed out", None
             with self._lock:
                 res = gate["decision"] or (ApprovalDecision.REJECTED, "Operator", "No decision", None)
@@ -1602,7 +1607,7 @@ class GatewayController:
                 )
                 ready_ev.set()
 
-                if not dec_ev.wait(timeout=600):
+                if not dec_ev.wait(timeout=self.pending_approval_ttl_seconds):
                     adapter.submit_tool_approval(
                         paused.session_id, paused.turn_id, paused.tool_call_id, paused.thread_id,
                         allow=False, reason="Gateway approval timed out",
@@ -2606,6 +2611,7 @@ class GatewayController:
         enum_dec = ApprovalDecision.APPROVED if dec_norm == "approve" else ApprovalDecision.REJECTED
 
         with self._lock:
+            self._expire_stale_pending_approvals_locked()
             apr = self.approvals.get(approval_id)
             if not apr:
                 raise HTTPException(status_code=404, detail=f"Approval '{approval_id}' not found")

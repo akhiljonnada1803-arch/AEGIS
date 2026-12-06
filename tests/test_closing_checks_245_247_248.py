@@ -8,13 +8,17 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from fastapi.testclient import TestClient
+
 from types import SimpleNamespace
 import apply_fix_server
 from evidence_mcp_server import query_metrics
+from gateway.app import create_app
 from incident_intel_server import record_incident_resolution, validate_proposal, verify_fix
 from mcp_client import MCPClientConfig, MCPClientManager, MCPConnectionConfig
 from security.key_manager import KeyManagementError
@@ -356,6 +360,52 @@ class TestClosingChecks245_247_248(unittest.TestCase):
                     proposal_id=prop_id,
                 )
                 self.assertTrue(rec.get("saved"), rec)
+
+    def test_d_approval_decision_racing_with_ttl_expiry_returns_409_and_never_applies_fix(self) -> None:
+        """(D) An approval decision racing with TTL expiry returns 409 Conflict and never applies a fix."""
+        with mock.patch.dict(
+            os.environ,
+            {
+                "AEGIS_OPERATOR_USERNAME": "sec-operator",
+                "AEGIS_OPERATOR_PASSWORD": "ValidOperatorPassword!245",
+                "AEGIS_AUTH_DB_PATH": str(self.tmp_dir / "operator_auth.sqlite3"),
+                "GATEWAY_DB_PATH": str(self.tmp_dir / "gateway_state.db"),
+                "APPLIED_FIXES_PATH": str(self.tmp_dir / "applied_fixes.jsonl"),
+                "VALIDATIONS_PATH": str(self.tmp_dir / "validations.jsonl"),
+                "APPROVAL_STORE_PATH": str(self.tmp_dir / "approvals.db"),
+                "MEMORY_STORE_PATH": str(self.tmp_dir / "memory.json"),
+                "AEGIS_BUDGET_DB_PATH": str(self.tmp_dir / "budget.sqlite3"),
+                "AEGIS_PENDING_APPROVAL_TTL_SECONDS": "1",
+                "ENFORCE_VALIDATION": "1",
+                "ENFORCE_APPROVAL": "1",
+                "PRODUCTION_MODE": "0",
+            },
+            clear=False,
+        ):
+            app = create_app()
+            client = TestClient(app)
+            login_resp = client.post(
+                "/api/auth/login",
+                json={"username": "sec-operator", "password": "ValidOperatorPassword!245"},
+            )
+            self.assertEqual(login_resp.status_code, 200)
+            headers = {"X-CSRF-Token": client.cookies.get("aegis_csrf", "")}
+
+            r1 = client.post("/api/incidents/trigger", json={"scenario": "bad_deploy"}, headers=headers)
+            self.assertEqual(r1.status_code, 200, r1.text)
+            inc1 = r1.json()["id"]
+            apprs = client.get("/api/approvals").json().get("items") or client.get("/api/approvals").json().get("approvals", [])
+            apr_id = [a for a in apprs if a["incident_id"] == inc1 and a["status"] == "pending"][0]["approval_id"]
+
+            time.sleep(1.15)
+            r_dec = client.post(
+                f"/api/approvals/{apr_id}/decision",
+                json={"decision": "approve", "approver": "sec-operator", "reason": "Late approval"},
+                headers=headers,
+            )
+            self.assertEqual(r_dec.status_code, 409, f"Expired approval must return 409 Conflict, got {r_dec.status_code}: {r_dec.text}")
+            fixes_path = Path(os.environ["APPLIED_FIXES_PATH"])
+            self.assertFalse(fixes_path.exists() and fixes_path.read_text(encoding="utf-8").strip())
 
 
 if __name__ == "__main__":
