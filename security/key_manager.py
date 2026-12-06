@@ -60,14 +60,18 @@ class KeyManager:
                     )
                 self._keyring[key_id] = self._decode_env_key(raw_env)
             else:
+                is_prod = (
+                    os.environ.get("PRODUCTION_MODE", "").strip() == "1"
+                    or os.environ.get("AEGIS_ENV", "").strip().lower() == "production"
+                )
                 dev_ok = (
                     allow_ephemeral_dev_key
                     if allow_ephemeral_dev_key is not None
-                    else os.environ.get("AEGIS_ALLOW_DEV_EPHEMERAL_KEY", "0") == "1"
+                    else (not is_prod and os.environ.get("AEGIS_ALLOW_DEV_EPHEMERAL_KEY", "0") == "1")
                 )
                 if not dev_ok:
                     raise KeyManagementError(
-                        "AEGIS_DATA_ENCRYPTION_KEY is not configured; refusing plaintext fallback (fail-closed)."
+                        "AEGIS_DATA_ENCRYPTION_KEY is not configured; refusing plaintext fallback or ephemeral dev key in production (fail-closed)."
                     )
                 self._keyring[key_id] = AESGCM.generate_key(bit_length=256)
 
