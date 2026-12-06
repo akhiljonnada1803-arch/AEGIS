@@ -1937,6 +1937,13 @@ class GatewayController:
                     approval_id=apr_id,
                 )
                 st.status = IncidentStatus.ESCALATED
+                rej_reason = (dec_reason or "").strip() or f"Rejected by {dec_approver}"
+                st.escalation_reason = rej_reason
+                st.add_timeline_event(f"Approval rejected by {dec_approver}: {rej_reason}")
+                st.report_text = sanitize_log_text(
+                    write_escalation_summary(st, f"Approval rejected by {dec_approver}: {rej_reason}"),
+                    max_len=_MAX_REPORT_CHARS,
+                )
                 self._update_timestamp(st.incident_id)
                 self._persist_incident(
                     st,
