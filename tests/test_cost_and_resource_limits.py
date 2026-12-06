@@ -247,6 +247,43 @@ class TestCostAndResourceLimits(unittest.TestCase):
         )
         self.assertFalse(budget_db.exists(), "reset_demo_state.ps1 must remove data/budget.sqlite3")
 
+    def test_g_restart_rebuilds_active_slots_and_expires_stale_pending_approval(self) -> None:
+        """(E) Restart rebuilds active slot count from SQLite and stale pending approvals expire to ESCALATED (never auto-approve)."""
+        with mock.patch.dict(os.environ, {"AEGIS_MAX_CONCURRENT_INCIDENTS": "1"}):
+            app1 = create_app()
+            client1 = TestClient(app1)
+            headers1 = self._login(client1)
+            r1 = client1.post("/api/incidents/trigger", json={"scenario": "bad_deploy"}, headers=headers1)
+            self.assertEqual(r1.status_code, 200, r1.text)
+            inc1 = r1.json()["id"]
+
+        # Simulate gateway restart against the same GATEWAY_DB_PATH
+        with mock.patch.dict(
+            os.environ,
+            {
+                "AEGIS_MAX_CONCURRENT_INCIDENTS": "1",
+                "AEGIS_PENDING_APPROVAL_TTL_SECONDS": "1",
+            },
+        ):
+            app2 = create_app()
+            ctrl2 = app2.state.controller
+            with ctrl2._lock:
+                self.assertEqual(ctrl2._active_incident_count_locked(), 1)
+            client2 = TestClient(app2)
+            headers2 = self._login(client2)
+
+            # Immediately after restart, slot is still held -> 429
+            r_busy = client2.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=headers2)
+            self.assertEqual(r_busy.status_code, 429, f"Expected 429 while rebuilt pending incident holds slot, got {r_busy.status_code}")
+
+            # Age past TTL -> stale pending incident expires safely to ESCALATED (never auto-approved) and frees slot
+            time.sleep(1.15)
+            r_after = client2.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=headers2)
+            self.assertEqual(r_after.status_code, 200, f"Expected stale pending incident to expire and free slot, got {r_after.status_code}: {r_after.text}")
+            self.assertEqual(ctrl2.sessions[inc1].status.value, "ESCALATED")
+            fixes_path = Path(os.environ["APPLIED_FIXES_PATH"])
+            self.assertFalse(fixes_path.exists() and fixes_path.read_text(encoding="utf-8").strip())
+
 
 if __name__ == "__main__":
     unittest.main()

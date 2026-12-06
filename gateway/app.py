@@ -622,6 +622,7 @@ class GatewayController:
         self.active_incident_id: Optional[str] = None
         self.cost_tracker = CostTracker()
         self.max_concurrent_incidents = _parse_pos_int_env("AEGIS_MAX_CONCURRENT_INCIDENTS", 10)
+        self.pending_approval_ttl_seconds = _parse_pos_float_env("AEGIS_PENDING_APPROVAL_TTL_SECONDS", 600.0)
         self.estimated_turn_cost_usd = _parse_pos_float_env("AEGIS_ESTIMATED_TURN_COST_USD", 0.02)
         budget_cfg = BudgetConfig(
             per_incident_usd=_parse_pos_float_env("AEGIS_PER_INCIDENT_BUDGET_USD", 0.25),
@@ -926,6 +927,55 @@ class GatewayController:
         )
         return sum(1 for st in self.sessions.values() if st.status not in terminal)
 
+    def _expire_stale_pending_approvals_locked(self) -> None:
+        """Expire stale AWAITING_HUMAN_APPROVAL incidents to ESCALATED (never auto-approve) to free slots."""
+        now_dt = datetime.now(timezone.utc)
+        now_iso = now_dt.isoformat()
+        ttl_s = self.pending_approval_ttl_seconds
+        for inc_id, st in list(self.sessions.items()):
+            if st.status != IncidentStatus.AWAITING_HUMAN_APPROVAL:
+                continue
+            ts_raw = self.updated_at_by_incident.get(inc_id) or self.created_at_by_incident.get(inc_id) or ""
+            if not ts_raw:
+                continue
+            try:
+                ts_dt = datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
+                if ts_dt.tzinfo is None:
+                    ts_dt = ts_dt.replace(tzinfo=timezone.utc)
+            except Exception:
+                continue
+            if (now_dt - ts_dt).total_seconds() < ttl_s:
+                continue
+
+            reason = f"Pending approval expired after {ttl_s:.0f}s TTL timeout."
+            st.status = IncidentStatus.ESCALATED
+            st.escalation_reason = reason
+            if not st.report_text:
+                st.report_text = write_escalation_summary(st, reason)
+            self._update_timestamp(inc_id)
+            self._persist_incident(
+                st,
+                audit_events=[("incident.escalated", {"reason": "pending_approval_ttl_expired"})],
+            )
+            for apr_id, apr in self.approvals.items():
+                if apr.get("incident_id") == inc_id and apr.get("status") == "pending":
+                    self.store.decide_approval_atomic(
+                        approval_id=apr_id,
+                        decision_status="rejected",
+                        approver="System-TTL",
+                        reason=reason,
+                        decided_at=now_iso,
+                        audit_event=("approval.expired", {"approval_id": apr_id, "incident_id": inc_id}),
+                    )
+                    apr["status"] = "rejected"
+                    apr["decided_by"] = "System-TTL"
+                    apr["decision_reason"] = reason
+                    apr["decided_at"] = now_iso
+            gate = self._approval_gates.get(inc_id)
+            if gate is not None:
+                gate["decision"] = (ApprovalDecision.REJECTED, "System-TTL", reason, None)
+                gate["decision_event"].set()
+
     def _reserve_trueforge_turn_budget(
         self,
         incident_id: str,
@@ -990,6 +1040,7 @@ class GatewayController:
         """Atomically allocate and reserve a unique incident run ID across memory and SQLite."""
         base_incident_id = template_alert.incident_id
         with self._lock:
+            self._expire_stale_pending_approvals_locked()
             if self._active_incident_count_locked() >= self.max_concurrent_incidents:
                 raise HTTPException(
                     status_code=429,
