@@ -1706,7 +1706,19 @@ class GatewayController:
                 self._reconcile_trueforge_turn_budget(tf_res_id, incident_id, 0.0, tf_model)
             self._rollback_unstarted_reservation(incident_id, prev_active_id, exc)
             raise HTTPException(status_code=503, detail=f"Failed starting incident worker: {exc}") from exc
-        ready_ev.wait(timeout=30.0 if exec_mode == "trueforge" else 10.0)
+        stdio_ready_timeout_s = _parse_pos_float_env("AEGIS_STDIO_READY_TIMEOUT_S", 25.0)
+        wait_timeout_s = 30.0 if exec_mode == "trueforge" else stdio_ready_timeout_s
+        if not ready_ev.wait(timeout=wait_timeout_s):
+            worker_alive = t.is_alive()
+            log_event(
+                _gw_logger,
+                logging.WARNING,
+                "worker.readiness_timeout" if worker_alive else "worker.startup_failed",
+                incident_id=incident_id,
+                execution_mode=exec_mode,
+                timeout_s=wait_timeout_s,
+                worker_alive=worker_alive,
+            )
         return self.get_incident_detail(incident_id)
 
     def run_readonly_trueforge_investigation(

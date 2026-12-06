@@ -58,7 +58,16 @@ ctrl = GatewayController()
 for sc in ("db_conn_leak", "db_conn_leak_repeat"):
     det = ctrl.trigger_scenario(sc)
     inc_id = det["id"]
-    apprs = [a for a in ctrl.approvals.values() if a["incident_id"] == inc_id and a["status"] == "pending"]
+    deadline = time.monotonic() + 15.0
+    apprs = []
+    while time.monotonic() < deadline:
+        apprs = [a for a in ctrl.approvals.values() if a["incident_id"] == inc_id and a["status"] == "pending"]
+        if apprs:
+            break
+        cur_st = ctrl.sessions.get(inc_id)
+        if cur_st is not None and cur_st.status.value in ("ESCALATED", "CLOSED", "NOT_RECOVERED"):
+            raise AssertionError(f"Worker terminated early ({cur_st.status.value}): {cur_st.errors} / {cur_st.escalation_reason}")
+        time.sleep(0.1)
     assert len(apprs) == 1, apprs
     res = ctrl.decide_approval(apprs[0]["approval_id"], "approve", "Verified", "demo-operator")
     st = ctrl.sessions[inc_id]
