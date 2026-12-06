@@ -35,7 +35,7 @@ class TestGatewayCrashRecovery(unittest.TestCase):
             "GATEWAY_DB_PATH": os.path.join(tmp_dir, "gateway.db"),
             "APPLIED_FIXES_PATH": os.path.join(tmp_dir, "applied_fixes.jsonl"),
             "APPROVAL_STORE_PATH": os.path.join(tmp_dir, "consumed_approvals.db"),
-            "VALIDATIONS_LOG_PATH": os.path.join(tmp_dir, "validations.jsonl"),
+            "VALIDATIONS_PATH": os.path.join(tmp_dir, "validations.jsonl"),
             "AEGIS_ENV": "development",
             "AEGIS_EXECUTION_MODE": "trueforge",
             "APPROVAL_SIGNING_SECRET": "recovery-test-signing-secret-2026",
