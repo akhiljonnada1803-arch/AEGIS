@@ -10,7 +10,12 @@ from pathlib import Path
 from typing import Dict, Optional
 
 import logging
-from state import verify_approval_token
+from state import (
+    ALLOWED_REMEDIATION_ACTIONS,
+    ALLOWED_REMEDIATION_TARGETS,
+    SERVICE_ALLOWED_ACTIONS,
+    verify_approval_token,
+)
 from security.structured_logging import get_structured_logger, log_event
 from storage.approval_store import SQLiteApprovalStore
 from storage.encrypted_records import append_jsonl_record, read_jsonl_records
@@ -40,14 +45,8 @@ except Exception:
 
 mcp = MCPServer("incident-actions")
 
-ALLOWED_ACTIONS = {"revert_config", "rollback_deploy", "restart_service", "scale_down"}
-ALLOWED_TARGETS = {
-    "checkout-api",
-    "registration-api",
-    "notification-service",
-    "apache-service",
-    "ssh-service",
-}
+ALLOWED_ACTIONS = ALLOWED_REMEDIATION_ACTIONS
+ALLOWED_TARGETS = ALLOWED_REMEDIATION_TARGETS
 _APPROVAL_CONSUME_LOCK = threading.Lock()
 
 
@@ -145,6 +144,11 @@ def apply_fix(
         return {"status": "rejected", "reason": f"Unknown action: {action}"}
     if eff_target not in ALLOWED_TARGETS:
         return {"status": "rejected", "reason": f"Unknown target: {eff_target}"}
+    if action not in SERVICE_ALLOWED_ACTIONS.get(eff_target, set()):
+        return {
+            "status": "rejected",
+            "reason": f"Action '{action}' is not allowed for target service '{eff_target}'.",
+        }
 
     inc_s = (incident_id or "").strip()
     prop_s = (proposal_id or "").strip()

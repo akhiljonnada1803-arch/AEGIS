@@ -23,6 +23,22 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 
+ALLOWED_REMEDIATION_ACTIONS = {"revert_config", "rollback_deploy", "restart_service", "scale_down"}
+ALLOWED_REMEDIATION_TARGETS = {
+    "checkout-api",
+    "registration-api",
+    "notification-service",
+    "apache-service",
+    "ssh-service",
+}
+SERVICE_ALLOWED_ACTIONS: Dict[str, set[str]] = {
+    "apache-service": {"revert_config", "restart_service"},
+    "checkout-api": {"rollback_deploy", "revert_config", "restart_service"},
+    "registration-api": {"revert_config", "restart_service"},
+    "notification-service": {"restart_service", "scale_down"},
+    "ssh-service": {"revert_config", "restart_service"},
+}
+
 _EPHEMERAL_APPROVAL_SECRET = secrets.token_hex(32)
 
 

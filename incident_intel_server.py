@@ -22,6 +22,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from security.structured_logging import get_structured_logger, log_event
+from state import (
+    ALLOWED_REMEDIATION_ACTIONS,
+    ALLOWED_REMEDIATION_TARGETS,
+    SERVICE_ALLOWED_ACTIONS,
+)
 from storage.encrypted_records import append_jsonl_record, read_jsonl_records
 
 _int_logger = get_structured_logger("intel-mcp", "aegis.intel_mcp")
@@ -483,8 +488,34 @@ def validate_proposal(
         warnings: List[str] = []
         measured_delta: Optional[int] = None
 
-        # Check A: Missing or invalid change_id
+        # Check A: Allowlist, service-to-target consistency, and change_id
         action_clean = action.strip().lower()
+        alert_service = ""
+        alert_file_check = inc_dir / "alert.json"
+        if alert_file_check.exists():
+            try:
+                alert_service = str(json.loads(alert_file_check.read_text(encoding="utf-8")).get("service") or "").strip()
+            except Exception:
+                alert_service = ""
+
+        allowlist_errors: List[str] = []
+        if action_clean not in ALLOWED_REMEDIATION_ACTIONS:
+            allowlist_errors.append(f"Action '{action}' is not in ALLOWED_REMEDIATION_ACTIONS.")
+        if target not in ALLOWED_REMEDIATION_TARGETS:
+            allowlist_errors.append(f"Target '{target}' is not in ALLOWED_REMEDIATION_TARGETS.")
+        elif action_clean not in SERVICE_ALLOWED_ACTIONS.get(target, set()):
+            allowlist_errors.append(f"Action '{action}' is not allowed for target service '{target}'.")
+        if alert_service and target != alert_service:
+            allowlist_errors.append(
+                f"Target '{target}' does not match incident alert service '{alert_service}'."
+            )
+
+        if allowlist_errors:
+            failed_reasons.extend(allowlist_errors)
+            checks["allowlist_check"] = {"passes": False, "reasons": allowlist_errors}
+        else:
+            checks["allowlist_check"] = {"passes": True, "target": target, "action": action_clean}
+
         if action_clean in ("revert_config", "rollback_deploy"):
             if not change_id:
                 failed_reasons.append(

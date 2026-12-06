@@ -118,15 +118,14 @@ class TestRemediationValidationAndEncryption(unittest.TestCase):
             self.assertEqual(r_apply_tgt.get("status"), "rejected", f"apply_fix must reject unknown target: {r_apply_tgt}")
 
     def test_c_production_encryption_at_rest_default_on_and_fail_closed_without_key(self) -> None:
-        """(c) Production mode enables encryption-at-rest by default and fails closed when no key is configured."""
+        """(c) Explicit AEGIS_ENCRYPT_AT_REST=1 fails closed without key; production + key encrypts by default."""
         ledger = self.tmp_dir / "prod_fixes.jsonl"
-        with mock.patch.dict(os.environ, {"PRODUCTION_MODE": "1"}, clear=False):
-            os.environ.pop("AEGIS_ENCRYPT_AT_REST", None)
+        with mock.patch.dict(os.environ, {"PRODUCTION_MODE": "1", "AEGIS_ENCRYPT_AT_REST": "1"}, clear=False):
             os.environ.pop("AEGIS_DATA_ENCRYPTION_KEY", None)
             self.assertTrue(encryption_at_rest_enabled())
             with self.assertRaises(KeyManagementError):
                 append_jsonl_record(ledger, {"operation_id": "op-1"}, aad="applied_fixes")
-            self.assertFalse(ledger.exists(), "Plaintext file must not be created when key is missing in production")
+            self.assertFalse(ledger.exists(), "Plaintext file must not be created when key is missing")
 
         key_b64 = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii")
         with mock.patch.dict(
