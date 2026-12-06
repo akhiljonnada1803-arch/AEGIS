@@ -76,3 +76,42 @@
 - **TrueForge-Mode Mock Drills (`tests/test_final_verification_241_248.py::test_f`):**
   - `metrics-timeout` drill (`bad_deploy` with `metrics_timeout=True`): **2 LLM calls** across **2 rounds** (start round 1 + verification round 2), leaving **6 calls** and **2 rounds** headroom for an extra re-plan under the default `8`-call / `4`-round limits.
   - `rejected-approval` drill (`bad_deploy` rejected): **1 LLM call** in **1 round** (start round 1 only), leaving **7 calls** and **3 rounds** headroom under the default `8`-call / `4`-round limits.
+
+---
+
+## 5. TrueForge MCP Tool Discovery & Execution Reliability (Phase 2.4.8 Live Recovery)
+
+### A. Deferred MCP Protocol Investigation (`TrueForge v0.188.0`)
+- Inspected `@truefoundry/trueforge-core/dist/core/runtime/DeferredTool.mjs`: TrueForge v0.188.0 supports `"preload": false` via `DeferredTool` (`list_tools`, `get_tool_info`, `get_tool_output_schema`, `call_tool`), where `list_tools`/`get_tool_info` are top-level tools and `serverMap` holds only registered MCP servers (`incident-evidence`, `incident-intel`, `incident-actions`).
+- Under Groq's 8,000 TPM limit, `alibaba/gpt-oss-120b` mis-invoked `call_tool(mcp_server="deferred-tools", tool_name="get_tool_info")` and `recall_similar_incidents({})` without `incident_id`, stalling before `rank_root_causes`/`validate_proposal`.
+- **Compatibility Fix (`config/trueforge/agent_manifest.json`):** Enabled `"preload": true` with all 6 essential `incident-intel` tools (`recall_similar_incidents`, `rank_root_causes`, `validate_proposal`, `get_runbook`, `verify_fix`, `record_incident_resolution`) in `preload_tools`, trimmed `instructions` (reducing instruction tokens from `613` to `398–410` per call), removed the invalid `reason` arg from `validate_proposal` instructions, and kept `require_approval_for_tools: ["apply_fix"]`.
+
+### B. Rate-Limit & Deadline Hardening (`gateway/services/trueforge_adapter.py`)
+- Updated `TrueForgeAdapter._poll_with_rate_limit_resume()` to parse provider `Retry-After` / `"try again in Xs"` hints and apply bounded exponential backoff with jitter (`2.0s`–`64.0s`) instead of a fixed `52.0s` wait.
+- Preserved `max_rl_retries` cap, incident `timeout_s` deadline, no-duplicate-execution guard (`apply_fix` already in `accumulated_tools`), and no silent model switching.
+
+### C. Regression Tests (`tests/test_trueforge_reliability_248.py`)
+- Added **6** tests covering required MCP tool schemas/arguments, `incident-intel` manifest preloading + `apply_fix` approval gate, `call_tool` envelope unwrapping + error handling, `Retry-After` + bounded backoff + retry budget + no model switch, no retry past `apply_fix`, and `BudgetController` exhaustion + unapproved `apply_fix` refusal.
+
+### D. Live TrueForge `db_conn_leak` Execution Transcript (Non-Mocked)
+- **Runtime / Model:** `TrueForge v0.188.0 · standalone` (`http://localhost:8790`), `incident-orchestrator`, `alibaba/gpt-oss-120b` (Groq `openai/gpt-oss-120b`), `AEGIS_ENCRYPT_AT_REST=1`.
+- **Gateway Incident:** `IR-001-770bd7ce1f664f71` -> **`status: "awaiting_approval"`** (`raw_status: "AWAITING_HUMAN_APPROVAL"`).
+- **TrueForge Session / Approval Turn:** Session `01m95kc20ha9907f83f8kvf13g`, approval pause turn `01m95kg2n4pmkjvpv96vcft3a0`, `tool_call_id: fc_4730b82a-4052-425e-8b34-4b581131a113` (`thread_id: "main"`).
+- **Executed MCP Tool Sequence:**
+  1. `search_logs(incident_id="IR-001-770bd7ce1f664f71", limit=10, raw_window=false)` -> `129` `HikariPool` errors (`Turn 01m95kc21bk8wxb31m51jdt9qh`, `input_tokens: 2640, output_tokens: 414`)
+  2. `get_deploy_history(incident_id="IR-001-770bd7ce1f664f71", service="registration-api")` -> `CFG-204` (`Turn 01m95kc21bk8wxb31m51jdt9qh`, `input_tokens: 2775, output_tokens: 62`; hit Groq 429 `3.885s` -> resumed)
+  3. `query_metrics(incident_id="IR-001-770bd7ce1f664f71", inject_timeout=false)` -> `error_rate_pct` peak `24`, `db_connections_active` peak `10` (`Turn 01m95kcgks6mtf36wjv69xg1yf`, `input_tokens: 3096, output_tokens: 126`; hit Groq 429 `12.5175s` -> resumed)
+  4. `recall_similar_incidents(incident_id="IR-001-770bd7ce1f664f71", service="registration-api", symptoms=...)` -> `success: true, match_found: false` (`Turn 01m95kd6sp3x83zgtvg88x2vjf`, `input_tokens: 3331, output_tokens: 320`; hit Groq 429 `17.16s` -> resumed)
+  5. `rank_root_causes` -> `H1` (`0.98`, `Config change reduced connection pool`, `revert_config`), `H2` (`0.13`, eliminated), `H3` (`0.05`, eliminated), `H4` (`0.05`, eliminated)
+  6. `validate_proposal(incident_id="IR-001-770bd7ce1f664f71", proposal_id="PROP-IR-001-770bd7ce1f664f71-1", action="revert_config", target="registration-api", change_id="CFG-204")` -> `status: "passed"`
+  7. `apply_fix(...)` -> paused at `APR-IR-001-770bd7ce1f664f71-PROP-IR-001-770bd7ce1f664f71-1` (`PENDING`, zero unapproved execution).
+
+### E. Updated Capability Verification Matrix
+| Capability | Live-Verified in TrueForge Run? | Evidence / Note |
+| :--- | :--- | :--- |
+| **Tool Approval (Compulsory)** | **YES** | Paused at `apply_fix` (`APR-IR-001-770bd7ce1f664f71-...` `PENDING`) |
+| **MCP Tools** | **YES** | All 3 SSE servers (`incident-evidence`, `incident-intel`, `incident-actions`) called live |
+| **Memory (via `incident-intel` MCP)** | **YES (read)** / **Configured (write)** | `recall_similar_incidents` executed live (`match_found: false`); `memory.enabled: false` in manifest |
+| **Dynamic Sub-Agents** | **NO (ran on `main`)** | `dynamic_sub_agents.enabled: true` in manifest, `0` sub-agents spawned (`thread_id: "main"`) |
+| **Context Engineering** | **Partial (aggregation)** | `search_logs` aggregation ran live; `compaction` / `large_tool_response` not triggered |
+| **Sandboxed Code Execution** | **NO (Windows)** | `sandbox.enabled: false` in manifest; host Python subprocesses ran inside `validate_proposal` |

@@ -6,6 +6,7 @@ import enum
 import json
 import logging
 import os
+import random
 import time
 import urllib.error
 import urllib.request
@@ -299,8 +300,11 @@ class TrueForgeAdapter:
                 break
             if any(self._normalize_tool_name(t) == "apply_fix" for t in accumulated_tools):
                 break
-            wait_s = min(max(self._extract_retry_after_seconds(err_msg, default_s=25.0) + 15.0, 52.0), 64.0)
-            if (time.monotonic() - t0) + wait_s + 15.0 >= self.timeout_s:
+            retry_after_s = self._extract_retry_after_seconds(err_msg, default_s=0.0)
+            exp_s = min(5.0 * (2 ** rl_attempt), 55.0)
+            base_wait = max(retry_after_s + 1.0, exp_s * 0.5) if retry_after_s > 0.0 else exp_s
+            wait_s = round(min(max(base_wait + random.uniform(0.5, 2.5), 2.0), 64.0), 2)
+            if (time.monotonic() - t0) + wait_s + 5.0 >= self.timeout_s:
                 break
             rl_attempt += 1
             log_event(_tf_logger, logging.WARNING, "trueforge.turn.rate_limit_backoff", incident_id=incident_id, attempt=rl_attempt, wait_s=wait_s)
