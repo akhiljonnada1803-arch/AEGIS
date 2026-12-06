@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import os
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -13,6 +16,7 @@ from unittest import mock
 from fastapi.testclient import TestClient
 
 from gateway.app import GatewayController, create_app
+from incident_intel_server import recall_similar_incidents
 from gateway.services.trueforge_adapter import (
     TrueForgePausedProposal,
     TrueForgeVerificationResult,
@@ -257,6 +261,35 @@ class TestHackathonReadiness(unittest.TestCase):
             self.assertTrue(st.proposed_remediation.requires_approval)
             pending_apprs = [a for a in ctrl.approvals.values() if a["incident_id"] == inc_id and a["status"] == "pending"]
             self.assertEqual(len(pending_apprs), 1)
+
+    def test_item3_seed_verified_memory_cli_and_repeat_acceleration(self) -> None:
+        """Item 3: seed_verified_memory.py CLI must run standalone and produce verified provenance for repeat acceleration."""
+        mem_path = self.tmp_dir / "seeded_memory.json"
+        clean_env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        repo_root = Path(__file__).resolve().parents[1]
+        proc = subprocess.run(
+            [sys.executable, str(repo_root / "scripts" / "dev" / "seed_verified_memory.py"), "--output", str(mem_path)],
+            cwd=str(self.tmp_dir),
+            env=clean_env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(proc.returncode, 0, f"seed_verified_memory.py failed:\nSTDOUT:{proc.stdout}\nSTDERR:{proc.stderr}")
+        records = json.loads(mem_path.read_text(encoding="utf-8"))
+        self.assertEqual(len(records), 5)
+        self.assertTrue(all(r.get("verified") is True and isinstance(r.get("provenance"), dict) for r in records))
+
+        with mock.patch.dict(os.environ, {"MEMORY_STORE_PATH": str(mem_path)}):
+            recalled = recall_similar_incidents(
+                incident_id="db_conn_leak_repeat",
+                service="registration-api",
+                symptoms="HikariPool-1 connection timeout after pool config change",
+            )
+        self.assertTrue(recalled.get("match_found"))
+        self.assertTrue(recalled.get("trusted_provenance"))
+        self.assertIsNotNone(recalled.get("fast_path_hint"))
+        self.assertEqual(recalled["fast_path_hint"].get("preferred_action"), "revert_config")
 
 
 if __name__ == "__main__":

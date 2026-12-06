@@ -7,9 +7,14 @@ apply_fix -> verify_fix -> record_incident_resolution) without bypassing trust c
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 from pathlib import Path
 from unittest import mock
+
+_REPO_ROOT = str(Path(__file__).resolve().parents[2])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
 
 import apply_fix_server
 from incident_intel_server import record_incident_resolution, validate_proposal, verify_fix
