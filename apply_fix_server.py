@@ -16,6 +16,7 @@ from state import (
     SERVICE_ALLOWED_ACTIONS,
     build_canonical_action_payload,
     compute_action_payload_hash,
+    resolve_production_mode,
     sanitize_evidence_text,
     verify_approval_token,
 )
@@ -54,12 +55,9 @@ _APPROVAL_CONSUME_LOCK = threading.Lock()
 
 
 def _is_production_mode(env: Optional[Dict[str, str]] = None) -> bool:
-    """Returns True when PRODUCTION_MODE=1 or AEGIS_ENV=production."""
-    e = env if env is not None else os.environ
-    return (
-        str(e.get("PRODUCTION_MODE", "")).strip() == "1"
-        or str(e.get("AEGIS_ENV", "")).strip().lower() == "production"
-    )
+    """Returns True when production mode is active or contradictory (fail-closed)."""
+    is_prod, prod_err = resolve_production_mode(env)
+    return is_prod or (prod_err is not None)
 
 
 def resolve_enforcement_policy(env: Optional[Dict[str, str]] = None) -> tuple[bool, bool, Optional[str]]:
@@ -68,23 +66,25 @@ def resolve_enforcement_policy(env: Optional[Dict[str, str]] = None) -> tuple[bo
     Both controls default to ON even when env variables are unset or malformed.
     Disabling either control is permitted ONLY outside production when both
     ALLOW_UNENFORCED_DEV=1 and ENFORCE_<CONTROL>=0 are explicitly configured.
-    Any opt-out attempt in production fails closed.
+    Any opt-out attempt or contradictory configuration in production fails closed.
     """
     e = env if env is not None else os.environ
-    is_prod = _is_production_mode(e)
+    is_prod, prod_err = resolve_production_mode(e)
     dev_opt_out = str(e.get("ALLOW_UNENFORCED_DEV", "")).strip() == "1"
     raw_val = e.get("ENFORCE_VALIDATION")
     raw_appr = e.get("ENFORCE_APPROVAL")
     val_off = raw_val is not None and str(raw_val).strip() == "0"
     appr_off = raw_appr is not None and str(raw_appr).strip() == "0"
 
-    if is_prod and (dev_opt_out or val_off or appr_off):
+    if (is_prod or prod_err) and (dev_opt_out or val_off or appr_off):
         return (
             True,
             True,
             "Security enforcement failure: disabling validation/approval enforcement or setting "
             "ALLOW_UNENFORCED_DEV=1 is forbidden in production mode.",
         )
+    if prod_err:
+        return True, True, prod_err
 
     enforce_val = not (not is_prod and dev_opt_out and val_off)
     enforce_appr = not (not is_prod and dev_opt_out and appr_off)
@@ -459,25 +459,48 @@ def apply_fix(
                 return {"status": "rejected", "reason": f"Persistence failed closed (encryption/write error): {e}"}
 
             try:
-                record_synthetic_state_transition(
+                if inc_s and prop_s:
+                    record_synthetic_state_transition(
+                        incident_id=inc_s,
+                        action=act_s,
+                        target=tgt_s,
+                        service=tgt_s,
+                        change_id=cid_s,
+                        proposal_id=prop_s,
+                        operation_id=op_id,
+                        execution_id=op_id,
+                        environment=precond_meta.get("environment", env_s),
+                        config_key=precond_meta.get("config_key", key_s),
+                        before_value=precond_meta.get("before_value"),
+                        after_value=precond_meta.get("after_value"),
+                        multi_updates=precond_meta.get("multi_updates"),
+                        initialized_resources=precond_meta.get("initialized_resources"),
+                        state_path=state_path,
+                    )
+                elif enforce_val or enforce_appr:
+                    raise ValueError("Complete execution identity required to record synthetic state transition.")
+            except Exception as state_exc:
+                safe_err = sanitize_evidence_text(str(state_exc))
+                log_event(
+                    _act_logger,
+                    logging.ERROR,
+                    "mcp.tool.failed",
                     incident_id=inc_s,
-                    action=act_s,
-                    target=tgt_s,
-                    service=tgt_s,
-                    change_id=cid_s,
                     proposal_id=prop_s,
+                    approval_id=appr_id,
                     operation_id=op_id,
-                    execution_id=op_id,
-                    environment=precond_meta.get("environment", env_s),
-                    config_key=precond_meta.get("config_key", key_s),
-                    before_value=precond_meta.get("before_value"),
-                    after_value=precond_meta.get("after_value"),
-                    multi_updates=precond_meta.get("multi_updates"),
-                    initialized_resources=precond_meta.get("initialized_resources"),
-                    state_path=state_path,
+                    outcome="state_transition_failed",
+                    tool="apply_fix",
+                    error=safe_err,
                 )
-            except Exception:
-                pass
+                return {
+                    "status": "rejected",
+                    "reason": f"State transition failed after execution ledger write (operation_id={op_id}): {safe_err}",
+                    "operation_id": op_id,
+                    "execution_id": op_id,
+                    "state_transition_failed": True,
+                    "reconciliation_required": True,
+                }
 
     # In the tool response shown to the model, rename bare 'time' to 'host_clock_recorded_at'
     resp = dict(record)

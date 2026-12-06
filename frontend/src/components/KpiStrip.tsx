@@ -10,7 +10,7 @@ export const KpiStrip: React.FC = () => {
   const detail = useAegisStore((s) => s.selectedIncidentDetail);
   const lastSnapshotAt = useAegisStore((s) => s.connection.lastSnapshotAt);
 
-  if (isLoadingSnapshot && incidents.length === 0 && backendReachable) {
+  if (isLoadingSnapshot && incidents.length === 0 && !lastSnapshotAt) {
     return (
       <div className="grid-kpi" aria-label="Loading metrics">
         {[1, 2, 3, 4, 5].map((i) => (

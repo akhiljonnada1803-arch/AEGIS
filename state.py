@@ -42,17 +42,48 @@ SERVICE_ALLOWED_ACTIONS: Dict[str, set[str]] = {
 _EPHEMERAL_APPROVAL_SECRET = secrets.token_hex(32)
 
 
+def resolve_production_mode(env: Optional[Dict[str, str]] = None) -> Tuple[bool, Optional[str]]:
+    """Authoritative production-mode resolver failing closed on contradictory or invalid flags."""
+    e = env if env is not None else os.environ
+    raw_pm = e.get("PRODUCTION_MODE")
+    raw_ae = e.get("AEGIS_ENV")
+    pm_s = str(raw_pm).strip() if raw_pm is not None else ""
+    ae_s = str(raw_ae).strip().lower() if raw_ae is not None else ""
+    pm_true = pm_s == "1"
+    pm_false = pm_s == "0"
+    ae_prod = ae_s == "production"
+    ae_dev = ae_s in ("development", "dev", "local", "test")
+
+    if (pm_true and ae_dev) or (pm_false and ae_prod):
+        return (
+            True,
+            "Contradictory production configuration: PRODUCTION_MODE and AEGIS_ENV disagree; failing closed.",
+        )
+    if raw_pm is not None and pm_s != "" and pm_s not in ("0", "1"):
+        return (
+            True,
+            f"Invalid PRODUCTION_MODE={pm_s!r}; expected '0' or '1' (failing closed).",
+        )
+    if raw_ae is not None and ae_s != "" and ae_s not in ("production", "development", "dev", "local", "test"):
+        return (
+            True,
+            f"Invalid AEGIS_ENV={ae_s!r}; expected 'production' or 'development' (failing closed).",
+        )
+    return (pm_true or ae_prod), None
+
+
+def is_production_mode(env: Optional[Dict[str, str]] = None) -> bool:
+    """Return True when production mode is active; raise RuntimeError on contradictory flags."""
+    is_prod, err = resolve_production_mode(env)
+    if err:
+        raise RuntimeError(err)
+    return is_prod
+
+
 def get_approval_signing_secret(require_persistent: Optional[bool] = None) -> str:
     """Returns the dedicated HMAC signing secret for approval tokens (never shares ACTIONS_MCP_TOKEN)."""
     secret = os.environ.get("APPROVAL_SIGNING_SECRET", "").strip()
-    is_prod = (
-        require_persistent
-        if require_persistent is not None
-        else (
-            os.environ.get("PRODUCTION_MODE", "").strip() == "1"
-            or os.environ.get("AEGIS_ENV", "").strip().lower() == "production"
-        )
-    )
+    is_prod = require_persistent if require_persistent is not None else is_production_mode()
     if not secret:
         if is_prod:
             raise RuntimeError("APPROVAL_SIGNING_SECRET must be configured in production mode.")

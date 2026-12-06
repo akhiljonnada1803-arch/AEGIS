@@ -74,6 +74,7 @@ export const HistoryScreen: React.FC = () => {
               const incId = String(rec.incident_id ?? "unknown");
               const propId = String(rec.proposal_id ?? "unknown");
               const changeId = String(rec.change_id ?? "unknown");
+              const execMode = String(rec.execution_mode ?? rec.mode ?? "SIMULATION").toUpperCase();
               const recordedAt = rec.recorded_at ? String(rec.recorded_at) : null;
               return (
                 <div
@@ -87,11 +88,14 @@ export const HistoryScreen: React.FC = () => {
                     gap: 4,
                   }}
                 >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                     <span className="mono" style={{ fontWeight: 700, color: "var(--aegis-ink-primary)" }}>
                       {action} ({target})
                     </span>
-                    <span className="status-badge">{status}</span>
+                    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                      <span className="status-badge">SIMULATED ({execMode})</span>
+                      <span className="status-badge">{status}</span>
+                    </div>
                   </div>
                   <div className="mono" style={{ fontSize: 11, color: "var(--aegis-ink-secondary)" }}>
                     incident: {incId} | proposal: {propId} | change: {changeId}

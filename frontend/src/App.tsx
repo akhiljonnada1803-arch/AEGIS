@@ -20,6 +20,8 @@ import { useAegisStore } from "./store/useAegisStore";
 export default function App() {
   const {
     backendReachable,
+    isLoadingSnapshot,
+    connection,
     health,
     topology,
     activeNav,
@@ -168,7 +170,7 @@ export default function App() {
       <Sidebar />
 
       <div className="app-main-col">
-        {!backendReachable && (
+        {!backendReachable && !(isLoadingSnapshot && !connection.lastSnapshotAt) && (
           <div
             role="alert"
             className="mono"

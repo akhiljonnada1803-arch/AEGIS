@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional
 
 from security.structured_logging import get_correlation_context, get_structured_logger, log_event, sanitize_log_text
 from security.transport_policy import validate_transport_config
+from state import resolve_production_mode
 
 _tf_logger = get_structured_logger("trueforge-adapter", "aegis.trueforge")
 
@@ -102,21 +103,29 @@ class TrueForgeAdapter:
         base_url: Optional[str] = None,
         actions_mcp_url: Optional[str] = None,
         timeout_s: float = 900.0,
+        actions_mcp_timeout_s: Optional[float] = None,
         metrics: Optional[Any] = None,
     ) -> None:
         self.base_url = (base_url or os.environ.get("TRUEFORGE_URL") or "http://localhost:8790").rstrip("/")
         self.actions_mcp_url = (
             actions_mcp_url or os.environ.get("ACTIONS_MCP_SSE_URL") or "http://127.0.0.1:8792/sse"
         )
-        env_mode = (
-            "production"
-            if os.environ.get("AEGIS_ENV", "").strip().lower() == "production"
-            or os.environ.get("PRODUCTION_MODE", "").strip() == "1"
-            else os.environ.get("AEGIS_ENV", "development")
-        )
+        is_prod, prod_err = resolve_production_mode()
+        if prod_err:
+            raise TrueForgeAdapterError(prod_err)
+        env_mode = "production" if is_prod else os.environ.get("AEGIS_ENV", "development")
         validate_transport_config(self.base_url, env_mode=env_mode)
         validate_transport_config(self.actions_mcp_url, env_mode=env_mode)
         self.timeout_s = timeout_s
+        raw_act_to = (
+            actions_mcp_timeout_s
+            if actions_mcp_timeout_s is not None
+            else os.environ.get("AEGIS_ACTIONS_MCP_TIMEOUT_S", "30.0")
+        )
+        try:
+            self.actions_mcp_timeout_s = max(1.0, float(raw_act_to))
+        except Exception:
+            self.actions_mcp_timeout_s = 30.0
         self.metrics = metrics
 
     @staticmethod
@@ -977,8 +986,10 @@ class TrueForgeAdapter:
 
         t0 = time.monotonic()
         req_id, _ = get_correlation_context()
+        exec_stage = "connect"
 
         async def _call() -> Dict[str, Any]:
+            nonlocal exec_stage
             from mcp import ClientSession
             from mcp.client.sse import sse_client
 
@@ -1010,12 +1021,13 @@ class TrueForgeAdapter:
                         mcp_args["rollback_params"] = proposal.rollback_params
                     if getattr(proposal, "action_payload_hash", ""):
                         mcp_args["action_payload_hash"] = proposal.action_payload_hash
+                    exec_stage = "call_tool"
                     res = await sess.call_tool("apply_fix", mcp_args)
                     txt = res.content[0].text if res.content else "{}"
                     return json.loads(txt)
 
         try:
-            out = asyncio.run(_call())
+            out = asyncio.run(asyncio.wait_for(_call(), timeout=self.actions_mcp_timeout_s))
             dur = (time.monotonic() - t0) * 1000.0
             st = str(out.get("status", "unknown"))
             if self.metrics is not None:
@@ -1035,6 +1047,34 @@ class TrueForgeAdapter:
                 duration_ms=dur,
             )
             return out
+        except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
+            dur = (time.monotonic() - t0) * 1000.0
+            kind = "timed out" if isinstance(exc, asyncio.TimeoutError) else "was cancelled"
+            uncertain = exec_stage == "call_tool"
+            if self.metrics is not None:
+                self.metrics.record_mcp_request("actions-mcp", "failure")
+                self.metrics.record_actions_execution("error")
+                self.metrics.record_mcp_tool_failure("actions-mcp", "apply_fix")
+                self.metrics.observe_latency("actions_mcp_execute", dur)
+            log_event(
+                _tf_logger,
+                logging.ERROR,
+                "actions_mcp.execute.timeout_or_cancelled",
+                incident_id=proposal.incident_id,
+                proposal_id=proposal.proposal_id,
+                outcome="uncertain" if uncertain else "aborted_before_call",
+                duration_ms=dur,
+                stage=exec_stage,
+                error=type(exc).__name__,
+            )
+            if uncertain:
+                raise TrueForgeAdapterError(
+                    f"Actions MCP apply_fix {kind} after {self.actions_mcp_timeout_s:.1f}s during tool execution; "
+                    "outcome is uncertain and requires reconciliation (never retrying automatically)."
+                ) from exc
+            raise TrueForgeAdapterError(
+                f"Actions MCP apply_fix {kind} after {self.actions_mcp_timeout_s:.1f}s before tool invocation."
+            ) from exc
         except Exception as exc:
             dur = (time.monotonic() - t0) * 1000.0
             if self.metrics is not None:

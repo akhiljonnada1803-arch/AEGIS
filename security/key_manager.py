@@ -11,6 +11,8 @@ from typing import Dict, List, Mapping, Optional, Protocol
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from state import resolve_production_mode
+
 
 class KeyManagementError(RuntimeError):
     """Raised when encryption keys are missing, invalid, or violate key separation."""
@@ -60,10 +62,9 @@ class KeyManager:
                     )
                 self._keyring[key_id] = self._decode_env_key(raw_env)
             else:
-                is_prod = (
-                    os.environ.get("PRODUCTION_MODE", "").strip() == "1"
-                    or os.environ.get("AEGIS_ENV", "").strip().lower() == "production"
-                )
+                is_prod, prod_err = resolve_production_mode()
+                if prod_err:
+                    raise KeyManagementError(prod_err)
                 dev_ok = (
                     allow_ephemeral_dev_key
                     if allow_ephemeral_dev_key is not None
@@ -146,10 +147,9 @@ def validate_production_encryption_preflight(env: Optional[Mapping[str, str]] = 
     logs or exposes key material.
     """
     e = os.environ if env is None else env
-    is_prod = (
-        str(e.get("PRODUCTION_MODE", "")).strip() == "1"
-        or str(e.get("AEGIS_ENV", "")).strip().lower() == "production"
-    )
+    is_prod, prod_err = resolve_production_mode(dict(e) if env is not None else None)
+    if prod_err:
+        raise KeyManagementError(prod_err)
     enc_on = str(e.get("AEGIS_ENCRYPT_AT_REST", "")).strip() == "1"
     if not (is_prod or enc_on):
         return

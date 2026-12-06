@@ -103,6 +103,7 @@ from state import (
     build_canonical_action_payload,
     compute_action_payload_hash,
     issue_approval_token,
+    resolve_production_mode,
     sanitize_evidence_text,
 )
 from web.server import get_applied_fixes, get_memory_data, get_scenario_logs, get_scenario_telemetry
@@ -626,10 +627,9 @@ class GatewayController:
         self.active_incident_id: Optional[str] = None
         self.cost_tracker = CostTracker()
         self.max_concurrent_incidents = _parse_pos_int_env("AEGIS_MAX_CONCURRENT_INCIDENTS", 10)
-        is_prod_mode = (
-            os.environ.get("PRODUCTION_MODE", "").strip() == "1"
-            or os.environ.get("AEGIS_ENV", "").strip().lower() == "production"
-        )
+        is_prod_mode, prod_err = resolve_production_mode()
+        if prod_err:
+            raise RuntimeError(prod_err)
         default_ttl_s = 600.0 if is_prod_mode else 1800.0
         self.pending_approval_ttl_seconds = _parse_pos_float_env("AEGIS_PENDING_APPROVAL_TTL_SECONDS", default_ttl_s)
         self.estimated_turn_cost_usd = _parse_pos_float_env("AEGIS_ESTIMATED_TURN_COST_USD", 0.02)
@@ -2087,17 +2087,25 @@ class GatewayController:
                 )
             except Exception:
                 pass
+            op_id_partial = str(exec_res.get("operation_id") or "")
+            needs_recon = bool(exec_res.get("reconciliation_required") or op_id_partial)
             with self._lock:
                 st.execution_result = RemediationExecutionRecord(
-                    operation_id="",
+                    operation_id=op_id_partial,
                     action=proposal.action,
                     target=proposal.target,
                     change_id=proposal.change_id,
                     status="rejected",
                     executed_at=datetime.now(timezone.utc).isoformat(),
-                    details={"approval_id": apr_id, "proposal_id": proposal.action_id},
+                    details={
+                        "approval_id": apr_id,
+                        "proposal_id": proposal.action_id,
+                        "state_transition_failed": bool(exec_res.get("state_transition_failed")),
+                    },
                     error=str(exec_res.get("reason", "Actions MCP rejected")),
                 )
+                if needs_recon:
+                    self.reconciliation_required[st.incident_id] = True
                 st.status = IncidentStatus.ESCALATED
                 self._update_timestamp(st.incident_id)
                 self._persist_incident(
@@ -3319,10 +3327,10 @@ class GatewayController:
 
 
 def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
-    if (
-        os.environ.get("PRODUCTION_MODE", "").strip() == "1"
-        or os.environ.get("AEGIS_ENCRYPT_AT_REST", "").strip() == "1"
-    ):
+    is_prod, prod_err = resolve_production_mode()
+    if prod_err:
+        raise RuntimeError(prod_err)
+    if is_prod or os.environ.get("AEGIS_ENCRYPT_AT_REST", "").strip() == "1":
         from security.key_manager import validate_production_encryption_preflight
         validate_production_encryption_preflight()
     if os.environ.get("AEGIS_ENV", "development").strip().lower() == "production":
@@ -3615,12 +3623,38 @@ def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
     return app
 
 
-app = create_app()
+class _LazyGatewayApp:
+    """Defer GatewayController startup reconciliation until ASGI invocation so module import has no side effects."""
+
+    def __init__(self) -> None:
+        self._app: Optional[FastAPI] = None
+        self._lock = threading.Lock()
+
+    def get_app(self) -> FastAPI:
+        if self._app is None:
+            with self._lock:
+                if self._app is None:
+                    self._app = create_app()
+        return self._app
+
+    def reset_for_testing(self) -> None:
+        with self._lock:
+            self._app = None
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        asgi_app = self.get_app()
+        await asgi_app(scope, receive, send)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.get_app(), name)
+
+
+app = _LazyGatewayApp()
 
 
 if __name__ == "__main__":
     import uvicorn
 
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8088
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="info")
+    uvicorn.run(app.get_app(), host="127.0.0.1", port=port, log_level="info")
 
