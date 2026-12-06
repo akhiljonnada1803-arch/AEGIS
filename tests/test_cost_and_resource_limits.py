@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from gateway.app import create_app
 from gateway.event_bus import EventBus, SubscriberLimitError
 from gateway.services.trueforge_adapter import TrueForgePausedProposal
+from cost_intelligence.cost_tracker import CostTracker
 
 
 class TestCostAndResourceLimits(unittest.TestCase):
@@ -195,6 +196,23 @@ class TestCostAndResourceLimits(unittest.TestCase):
             # Once inc1 completes/closes, its slot is released so a new incident can run
             r3 = client.post("/api/incidents/trigger", json={"scenario": "db_conn_leak"}, headers=headers)
             self.assertEqual(r3.status_code, 200, f"Slot was not released after inc1 closed: {r3.text}")
+
+    def test_e_cost_tracker_does_not_double_count_tokens_and_cost_usd(self) -> None:
+        """(B) CostTracker.record_usage must compute from tokens when tokens > 0 and not double-count cost_usd."""
+        tracker = CostTracker()
+        expected = tracker.pricing.calculate_cost("google-gemini/gemini-2.5-pro", 1000, 500)
+        rec = tracker.record_usage(
+            {
+                "incident_id": "INC-NO-DOUBLE",
+                "provider": "google-gemini",
+                "model": "google-gemini/gemini-2.5-pro",
+                "input_tokens": 1000,
+                "output_tokens": 500,
+                "cost_usd": 99.0,
+            }
+        )
+        self.assertAlmostEqual(rec.cost_usd, expected, places=8)
+        self.assertLess(rec.cost_usd, 1.0)
 
 
 if __name__ == "__main__":
