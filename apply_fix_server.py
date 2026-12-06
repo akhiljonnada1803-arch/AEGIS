@@ -420,57 +420,64 @@ def apply_fix(
             if not ok_consume:
                 return {"status": "rejected", "reason": consume_err}
 
-        precond_meta: Dict[str, Any] = {}
-        if act_s.lower() == "revert_config":
-            from outcome_model import check_revert_config_preconditions, resolve_runtime_state_path
+        from outcome_model import (
+            check_revert_config_preconditions,
+            record_synthetic_state_transition,
+            resolve_runtime_state_path,
+            runtime_state_lock,
+        )
 
-            ok_pre, pre_err, precond_meta = check_revert_config_preconditions(
-                incident_id=inc_s,
-                proposal_id=prop_s,
-                target=tgt_s,
-                service=tgt_s,
-                change_id=cid_s,
-                environment=env_s,
-                config_key=key_s,
-                expected_current_value=expected_current_value,
-                proposed_value=proposed_value,
-                rollback_params=rollback_params,
-                state_path=resolve_runtime_state_path(target_log),
-            )
-            if not ok_pre:
-                return {"status": "rejected", "reason": sanitize_evidence_text(pre_err)}
-            record["environment"] = precond_meta.get("environment", "")
-            record["config_key"] = precond_meta.get("config_key", "")
-            record["before_value"] = precond_meta.get("before_value")
-            record["after_value"] = precond_meta.get("after_value")
-        if eff_payload_hash:
-            record["action_payload_hash"] = eff_payload_hash
+        state_path = resolve_runtime_state_path(target_log)
+        with runtime_state_lock(state_path):
+            precond_meta: Dict[str, Any] = {}
+            if act_s.lower() == "revert_config":
+                ok_pre, pre_err, precond_meta = check_revert_config_preconditions(
+                    incident_id=inc_s,
+                    proposal_id=prop_s,
+                    target=tgt_s,
+                    service=tgt_s,
+                    change_id=cid_s,
+                    environment=env_s,
+                    config_key=key_s,
+                    expected_current_value=expected_current_value,
+                    proposed_value=proposed_value,
+                    rollback_params=rollback_params,
+                    state_path=state_path,
+                )
+                if not ok_pre:
+                    return {"status": "rejected", "reason": sanitize_evidence_text(pre_err)}
+                record["environment"] = precond_meta.get("environment", "")
+                record["config_key"] = precond_meta.get("config_key", "")
+                record["before_value"] = precond_meta.get("before_value")
+                record["after_value"] = precond_meta.get("after_value")
+            if eff_payload_hash:
+                record["action_payload_hash"] = eff_payload_hash
 
-        try:
-            append_jsonl_record(target_log, record, aad="applied_fixes")
-        except Exception as e:
-            return {"status": "rejected", "reason": f"Persistence failed closed (encryption/write error): {e}"}
+            try:
+                append_jsonl_record(target_log, record, aad="applied_fixes")
+            except Exception as e:
+                return {"status": "rejected", "reason": f"Persistence failed closed (encryption/write error): {e}"}
 
-        try:
-            from outcome_model import record_synthetic_state_transition, resolve_runtime_state_path
-            record_synthetic_state_transition(
-                incident_id=inc_s,
-                action=act_s,
-                target=tgt_s,
-                service=tgt_s,
-                change_id=cid_s,
-                proposal_id=prop_s,
-                operation_id=op_id,
-                execution_id=op_id,
-                environment=precond_meta.get("environment", env_s),
-                config_key=precond_meta.get("config_key", key_s),
-                before_value=precond_meta.get("before_value"),
-                after_value=precond_meta.get("after_value"),
-                initialized_resources=precond_meta.get("initialized_resources"),
-                state_path=resolve_runtime_state_path(target_log),
-            )
-        except Exception:
-            pass
+            try:
+                record_synthetic_state_transition(
+                    incident_id=inc_s,
+                    action=act_s,
+                    target=tgt_s,
+                    service=tgt_s,
+                    change_id=cid_s,
+                    proposal_id=prop_s,
+                    operation_id=op_id,
+                    execution_id=op_id,
+                    environment=precond_meta.get("environment", env_s),
+                    config_key=precond_meta.get("config_key", key_s),
+                    before_value=precond_meta.get("before_value"),
+                    after_value=precond_meta.get("after_value"),
+                    multi_updates=precond_meta.get("multi_updates"),
+                    initialized_resources=precond_meta.get("initialized_resources"),
+                    state_path=state_path,
+                )
+            except Exception:
+                pass
 
     # In the tool response shown to the model, rename bare 'time' to 'host_clock_recorded_at'
     resp = dict(record)

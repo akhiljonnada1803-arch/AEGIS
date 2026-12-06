@@ -560,3 +560,303 @@ def test_14_persisted_state_after_restart(tmp_path: Path, monkeypatch: pytest.Mo
     assert loaded_prop["action_payload_hash"] == vres["action_payload_hash"]
     assert loaded_prop["expected_current_value"] == 12
     assert loaded_prop["proposed_value"] == 64
+
+
+def test_15_type_sensitive_payload_and_precondition_rejects_str_and_bool(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = _seed_scenario(tmp_path, monkeypatch, current_val=1, prior_val=64)
+    vres, tok = _validate_and_issue_token(ctx)
+    # String "1" instead of int 1
+    res_str = apply_fix_server.apply_fix(
+        action="revert_config",
+        target=ctx["service"],
+        change_id=ctx["change_id"],
+        reason="Type tamper str",
+        incident_id=ctx["incident_id"],
+        proposal_id="PROP-IR-TEST-777-1",
+        approval_token=tok,
+        environment=ctx["environment"],
+        config_key=ctx["config_key"],
+        expected_current_value="1",
+        proposed_value=64,
+    )
+    assert res_str["status"] == "rejected"
+    assert "action_payload_hash" in res_str["reason"]
+
+    # Bool True instead of int 1
+    res_bool = apply_fix_server.apply_fix(
+        action="revert_config",
+        target=ctx["service"],
+        change_id=ctx["change_id"],
+        reason="Type tamper bool",
+        incident_id=ctx["incident_id"],
+        proposal_id="PROP-IR-TEST-777-1",
+        approval_token=tok,
+        environment=ctx["environment"],
+        config_key=ctx["config_key"],
+        expected_current_value=True,
+        proposed_value=64,
+    )
+    assert res_bool["status"] == "rejected"
+    assert "action_payload_hash" in res_bool["reason"]
+
+    # Direct precondition check also rejects True vs 1
+    ok, reason, _ = outcome_model.check_revert_config_preconditions(
+        incident_id=ctx["incident_id"],
+        proposal_id="PROP-IR-TEST-777-1",
+        target=ctx["service"],
+        service=ctx["service"],
+        change_id=ctx["change_id"],
+        environment=ctx["environment"],
+        config_key=ctx["config_key"],
+        expected_current_value=True,
+        proposed_value=64,
+        state_path=ctx["state_path"],
+        incidents_dir=tmp_path / "incidents",
+    )
+    assert not ok
+    assert "Precondition failed" in reason
+
+
+def test_16_payload_tampering_action_additional_and_missing_fields_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = _seed_scenario(tmp_path, monkeypatch, current_val=12, prior_val=64)
+    rb = {"environment": "production", "config_key": "db.pool.max_connections", "target_value": 12}
+    vres, tok = _validate_and_issue_token(ctx, rollback_params=rb)
+
+    # 1. Tampered action name
+    res_act = apply_fix_server.apply_fix(
+        action="restart_service",
+        target=ctx["service"],
+        change_id=ctx["change_id"],
+        reason="Action tamper",
+        incident_id=ctx["incident_id"],
+        proposal_id="PROP-IR-TEST-777-1",
+        approval_token=tok,
+        environment=ctx["environment"],
+        config_key=ctx["config_key"],
+        expected_current_value=12,
+        proposed_value=64,
+        rollback_params=rb,
+    )
+    assert res_act["status"] == "rejected"
+
+    # 2. Additional field in rollback_params
+    res_extra = apply_fix_server.apply_fix(
+        action="revert_config",
+        target=ctx["service"],
+        change_id=ctx["change_id"],
+        reason="Extra field tamper",
+        incident_id=ctx["incident_id"],
+        proposal_id="PROP-IR-TEST-777-1",
+        approval_token=tok,
+        environment=ctx["environment"],
+        config_key=ctx["config_key"],
+        expected_current_value=12,
+        proposed_value=64,
+        rollback_params={**rb, "extra_override": True},
+    )
+    assert res_extra["status"] == "rejected"
+    assert "action_payload_hash" in res_extra["reason"]
+
+    # 3. Missing payload fields when token is payload-bound
+    res_missing = apply_fix_server.apply_fix(
+        action="revert_config",
+        target=ctx["service"],
+        change_id=ctx["change_id"],
+        reason="Missing fields",
+        incident_id=ctx["incident_id"],
+        proposal_id="PROP-IR-TEST-777-1",
+        approval_token=tok,
+    )
+    assert res_missing["status"] == "rejected"
+    assert "action_payload_hash" in res_missing["reason"]
+
+
+def test_17_concurrent_distinct_proposals_same_initial_resource_only_one_wins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = _seed_scenario(tmp_path, monkeypatch, current_val=12, prior_val=64)
+    _, tok1 = _validate_and_issue_token(
+        ctx, proposal_id="PROP-IR-TEST-777-A", approval_id="APR-IR-TEST-777-A"
+    )
+    _, tok2 = _validate_and_issue_token(
+        ctx, proposal_id="PROP-IR-TEST-777-B", approval_id="APR-IR-TEST-777-B"
+    )
+
+    results: list[Dict[str, Any]] = []
+    barrier = threading.Barrier(2)
+
+    def _run(prop_id: str, tok: str) -> None:
+        barrier.wait()
+        out = apply_fix_server.apply_fix(
+            action="revert_config",
+            target=ctx["service"],
+            change_id=ctx["change_id"],
+            reason="Concurrent distinct proposals",
+            incident_id=ctx["incident_id"],
+            proposal_id=prop_id,
+            approval_token=tok,
+            environment=ctx["environment"],
+            config_key=ctx["config_key"],
+            expected_current_value=12,
+            proposed_value=64,
+        )
+        results.append(out)
+
+    t1 = threading.Thread(target=_run, args=("PROP-IR-TEST-777-A", tok1))
+    t2 = threading.Thread(target=_run, args=("PROP-IR-TEST-777-B", tok2))
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+
+    applied = [r for r in results if r.get("status") == "simulated_applied"]
+    rejected = [r for r in results if r.get("status") == "rejected"]
+    assert len(applied) == 1
+    assert len(rejected) == 1
+    assert "already reverted" in rejected[0]["reason"].lower() or "precondition" in rejected[0]["reason"].lower()
+
+
+def test_18_restart_between_validation_and_execution_and_after_consumption(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = _seed_scenario(tmp_path, monkeypatch, current_val=12, prior_val=64)
+    vres, tok = _validate_and_issue_token(ctx)
+
+    # Simulate process restart between validation and execution: clear in-memory caches if any, re-read disk
+    state_before = outcome_model.load_runtime_state(ctx["state_path"])
+    assert state_before == {"incidents": {}}
+
+    res1 = apply_fix_server.apply_fix(
+        action="revert_config",
+        target=ctx["service"],
+        change_id=ctx["change_id"],
+        reason="Post-restart execution",
+        incident_id=ctx["incident_id"],
+        proposal_id="PROP-IR-TEST-777-1",
+        approval_token=tok,
+        environment=ctx["environment"],
+        config_key=ctx["config_key"],
+        expected_current_value=12,
+        proposed_value=64,
+        action_payload_hash=vres["action_payload_hash"],
+    )
+    assert res1["status"] == "simulated_applied"
+
+    # Simulate restart after approval consumption: replay must still be rejected via consumed_approvals.db
+    res2 = apply_fix_server.apply_fix(
+        action="revert_config",
+        target=ctx["service"],
+        change_id=ctx["change_id"],
+        reason="Replay after restart",
+        incident_id=ctx["incident_id"],
+        proposal_id="PROP-IR-TEST-777-1",
+        approval_token=tok,
+        environment=ctx["environment"],
+        config_key=ctx["config_key"],
+        expected_current_value=12,
+        proposed_value=64,
+        action_payload_hash=vres["action_payload_hash"],
+    )
+    assert res2["status"] == "rejected"
+
+
+def test_19_restart_after_failed_precondition_cannot_retry_same_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = _seed_scenario(tmp_path, monkeypatch, current_val=12, prior_val=64)
+    vres, tok = _validate_and_issue_token(ctx)
+    # Induce drift to 99 so precondition fails
+    ctx["state_path"].write_text(
+        json.dumps(
+            {
+                "incidents": {
+                    ctx["incident_id"]: {
+                        "services": {},
+                        "operations": {},
+                        "resources": {
+                            "registration-api:production": {
+                                "service": "registration-api",
+                                "environment": "production",
+                                "active_change_id": "CFG-777",
+                                "config": {"db.pool.max_connections": 99},
+                                "change_history": {
+                                    "CFG-777": {
+                                        "change_id": "CFG-777",
+                                        "service": "registration-api",
+                                        "environment": "production",
+                                        "changes": {"db.pool.max_connections": {"old": 64, "new": 12}},
+                                    }
+                                },
+                                "reverted_changes": [],
+                            }
+                        },
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    fail1 = apply_fix_server.apply_fix(
+        action="revert_config",
+        target=ctx["service"],
+        change_id=ctx["change_id"],
+        reason="Drift failure",
+        incident_id=ctx["incident_id"],
+        proposal_id="PROP-IR-TEST-777-1",
+        approval_token=tok,
+        environment=ctx["environment"],
+        config_key=ctx["config_key"],
+        expected_current_value=12,
+        proposed_value=64,
+        action_payload_hash=vres["action_payload_hash"],
+    )
+    assert fail1["status"] == "rejected"
+    assert "Precondition failed" in fail1["reason"]
+
+    # Even if drift were later corrected, retrying with the SAME consumed approval must be rejected
+    retry = apply_fix_server.apply_fix(
+        action="revert_config",
+        target=ctx["service"],
+        change_id=ctx["change_id"],
+        reason="Retry same approval",
+        incident_id=ctx["incident_id"],
+        proposal_id="PROP-IR-TEST-777-1",
+        approval_token=tok,
+        environment=ctx["environment"],
+        config_key=ctx["config_key"],
+        expected_current_value=12,
+        proposed_value=64,
+        action_payload_hash=vres["action_payload_hash"],
+    )
+    assert retry["status"] == "rejected"
+    assert "already consumed" in retry["reason"].lower() or "replay" in retry["reason"].lower()
+
+
+def test_20_missing_and_malformed_authoritative_state_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = _seed_scenario(tmp_path, monkeypatch, current_val=12, prior_val=64)
+    # 1. Malformed runtime state JSON + missing deploys.json
+    ctx["state_path"].write_text("{corrupt json", encoding="utf-8")
+    (ctx["inc_dir"] / "deploys.json").unlink()
+
+    ok, reason, _ = outcome_model.check_revert_config_preconditions(
+        incident_id=ctx["incident_id"],
+        proposal_id="PROP-IR-TEST-777-1",
+        target=ctx["service"],
+        service=ctx["service"],
+        change_id=ctx["change_id"],
+        environment=ctx["environment"],
+        config_key=ctx["config_key"],
+        expected_current_value=12,
+        proposed_value=64,
+        state_path=ctx["state_path"],
+        incidents_dir=tmp_path / "incidents",
+    )
+    assert not ok
+    assert "authoritative simulated resource state unavailable" in reason.lower()

@@ -10,11 +10,80 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
 
 from state import sanitize_evidence_text
+
+_STATE_THREAD_LOCK = threading.Lock()
+
+
+@contextmanager
+def runtime_state_lock(state_path: Optional[Union[str, Path]] = None, timeout_s: float = 10.0) -> Iterator[None]:
+    """Acquire an intra-process and cross-process advisory/range lock for runtime state."""
+    path = Path(state_path) if state_path else resolve_runtime_state_path()
+    lock_path = Path(f"{path}.lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with _STATE_THREAD_LOCK:
+        fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+        locked = False
+        try:
+            deadline = time.monotonic() + timeout_s
+            while True:
+                try:
+                    if os.name == "nt":
+                        import msvcrt
+
+                        os.lseek(fd, 0, os.SEEK_SET)
+                        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                    else:
+                        import fcntl
+
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    locked = True
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"Timed out waiting for runtime state lock on {path.name}")
+                    time.sleep(0.01)
+            yield
+        finally:
+            if locked:
+                try:
+                    if os.name == "nt":
+                        import msvcrt
+
+                        os.lseek(fd, 0, os.SEEK_SET)
+                        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+
+                        fcntl.flock(fd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+            os.close(fd)
+
+
+def _atomic_write_json(path: Path, data: Dict[str, Any]) -> None:
+    """Atomically persist JSON via temp file + os.replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 _IDENTITY_REJECT_MSG = (
     "Verification rejected: applied operation is not bound to this incident "
@@ -147,8 +216,8 @@ def get_incident_operations(
 
 
 def _strict_config_equal(a: Any, b: Any) -> bool:
-    """Compare config values strictly without Python bool/int equivalence (True != 1)."""
-    if isinstance(a, bool) or isinstance(b, bool):
+    """Compare config values strictly without Python bool/int or int/float equivalence."""
+    if isinstance(a, (bool, int, float)) or isinstance(b, (bool, int, float)):
         return type(a) is type(b) and a == b
     return a == b
 
@@ -268,8 +337,7 @@ def _persist_failed_precondition(
         }
     )
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=2)
+    _atomic_write_json(path, state)
     return safe_reason
 
 
@@ -382,44 +450,48 @@ def check_revert_config_preconditions(
             return _fail(
                 f"Precondition failed: configuration key '{key_s}' is not part of change_id '{cid_s}'."
             )
-        eff_key = key_s
+        target_keys = [key_s]
     elif len(changes_map) == 1:
-        eff_key = next(iter(changes_map.keys()))
+        target_keys = [next(iter(changes_map.keys()))]
+    elif expected_current_value is None and proposed_value is None:
+        target_keys = list(changes_map.keys())
     else:
         return _fail(
             f"Precondition failed: change_id '{cid_s}' modifies multiple keys; explicit config_key is required."
         )
 
     auth_config = matched_res.get("config") or {}
-    if eff_key not in auth_config:
-        return _fail(f"Precondition failed: configuration key '{eff_key}' missing from simulated resource state.")
+    multi_updates: Dict[str, Dict[str, Any]] = {}
+    for k in target_keys:
+        if k not in auth_config:
+            return _fail(f"Precondition failed: configuration key '{k}' missing from simulated resource state.")
+        delta = changes_map[k]
+        if not isinstance(delta, dict) or "old" not in delta or "new" not in delta:
+            return _fail(f"Precondition failed: malformed change delta for '{k}' in '{cid_s}'.")
+        cur_v = auth_config[k]
+        exp_new = delta["new"]
+        prior_old = delta["old"]
+        if not _strict_config_equal(cur_v, exp_new):
+            return _fail(
+                f"Precondition failed: authoritative current value for '{k}' is {cur_v!r}, "
+                f"expected post-change value {exp_new!r} from '{cid_s}'."
+            )
+        if expected_current_value is not None and not _strict_config_equal(cur_v, expected_current_value):
+            return _fail(
+                f"Precondition failed: current value for '{k}' is {cur_v!r}, "
+                f"does not match proposal expected_current_value {expected_current_value!r}."
+            )
+        eff_prop_v = prior_old if proposed_value is None else proposed_value
+        if proposed_value is not None and not _strict_config_equal(proposed_value, prior_old):
+            return _fail(
+                f"Precondition failed: proposed_value {proposed_value!r} for '{k}' "
+                f"does not match authoritative prior value {prior_old!r} for '{cid_s}'."
+            )
+        multi_updates[k] = {"before": cur_v, "after": eff_prop_v}
 
-    delta = changes_map[eff_key]
-    if not isinstance(delta, dict) or "old" not in delta or "new" not in delta:
-        return _fail(f"Precondition failed: malformed change delta for '{eff_key}' in '{cid_s}'.")
-
-    auth_current = auth_config[eff_key]
-    expected_after_change = delta["new"]
-    auth_prior = delta["old"]
-
-    if not _strict_config_equal(auth_current, expected_after_change):
-        return _fail(
-            f"Precondition failed: authoritative current value for '{eff_key}' is {auth_current!r}, "
-            f"expected post-change value {expected_after_change!r} from '{cid_s}'."
-        )
-
-    if expected_current_value is not None and not _strict_config_equal(auth_current, expected_current_value):
-        return _fail(
-            f"Precondition failed: current value for '{eff_key}' is {auth_current!r}, "
-            f"does not match proposal expected_current_value {expected_current_value!r}."
-        )
-
-    eff_proposed = auth_prior if proposed_value is None else proposed_value
-    if proposed_value is not None and not _strict_config_equal(proposed_value, auth_prior):
-        return _fail(
-            f"Precondition failed: proposed_value {proposed_value!r} for '{eff_key}' "
-            f"does not match authoritative prior value {auth_prior!r} for '{cid_s}'."
-        )
+    eff_key = target_keys[0] if len(target_keys) == 1 else ",".join(target_keys)
+    auth_current = multi_updates[eff_key]["before"] if len(target_keys) == 1 else {k: v["before"] for k, v in multi_updates.items()}
+    eff_proposed = multi_updates[eff_key]["after"] if len(target_keys) == 1 else {k: v["after"] for k, v in multi_updates.items()}
 
     if isinstance(rollback_params, dict) and rollback_params:
         rb_env = _norm_str(rollback_params.get("environment")).lower()
@@ -445,6 +517,7 @@ def check_revert_config_preconditions(
         "config_key": eff_key,
         "before_value": auth_current,
         "after_value": eff_proposed,
+        "multi_updates": multi_updates,
         "initialized_resources": resources,
     }
 
@@ -463,6 +536,7 @@ def record_synthetic_state_transition(
     config_key: str = "",
     before_value: Any = None,
     after_value: Any = None,
+    multi_updates: Optional[Dict[str, Dict[str, Any]]] = None,
     initialized_resources: Optional[Dict[str, Any]] = None,
     state_path: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
@@ -498,11 +572,15 @@ def record_synthetic_state_transition(
     if act == "revert_config" and cid:
         if cid not in svc["reverted_changes"]:
             svc["reverted_changes"].append(cid)
-        if env_s and key_s:
+        if env_s and (key_s or multi_updates):
             rkey = f"{svc_s}:{env_s}"
             res = inc_bucket.setdefault("resources", {}).get(rkey)
             if isinstance(res, dict):
-                res.setdefault("config", {})[key_s] = after_value
+                if isinstance(multi_updates, dict) and multi_updates:
+                    for mk, mv in multi_updates.items():
+                        res.setdefault("config", {})[mk] = mv.get("after")
+                elif key_s:
+                    res.setdefault("config", {})[key_s] = after_value
                 res.setdefault("reverted_changes", [])
                 if cid not in res["reverted_changes"]:
                     res["reverted_changes"].append(cid)
@@ -531,9 +609,7 @@ def record_synthetic_state_transition(
         "service_state": dict(svc),
     }
     inc_bucket.setdefault("operations", {})[exec_s] = entry
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=2)
+    _atomic_write_json(path, state)
     return entry
 
 
