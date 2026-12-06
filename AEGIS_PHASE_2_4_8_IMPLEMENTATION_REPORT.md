@@ -27,7 +27,8 @@
 
 ### B. Explicit Encryption-at-Rest Policy (`storage/encrypted_records.py`)
 - **`encryption_at_rest_enabled()`:**
-  - Enabled when `AEGIS_ENCRYPT_AT_REST=1`, **or** in production (`PRODUCTION_MODE=1` or `AEGIS_ENV=production`) whenever `AEGIS_DATA_ENCRYPTION_KEY` is configured (unless explicitly set to `"0"` in non-production).
+  - Returns `True` unconditionally in production (`PRODUCTION_MODE=1` or `AEGIS_ENV=production`) — **fail closed** when `AEGIS_DATA_ENCRYPTION_KEY` is missing (`KeyManagementError`, zero plaintext fallback).
+  - In development, returns `True` when `AEGIS_ENCRYPT_AT_REST=1` (default `"0"`).
 - **What IS encrypted (AES-256-GCM via `EncryptedRecordStore` / `append_jsonl_record`):**
   - `applied_fixes.jsonl`, `validations.jsonl`, and `mcp_audit.jsonl` when `encryption_at_rest_enabled()` is `True`.
 - **What is NOT encrypted at rest:**
@@ -50,3 +51,7 @@
 - **Full Backend Pytest Suite (`python -m pytest tests -v --tb=short`):** **321 passed, 2 skipped, 63 subtests passed** (`315.87s`).
   - Skipped: `tests/test_backup_recovery.py::TestBackupAndRecovery::test_09_posix_permissions_enforced` (Windows host) and `tests/test_trueforge_readonly_spike.py::TestTrueForgeReadonlySpikeLive::test_live_readonly_trueforge_investigation_bad_deploy` (live TrueForge offline skip).
   - All 6 demo scenarios in stdio mode (`tests/test_gateway_api.py`), `tests/test_approval_bridge.py` (6/6), and `tests/security_tests/test_encrypted_storage.py` (5/5) passed.
+- **Closing Checks (`tests/test_closing_checks_245_247_248.py::test_c`):**
+  - Production mode (`PRODUCTION_MODE=1`) with no `AEGIS_DATA_ENCRYPTION_KEY` fails closed (`KeyManagementError`, zero plaintext files written).
+  - With `AEGIS_ENCRYPT_AT_REST=1` and `AEGIS_DATA_ENCRYPTION_KEY`, `validate_proposal`, `apply_fix`, `verify_fix`, `query_metrics(post_fix=True)`, and `record_incident_resolution` all succeed under both `AEGIS_USE_RUST_LEDGER_INDEX=0` and `AEGIS_USE_RUST_LEDGER_INDEX=1` (noting `_can_use_rust_ledger_index()` disables the Rust plaintext index when `AEGIS_ENCRYPT_AT_REST=1` and falls back to `read_jsonl_records()`).
+- **Test-proven vs Mock vs Not live-verified:** Allowlist/service-target validation, apply-time defense in depth, production fail-closed encryption, and encrypted `verify_fix`/`query_metrics`/`record_incident_resolution` are test-proven against local MCP tools and simulated telemetry; live KMS provider outages and live TrueForge execution were not live-verified offline.

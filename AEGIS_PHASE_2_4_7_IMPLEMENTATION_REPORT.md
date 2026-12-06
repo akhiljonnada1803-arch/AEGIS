@@ -38,3 +38,17 @@
 - **Full Backend Pytest Suite (`python -m pytest tests -v --tb=short`):** **318 passed, 2 skipped, 63 subtests passed** (`302.90s`).
   - Skipped: `tests/test_backup_recovery.py::TestBackupAndRecovery::test_09_posix_permissions_enforced` (Windows host) and `tests/test_trueforge_readonly_spike.py::TestTrueForgeReadonlySpikeLive::test_live_readonly_trueforge_investigation_bad_deploy` (live TrueForge offline skip).
   - All 6 demo scenarios in stdio mode (`tests/test_gateway_api.py`), `tests/test_mcp_integration.py` (13/13), and `tests/test_backend_hardening.py` (8/8) passed.
+- **Closing Checks (`tests/test_closing_checks_245_247_248.py`):**
+  - `test_a`: Real `apply_fix_server.py`, `incident_intel_server.py`, and `evidence_mcp_server.py` subprocesses spawned with `build_subprocess_env` log matching `mcp.security.mode` on stderr with zero leaked secrets.
+  - `test_b`: Full `validate_proposal -> approve -> apply_fix -> verify_fix -> record_incident_resolution` flow through real minimised-env MCP subprocesses for `db_conn_leak` and `db_conn_leak_repeat`, plus rejection of missing/tampered `approval_token` by the child `apply_fix_server.py`.
+
+---
+
+## 4. Env Var Audit & Verification Scope
+
+- **Env vars read by MCP servers & sandbox (defaults when missing):**
+  - `apply_fix_server.py`: `ENFORCE_VALIDATION` (`1`), `ENFORCE_APPROVAL` (`1`), `ALLOW_UNENFORCED_DEV` (`0`), `PRODUCTION_MODE` (`0`), `AEGIS_ENV` (`development`), `AEGIS_ENCRYPT_AT_REST` (`0` in dev / `1` in prod), `AEGIS_STRICT_ENCRYPTED_READ` (`0`), `AEGIS_USE_RUST_LEDGER_INDEX` (`0`), `APPLIED_FIXES_PATH`, `VALIDATIONS_PATH`, `APPROVAL_STORE_PATH`, `AEGIS_CONSUMED_APPROVALS_DB`, `APPROVAL_SIGNING_SECRET`, `ACTIONS_MCP_TOKEN`, `AEGIS_DATA_ENCRYPTION_KEY`. All pass via `MCP_COMMON_ENV_ALLOWLIST` + `MCP_SERVER_ENV_ALLOWLIST["actions"]`.
+  - `incident_intel_server.py`: `PRODUCTION_MODE` (`0`), `AEGIS_ENV` (`development`), `AEGIS_ENCRYPT_AT_REST`, `AEGIS_STRICT_ENCRYPTED_READ` (`0`), `AEGIS_USE_RUST_LEDGER_INDEX` (`0`), `VALIDATIONS_PATH`, `APPLIED_FIXES_PATH`, `MEMORY_STORE_PATH`, `INTEL_MCP_TOKEN`, `AEGIS_DATA_ENCRYPTION_KEY`. All pass via `MCP_COMMON_ENV_ALLOWLIST` + `MCP_SERVER_ENV_ALLOWLIST["intel"]`.
+  - `evidence_mcp_server.py`: `PRODUCTION_MODE` (`0`), `AEGIS_ENV` (`development`), `AEGIS_INJECT_METRICS_TIMEOUT` (`0`), `EVIDENCE_MCP_TOKEN`. All pass via `MCP_COMMON_ENV_ALLOWLIST` + `MCP_SERVER_ENV_ALLOWLIST["evidence"]`.
+  - `sandbox/onset_check.py` & `sandbox/pattern_check.py`: CLI args only (`BASE_OS_ENV_ALLOWLIST` only; zero AEGIS secrets).
+- **Test-proven vs Mock vs Not live-verified:** Real stdio MCP startup, startup mode logging, full `db_conn_leak`/`db_conn_leak_repeat` subprocess flow, and `TrueForgeAdapter` URL validation are test-proven locally; `test_b` (`MCPConnection` unit capture) and `test_c` (`subprocess.run` env capture) in `test_transport_and_process_isolation.py` use mocks; live HTTPS TrueForge/Actions MCP deployments in production were not live-verified offline.
