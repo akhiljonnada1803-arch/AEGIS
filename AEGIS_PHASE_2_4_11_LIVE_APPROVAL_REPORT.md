@@ -27,12 +27,14 @@ Because `start_all.ps1` and `start_mcp_servers.ps1` enforce `PRODUCTION_MODE=1` 
 
 ---
 
-## 3. Unblocking Instructions (Operator Action Required)
+## 4. Stage A Revalidation (After Key Provisioning)
 
-Add a persistent 32-byte base64 `AEGIS_DATA_ENCRYPTION_KEY` (distinct from `APPROVAL_SIGNING_SECRET`) to your local gitignored `.env` file, for example via Python:
-
-```powershell
-python -c "import base64, os; print('AEGIS_DATA_ENCRYPTION_KEY=' + base64.urlsafe_b64encode(os.urandom(32)).decode('ascii'))"
-```
-
-Append that generated line to `.env` and re-run Phase 2.4.11 Stage A–C.
+- **Prior Ledger Dependency Check:** Inspected `validations.jsonl` (`3469` plaintext, `0` encrypted envelopes), `applied_fixes.jsonl` (`154` plaintext, `0` encrypted envelopes), and `mcp_audit.jsonl` (`3068` plaintext, `0` encrypted envelopes). Zero existing records depended on an earlier encryption key.
+- **`.env` Gitignore & Provisioning Check:** `.env` confirmed gitignored (`.gitignore:3:*.env`) and `AEGIS_DATA_ENCRYPTION_KEY` confirmed provisioned in `.env` (key material never printed).
+- **Preflight & Key Separation:** `validate_production_encryption_preflight()` passed (`PREFLIGHT_PASSED: True`), distinct from `APPROVAL_SIGNING_SECRET` (`DISTINCT_FROM_SIGNING_SECRET: True`).
+- **Restart Stability:** Safe SHA-256 fingerprint prefix (`791a38d6bfcd`) matched across separate subprocesses (`FINGERPRINT_STABLE: True`), and an encrypted temp ledger write was decrypted cleanly across a subprocess restart (`ENCRYPTED_ROUNDTRIP_RESTART: 1 IR-TEST`) with zero plaintext leakage.
+- **Runtime & MCP Propagation (`start_all.ps1`):**
+  - `evidence_mcp_server.py` (`8791`), `apply_fix_server.py` (`8792`), `incident_intel_server.py` (`8793`), and `TrueForge v0.188.0` (`localhost:8790`) all started cleanly and passed preflight.
+  - Startup logs confirmed `encryption_at_rest: true` on `actions-mcp` (`enforce_validation: true, enforce_approval: true`) and `intel-mcp`, while `start_mcp_servers.ps1` strips `AEGIS_DATA_ENCRYPTION_KEY` before launching `evidence_mcp_server.py`.
+- **Persistent DB & Secret Scan:** `data/gateway_state.db` remains in use with `IR-001-6dd2d34dd5504474` preserved (`ESCALATED`); `python scripts/dev/scan_staged_secrets.py` passed (`0` secrets leaked); zero key material in console, logs, git changes, or reports.
+- **Next:** Ready for Stage B/C on explicit instruction (no new incident triggered yet).
