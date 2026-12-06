@@ -7,13 +7,16 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 
 import logging
 from state import (
     ALLOWED_REMEDIATION_ACTIONS,
     ALLOWED_REMEDIATION_TARGETS,
     SERVICE_ALLOWED_ACTIONS,
+    build_canonical_action_payload,
+    compute_action_payload_hash,
+    sanitize_evidence_text,
     verify_approval_token,
 )
 from security.structured_logging import get_structured_logger, log_event
@@ -128,6 +131,12 @@ def apply_fix(
     proposal_id: str = "",
     target_service: str = "",
     approval_token: str = "",
+    environment: str = "",
+    config_key: str = "",
+    expected_current_value: Any = None,
+    proposed_value: Any = None,
+    rollback_params: Optional[Dict[str, Any]] = None,
+    action_payload_hash: str = "",
 ) -> dict:
     """Apply an approved remediation (SIMULATED: only writes a record, changes nothing real).
     action: one of revert_config, rollback_deploy, restart_service, scale_down.
@@ -155,6 +164,37 @@ def apply_fix(
     act_s = action.strip()
     tgt_s = eff_target
     cid_s = (change_id or "").strip()
+    env_s = (environment or "").strip().lower()
+    key_s = (config_key or "").strip()
+    explicit_hash = (action_payload_hash or "").strip()
+    has_explicit_payload = any(
+        [
+            bool(env_s),
+            bool(key_s),
+            expected_current_value is not None,
+            proposed_value is not None,
+            bool(rollback_params),
+        ]
+    )
+    caller_payload_hash = ""
+    if has_explicit_payload:
+        caller_payload = build_canonical_action_payload(
+            action=act_s,
+            target=tgt_s,
+            change_id=cid_s,
+            environment=env_s,
+            config_key=key_s,
+            expected_current_value=expected_current_value,
+            proposed_value=proposed_value,
+            rollback_params=rollback_params,
+        )
+        caller_payload_hash = compute_action_payload_hash(caller_payload)
+        if explicit_hash and not hmac.compare_digest(explicit_hash, caller_payload_hash):
+            return {
+                "status": "rejected",
+                "reason": "Payload integrity failed: provided action_payload_hash does not match action parameters.",
+            }
+    eff_payload_hash = caller_payload_hash or explicit_hash
 
     enforce_val, enforce_appr, policy_err = resolve_enforcement_policy()
     if policy_err:
@@ -282,6 +322,16 @@ def apply_fix(
                 ),
             }
 
+        rec_payload_hash = str(last_rec.get("action_payload_hash") or "").strip()
+        if eff_payload_hash and rec_payload_hash and not hmac.compare_digest(eff_payload_hash, rec_payload_hash):
+            return {
+                "status": "rejected",
+                "reason": (
+                    "Validation enforcement failed: action_payload_hash mismatch between "
+                    "validated proposal and execution parameters."
+                ),
+            }
+
     # Server-side human approval authorization enforcement (fail-closed ON by default)
     approval_payload: dict = {}
     if enforce_appr:
@@ -292,6 +342,7 @@ def apply_fix(
             expected_action=act_s,
             expected_target=tgt_s,
             expected_change_id=cid_s,
+            expected_action_payload_hash=eff_payload_hash,
         )
         if not ok_appr:
             return {"status": "rejected", "reason": appr_err}
@@ -369,6 +420,32 @@ def apply_fix(
             if not ok_consume:
                 return {"status": "rejected", "reason": consume_err}
 
+        precond_meta: Dict[str, Any] = {}
+        if act_s.lower() == "revert_config":
+            from outcome_model import check_revert_config_preconditions, resolve_runtime_state_path
+
+            ok_pre, pre_err, precond_meta = check_revert_config_preconditions(
+                incident_id=inc_s,
+                proposal_id=prop_s,
+                target=tgt_s,
+                service=tgt_s,
+                change_id=cid_s,
+                environment=env_s,
+                config_key=key_s,
+                expected_current_value=expected_current_value,
+                proposed_value=proposed_value,
+                rollback_params=rollback_params,
+                state_path=resolve_runtime_state_path(target_log),
+            )
+            if not ok_pre:
+                return {"status": "rejected", "reason": sanitize_evidence_text(pre_err)}
+            record["environment"] = precond_meta.get("environment", "")
+            record["config_key"] = precond_meta.get("config_key", "")
+            record["before_value"] = precond_meta.get("before_value")
+            record["after_value"] = precond_meta.get("after_value")
+        if eff_payload_hash:
+            record["action_payload_hash"] = eff_payload_hash
+
         try:
             append_jsonl_record(target_log, record, aad="applied_fixes")
         except Exception as e:
@@ -385,6 +462,11 @@ def apply_fix(
                 proposal_id=prop_s,
                 operation_id=op_id,
                 execution_id=op_id,
+                environment=precond_meta.get("environment", env_s),
+                config_key=precond_meta.get("config_key", key_s),
+                before_value=precond_meta.get("before_value"),
+                after_value=precond_meta.get("after_value"),
+                initialized_resources=precond_meta.get("initialized_resources"),
                 state_path=resolve_runtime_state_path(target_log),
             )
         except Exception:

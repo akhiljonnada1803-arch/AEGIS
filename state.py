@@ -61,6 +61,36 @@ def get_approval_signing_secret(require_persistent: Optional[bool] = None) -> st
     return secret
 
 
+def build_canonical_action_payload(
+    *,
+    action: str,
+    target: str,
+    change_id: str = "",
+    environment: str = "",
+    config_key: str = "",
+    expected_current_value: Any = None,
+    proposed_value: Any = None,
+    rollback_params: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Build a canonical, type-preserving action parameter dictionary for integrity hashing."""
+    return {
+        "action": (action or "").strip().lower(),
+        "target": (target or "").strip(),
+        "change_id": (change_id or "").strip().upper(),
+        "environment": (environment or "").strip().lower(),
+        "config_key": (config_key or "").strip(),
+        "expected_current_value": expected_current_value,
+        "proposed_value": proposed_value,
+        "rollback_params": dict(rollback_params) if isinstance(rollback_params, dict) else {},
+    }
+
+
+def compute_action_payload_hash(payload: Dict[str, Any]) -> str:
+    """Compute a deterministic SHA-256 hex digest of a canonical action payload."""
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 def issue_approval_token(
     incident_id: str,
     proposal_id: str,
@@ -71,10 +101,11 @@ def issue_approval_token(
     approver: str = "human-operator",
     ttl_seconds: int = 300,
     approval_id: Optional[str] = None,
+    action_payload_hash: str = "",
 ) -> str:
     """Issues a short-lived HMAC-SHA256 signed approval token bound to exact proposal fields."""
     now = time.time()
-    payload = {
+    payload: Dict[str, Any] = {
         "approval_id": approval_id or str(uuid.uuid4()),
         "incident_id": (incident_id or "").strip(),
         "proposal_id": (proposal_id or "").strip(),
@@ -86,6 +117,9 @@ def issue_approval_token(
         "issued_at": now,
         "expires_at": now + ttl_seconds,
     }
+    ap_hash = (action_payload_hash or "").strip()
+    if ap_hash:
+        payload["action_payload_hash"] = ap_hash
     raw_json = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     b64_payload = base64.urlsafe_b64encode(raw_json).decode("ascii").rstrip("=")
     sig = hmac.new(
@@ -103,6 +137,7 @@ def verify_approval_token(
     expected_action: str,
     expected_target: str,
     expected_change_id: str = "",
+    expected_action_payload_hash: str = "",
 ) -> Tuple[bool, Dict[str, Any], str]:
     """Verifies HMAC signature, expiration, decision, and exact proposal binding."""
     tok = (token or "").strip()
@@ -150,6 +185,15 @@ def verify_approval_token(
             return False, payload, (
                 f"Approval enforcement failed: {field_name} mismatch "
                 f"(token='{got}', requested='{want}')."
+            )
+
+    tok_hash = str(payload.get("action_payload_hash") or "").strip()
+    exp_hash = (expected_action_payload_hash or "").strip()
+    if tok_hash or exp_hash:
+        if not tok_hash or not exp_hash or not hmac.compare_digest(tok_hash, exp_hash):
+            return False, payload, (
+                "Approval enforcement failed: action_payload_hash mismatch "
+                "(token payload does not match authorized action parameters)."
             )
 
     return True, payload, ""
@@ -361,6 +405,12 @@ class RemediationProposal:
     rollback_plan: List[str] = field(default_factory=list)
     blast_radius: str = ""
     requires_approval: bool = True
+    environment: str = ""
+    config_key: str = ""
+    expected_current_value: Any = None
+    proposed_value: Any = None
+    rollback_params: Dict[str, Any] = field(default_factory=dict)
+    action_payload_hash: str = ""
 
 
 @dataclass

@@ -100,6 +100,8 @@ from state import (
     VerificationResult,
     VerificationVerdict,
     get_approval_signing_secret,
+    build_canonical_action_payload,
+    compute_action_payload_hash,
     issue_approval_token,
     sanitize_evidence_text,
 )
@@ -1504,6 +1506,25 @@ class GatewayController:
                     )
                     return
 
+                _p_env = getattr(paused, "environment", "") or ""
+                _p_key = getattr(paused, "config_key", "") or ""
+                _p_exp = getattr(paused, "expected_current_value", None)
+                _p_prop = getattr(paused, "proposed_value", None)
+                _p_rb = getattr(paused, "rollback_params", None) or {}
+                _p_hash = getattr(paused, "action_payload_hash", "") or ""
+                if not _p_hash and any([_p_env, _p_key, _p_exp is not None, _p_prop is not None, _p_rb]):
+                    _p_hash = compute_action_payload_hash(
+                        build_canonical_action_payload(
+                            action=paused.action,
+                            target=paused.target,
+                            change_id=paused.change_id,
+                            environment=_p_env,
+                            config_key=_p_key,
+                            expected_current_value=_p_exp,
+                            proposed_value=_p_prop,
+                            rollback_params=_p_rb,
+                        )
+                    )
                 proposal = RemediationProposal(
                     action_id=raw_prop_id,
                     action=paused.action,
@@ -1513,6 +1534,12 @@ class GatewayController:
                     reason=paused.reason,
                     risk="medium",
                     requires_approval=True,
+                    environment=_p_env,
+                    config_key=_p_key,
+                    expected_current_value=_p_exp,
+                    proposed_value=_p_prop,
+                    rollback_params=dict(_p_rb) if _p_rb else {},
+                    action_payload_hash=_p_hash,
                 )
                 _populate_state_from_trueforge_artifacts(st, proposal, getattr(paused, "investigation_artifacts", {}))
                 apr_id = f"APR-{st.incident_id}-{proposal.action_id}"
@@ -1978,6 +2005,7 @@ class GatewayController:
             change_id=proposal.change_id,
             approver=dec_approver,
             approval_id=apr_id,
+            action_payload_hash=getattr(proposal, "action_payload_hash", "") or "",
         )
         try:
             exec_res = adapter.execute_approved_fix_via_mcp(paused, hmac_tok)
@@ -2475,6 +2503,25 @@ class GatewayController:
         ):
             raise HTTPException(status_code=409, detail=f"Invalid or reused re-plan proposal_id '{raw_prop_id}'.")
 
+        _rp_env = getattr(paused, "environment", "") or ""
+        _rp_key = getattr(paused, "config_key", "") or ""
+        _rp_exp = getattr(paused, "expected_current_value", None)
+        _rp_prop = getattr(paused, "proposed_value", None)
+        _rp_rb = getattr(paused, "rollback_params", None) or {}
+        _rp_hash = getattr(paused, "action_payload_hash", "") or ""
+        if not _rp_hash and any([_rp_env, _rp_key, _rp_exp is not None, _rp_prop is not None, _rp_rb]):
+            _rp_hash = compute_action_payload_hash(
+                build_canonical_action_payload(
+                    action=paused.action,
+                    target=paused.target,
+                    change_id=paused.change_id,
+                    environment=_rp_env,
+                    config_key=_rp_key,
+                    expected_current_value=_rp_exp,
+                    proposed_value=_rp_prop,
+                    rollback_params=_rp_rb,
+                )
+            )
         proposal = RemediationProposal(
             action_id=raw_prop_id,
             action=paused.action,
@@ -2484,6 +2531,12 @@ class GatewayController:
             reason=paused.reason,
             risk="medium",
             requires_approval=True,
+            environment=_rp_env,
+            config_key=_rp_key,
+            expected_current_value=_rp_exp,
+            proposed_value=_rp_prop,
+            rollback_params=dict(_rp_rb) if _rp_rb else {},
+            action_payload_hash=_rp_hash,
         )
         apr_id = f"APR-{st.incident_id}-{proposal.action_id}"
 
@@ -2704,6 +2757,12 @@ class GatewayController:
                     change_id=str(apr.get("change_id") or ""),
                     reason=str(st.proposed_remediation.reason or ""),
                     executed_tools=list(apr.get("executed_tools") or []),
+                    environment=str(getattr(st.proposed_remediation, "environment", "") or ""),
+                    config_key=str(getattr(st.proposed_remediation, "config_key", "") or ""),
+                    expected_current_value=getattr(st.proposed_remediation, "expected_current_value", None),
+                    proposed_value=getattr(st.proposed_remediation, "proposed_value", None),
+                    rollback_params=dict(getattr(st.proposed_remediation, "rollback_params", None) or {}),
+                    action_payload_hash=str(getattr(st.proposed_remediation, "action_payload_hash", "") or ""),
                 )
                 adapter = TrueForgeAdapter(metrics=self.metrics)
 

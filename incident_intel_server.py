@@ -26,6 +26,8 @@ from state import (
     ALLOWED_REMEDIATION_ACTIONS,
     ALLOWED_REMEDIATION_TARGETS,
     SERVICE_ALLOWED_ACTIONS,
+    build_canonical_action_payload,
+    compute_action_payload_hash,
 )
 from storage.encrypted_records import append_jsonl_record, read_jsonl_records
 
@@ -357,6 +359,11 @@ def validate_proposal(
     change_id: str = "",
     proposal_id: str = "",
     target_service: str = "",
+    environment: str = "",
+    config_key: str = "",
+    expected_current_value: Any = None,
+    proposed_value: Any = None,
+    rollback_params: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Execute deterministic sandbox checks (pattern matching and temporal causality) on a proposed remediation.
     
@@ -474,12 +481,14 @@ def validate_proposal(
             except Exception:
                 pass
 
+        matched_deploy_item: Optional[Dict[str, Any]] = None
         if change_id:
             for item in all_deploys:
                 cid = item.get("change_id") or item.get("event_id")
                 if cid and cid.strip().upper() == change_id.strip().upper():
                     change_time = item.get("timestamp")
                     change_found = True
+                    matched_deploy_item = item
                     break
 
         # 4. Evaluate checks
@@ -540,6 +549,50 @@ def validate_proposal(
                     "timestamp": change_time,
                 }
 
+        eff_env = (environment or "").strip().lower()
+        eff_key = (config_key or "").strip()
+        eff_expected = expected_current_value
+        eff_proposed = proposed_value
+        if action_clean == "revert_config" and matched_deploy_item is not None:
+            dep_svc = str(matched_deploy_item.get("service") or "").strip()
+            dep_env = str(matched_deploy_item.get("environment") or "").strip().lower()
+            dep_changes = matched_deploy_item.get("changes") or {}
+            if dep_svc and dep_svc != target:
+                failed_reasons.append(
+                    f"Change '{change_id}' belongs to service '{dep_svc}', not '{target}'."
+                )
+            if dep_env:
+                if eff_env and eff_env != dep_env:
+                    failed_reasons.append(
+                        f"Environment mismatch: proposal specifies '{eff_env}', change '{change_id}' is in '{dep_env}'."
+                    )
+                elif not eff_env:
+                    eff_env = dep_env
+            if isinstance(dep_changes, dict) and dep_changes:
+                if eff_key:
+                    if eff_key not in dep_changes:
+                        failed_reasons.append(
+                            f"Configuration key '{eff_key}' not found in change '{change_id}'."
+                        )
+                elif len(dep_changes) == 1:
+                    eff_key = next(iter(dep_changes.keys()))
+                if eff_key and eff_key in dep_changes and isinstance(dep_changes[eff_key], dict):
+                    delta = dep_changes[eff_key]
+                    if "new" in delta:
+                        if eff_expected is not None and eff_expected != delta["new"]:
+                            failed_reasons.append(
+                                f"Expected current value {eff_expected!r} for '{eff_key}' does not match '{change_id}' ({delta['new']!r})."
+                            )
+                        elif eff_expected is None:
+                            eff_expected = delta["new"]
+                    if "old" in delta:
+                        if eff_proposed is not None and eff_proposed != delta["old"]:
+                            failed_reasons.append(
+                                f"Proposed value {eff_proposed!r} for '{eff_key}' does not match '{change_id}' prior value ({delta['old']!r})."
+                            )
+                        elif eff_proposed is None:
+                            eff_proposed = delta["old"]
+
         # Check B: Pattern check (sandbox pattern_check.py)
         pattern_res = run_pattern_check(dominant_error or "generic error", action_clean)
         checks["pattern_check"] = pattern_res
@@ -593,6 +646,18 @@ def validate_proposal(
             rollback_plan = None
             preconditions = None
 
+        canonical_payload = build_canonical_action_payload(
+            action=action.strip(),
+            target=target.strip(),
+            change_id=(change_id or "").strip(),
+            environment=eff_env,
+            config_key=eff_key,
+            expected_current_value=eff_expected,
+            proposed_value=eff_proposed,
+            rollback_params=rollback_params,
+        )
+        action_payload_hash = compute_action_payload_hash(canonical_payload)
+
         # Append validation record to VALIDATIONS_PATH
         try:
             vpath = get_validations_path()
@@ -608,6 +673,8 @@ def validate_proposal(
             utc_str = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now_ts))
             val_entry = {
                 "sha256": key_sha,
+                "action_payload_hash": action_payload_hash,
+                "action_payload": canonical_payload,
                 "incident_id": inc_s,
                 "proposal_id": prop_s,
                 "action_id": prop_s,
@@ -629,6 +696,12 @@ def validate_proposal(
             "action": action,
             "target": target,
             "change_id": change_id,
+            "environment": eff_env,
+            "config_key": eff_key,
+            "expected_current_value": eff_expected,
+            "proposed_value": eff_proposed,
+            "action_payload": canonical_payload,
+            "action_payload_hash": action_payload_hash,
             "risk": risk,
             "blast_radius": blast_radius,
             "rollback_plan": rollback_plan,

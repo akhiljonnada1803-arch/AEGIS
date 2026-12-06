@@ -71,6 +71,12 @@ class TrueForgePausedProposal:
     reason: str
     executed_tools: List[str] = field(default_factory=list)
     investigation_artifacts: Dict[str, Any] = field(default_factory=dict)
+    environment: str = ""
+    config_key: str = ""
+    expected_current_value: Any = None
+    proposed_value: Any = None
+    rollback_params: Dict[str, Any] = field(default_factory=dict)
+    action_payload_hash: str = ""
 
 
 @dataclass
@@ -920,6 +926,12 @@ class TrueForgeAdapter:
             reason=str(args.get("reason") or "").strip(),
             executed_tools=executed_tools,
             investigation_artifacts=artifacts,
+            environment=str(args.get("environment") or "").strip().lower(),
+            config_key=str(args.get("config_key") or "").strip(),
+            expected_current_value=args.get("expected_current_value"),
+            proposed_value=args.get("proposed_value"),
+            rollback_params=dict(args.get("rollback_params")) if isinstance(args.get("rollback_params"), dict) else {},
+            action_payload_hash=str(args.get("action_payload_hash") or "").strip(),
         )
 
     def submit_tool_approval(
@@ -976,19 +988,29 @@ class TrueForgeAdapter:
             async with sse_client(self.actions_mcp_url, headers=headers) as (read_stream, write_stream):
                 async with ClientSession(read_stream, write_stream) as sess:
                     await sess.initialize()
-                    res = await sess.call_tool(
-                        "apply_fix",
-                        {
-                            "incident_id": proposal.incident_id,
-                            "proposal_id": proposal.proposal_id,
-                            "action": proposal.action,
-                            "target": proposal.target,
-                            "target_service": proposal.target,
-                            "change_id": proposal.change_id,
-                            "reason": proposal.reason,
-                            "approval_token": approval_token,
-                        },
-                    )
+                    mcp_args: Dict[str, Any] = {
+                        "incident_id": proposal.incident_id,
+                        "proposal_id": proposal.proposal_id,
+                        "action": proposal.action,
+                        "target": proposal.target,
+                        "target_service": proposal.target,
+                        "change_id": proposal.change_id,
+                        "reason": proposal.reason,
+                        "approval_token": approval_token,
+                    }
+                    if getattr(proposal, "environment", ""):
+                        mcp_args["environment"] = proposal.environment
+                    if getattr(proposal, "config_key", ""):
+                        mcp_args["config_key"] = proposal.config_key
+                    if getattr(proposal, "expected_current_value", None) is not None:
+                        mcp_args["expected_current_value"] = proposal.expected_current_value
+                    if getattr(proposal, "proposed_value", None) is not None:
+                        mcp_args["proposed_value"] = proposal.proposed_value
+                    if getattr(proposal, "rollback_params", None):
+                        mcp_args["rollback_params"] = proposal.rollback_params
+                    if getattr(proposal, "action_payload_hash", ""):
+                        mcp_args["action_payload_hash"] = proposal.action_payload_hash
+                    res = await sess.call_tool("apply_fix", mcp_args)
                     txt = res.content[0].text if res.content else "{}"
                     return json.loads(txt)
 

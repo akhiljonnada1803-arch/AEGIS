@@ -14,6 +14,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+from state import sanitize_evidence_text
+
 _IDENTITY_REJECT_MSG = (
     "Verification rejected: applied operation is not bound to this incident "
     "or lacks complete execution identity."
@@ -144,6 +146,309 @@ def get_incident_operations(
     return verified
 
 
+def _strict_config_equal(a: Any, b: Any) -> bool:
+    """Compare config values strictly without Python bool/int equivalence (True != 1)."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    return a == b
+
+
+def _resolve_deploys_file(incident_id: str, incidents_dir: Optional[Union[str, Path]] = None) -> Optional[Path]:
+    """Resolve deploys.json for an incident_id using explicit dir or evidence_mcp_server resolver."""
+    inc_s = _norm_str(incident_id)
+    if not inc_s:
+        return None
+    if incidents_dir is not None:
+        base = Path(incidents_dir)
+        cand = base / inc_s / "deploys.json"
+        if cand.exists():
+            return cand
+        # Support run IDs like IR-001-<hex> matching alert.json
+        for d in sorted(base.iterdir()) if base.is_dir() else []:
+            if not d.is_dir():
+                continue
+            af = d / "alert.json"
+            df = d / "deploys.json"
+            if af.exists() and df.exists():
+                try:
+                    adata = json.loads(af.read_text(encoding="utf-8"))
+                    aid = str(adata.get("incident_id") or "")
+                    if aid and (inc_s == aid or inc_s.startswith(f"{aid}-")):
+                        return df
+                except Exception:
+                    continue
+        return None
+    try:
+        from evidence_mcp_server import _resolve_incident_path
+
+        inc_dir, err = _resolve_incident_path(inc_s)
+        if not err and inc_dir is not None:
+            df = inc_dir / "deploys.json"
+            if df.exists():
+                return df
+    except Exception:
+        pass
+    return None
+
+
+def _build_resources_from_deploys(deploys_file: Path) -> Dict[str, Any]:
+    """Materialize authoritative simulated config resources from a scenario's deploys.json."""
+    try:
+        items = json.loads(deploys_file.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(items, list):
+        return {}
+
+    resources: Dict[str, Any] = {}
+    for item in sorted(items, key=lambda x: str(x.get("timestamp") or "")):
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("event_type") or "").strip().lower() != "config_change":
+            continue
+        svc = _norm_str(item.get("service"))
+        env = _norm_str(item.get("environment")).lower()
+        cid = _norm_str(item.get("change_id") or item.get("event_id")).upper()
+        changes = item.get("changes")
+        if not (svc and env and cid and isinstance(changes, dict) and changes):
+            continue
+        rkey = f"{svc}:{env}"
+        res = resources.setdefault(
+            rkey,
+            {
+                "service": svc,
+                "environment": env,
+                "active_change_id": cid,
+                "config": {},
+                "change_history": {},
+                "reverted_changes": [],
+            },
+        )
+        res["active_change_id"] = cid
+        res["change_history"][cid] = {
+            "change_id": cid,
+            "service": svc,
+            "environment": env,
+            "changes": changes,
+        }
+        for k, delta in changes.items():
+            if isinstance(delta, dict) and "new" in delta:
+                res["config"][k] = delta["new"]
+    return resources
+
+
+def _persist_failed_precondition(
+    *,
+    path: Path,
+    incident_id: str,
+    proposal_id: str,
+    action: str,
+    target: str,
+    change_id: str,
+    reason: str,
+) -> str:
+    """Persist a sanitized precondition failure audit entry without mutating resource config."""
+    safe_reason = sanitize_evidence_text(reason)[:512]
+    state = load_runtime_state(path)
+    inc_bucket = state.setdefault("incidents", {}).setdefault(
+        incident_id,
+        {"services": {}, "operations": {}, "resources": {}},
+    )
+    failures = inc_bucket.setdefault("failed_preconditions", [])
+    failures.append(
+        {
+            "incident_id": incident_id,
+            "proposal_id": proposal_id,
+            "action": action,
+            "target": target,
+            "change_id": change_id,
+            "status": "rejected",
+            "reason": safe_reason,
+            "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(state, f, indent=2)
+    return safe_reason
+
+
+def check_revert_config_preconditions(
+    *,
+    incident_id: str,
+    proposal_id: str,
+    target: str,
+    service: str = "",
+    change_id: str = "",
+    environment: str = "",
+    config_key: str = "",
+    expected_current_value: Any = None,
+    proposed_value: Any = None,
+    rollback_params: Optional[Dict[str, Any]] = None,
+    state_path: Optional[Union[str, Path]] = None,
+    incidents_dir: Optional[Union[str, Path]] = None,
+) -> Tuple[bool, str, Dict[str, Any]]:
+    """Verify authoritative simulated resource state and proposal parameters before revert_config."""
+    inc_s = _norm_str(incident_id)
+    prop_s = _norm_str(proposal_id)
+    tgt_s = _norm_str(target)
+    svc_s = _norm_str(service) or tgt_s
+    cid_s = _norm_str(change_id).upper()
+    env_s = _norm_str(environment).lower()
+    key_s = _norm_str(config_key)
+    path = Path(state_path) if state_path else resolve_runtime_state_path()
+
+    def _fail(msg: str) -> Tuple[bool, str, Dict[str, Any]]:
+        safe_msg = _persist_failed_precondition(
+            path=path,
+            incident_id=inc_s or "unknown",
+            proposal_id=prop_s or "unknown",
+            action="revert_config",
+            target=tgt_s,
+            change_id=cid_s,
+            reason=msg,
+        )
+        return False, safe_msg, {}
+
+    if not (inc_s and prop_s and tgt_s and svc_s and cid_s):
+        return _fail("Precondition failed: incomplete execution identity for revert_config.")
+    if svc_s != tgt_s:
+        return _fail(f"Precondition failed: service '{svc_s}' does not match target '{tgt_s}'.")
+
+    state = load_runtime_state(path)
+    inc_bucket = state.get("incidents", {}).get(inc_s, {})
+    resources = inc_bucket.get("resources") if isinstance(inc_bucket, dict) else None
+    if not isinstance(resources, dict) or not resources:
+        df = _resolve_deploys_file(inc_s, incidents_dir=incidents_dir)
+        if df is not None:
+            resources = _build_resources_from_deploys(df)
+
+    if not isinstance(resources, dict) or not resources:
+        return _fail(
+            f"Precondition failed: authoritative simulated resource state unavailable for incident '{inc_s}'."
+        )
+
+    # Match resource by service + environment (or unambiguous service match if environment omitted)
+    matched_res: Optional[Dict[str, Any]] = None
+    matched_rkey: str = ""
+    if env_s:
+        cand_key = f"{svc_s}:{env_s}"
+        if isinstance(resources.get(cand_key), dict):
+            matched_res = resources[cand_key]
+            matched_rkey = cand_key
+    else:
+        svc_matches = [
+            (rk, rv)
+            for rk, rv in resources.items()
+            if isinstance(rv, dict) and _norm_str(rv.get("service")) == svc_s
+        ]
+        if len(svc_matches) == 1:
+            matched_rkey, matched_res = svc_matches[0]
+            env_s = _norm_str(matched_res.get("environment")).lower()
+        elif len(svc_matches) > 1:
+            return _fail(
+                f"Precondition failed: ambiguous environments for service '{svc_s}'; explicit environment required."
+            )
+
+    if matched_res is None:
+        return _fail(
+            f"Precondition failed: no authoritative resource found for service='{svc_s}', environment='{env_s or 'unspecified'}'."
+        )
+
+    auth_svc = _norm_str(matched_res.get("service"))
+    auth_env = _norm_str(matched_res.get("environment")).lower()
+    if auth_svc != svc_s:
+        return _fail(f"Precondition failed: resource service mismatch (expected '{auth_svc}', got '{svc_s}').")
+    if env_s and auth_env != env_s:
+        return _fail(f"Precondition failed: environment mismatch (expected '{auth_env}', got '{env_s}').")
+
+    reverted_list = matched_res.get("reverted_changes") or []
+    if cid_s in reverted_list:
+        return _fail(f"Precondition failed: change_id '{cid_s}' was already reverted on '{svc_s}:{auth_env}'.")
+
+    change_history = matched_res.get("change_history") or {}
+    change_meta = change_history.get(cid_s)
+    if not isinstance(change_meta, dict):
+        return _fail(
+            f"Precondition failed: change_id '{cid_s}' is not consistent with authoritative history for '{svc_s}:{auth_env}'."
+        )
+
+    changes_map = change_meta.get("changes") or {}
+    if not isinstance(changes_map, dict) or not changes_map:
+        return _fail(f"Precondition failed: change_id '{cid_s}' has no authoritative config delta.")
+
+    if key_s:
+        if key_s not in changes_map:
+            return _fail(
+                f"Precondition failed: configuration key '{key_s}' is not part of change_id '{cid_s}'."
+            )
+        eff_key = key_s
+    elif len(changes_map) == 1:
+        eff_key = next(iter(changes_map.keys()))
+    else:
+        return _fail(
+            f"Precondition failed: change_id '{cid_s}' modifies multiple keys; explicit config_key is required."
+        )
+
+    auth_config = matched_res.get("config") or {}
+    if eff_key not in auth_config:
+        return _fail(f"Precondition failed: configuration key '{eff_key}' missing from simulated resource state.")
+
+    delta = changes_map[eff_key]
+    if not isinstance(delta, dict) or "old" not in delta or "new" not in delta:
+        return _fail(f"Precondition failed: malformed change delta for '{eff_key}' in '{cid_s}'.")
+
+    auth_current = auth_config[eff_key]
+    expected_after_change = delta["new"]
+    auth_prior = delta["old"]
+
+    if not _strict_config_equal(auth_current, expected_after_change):
+        return _fail(
+            f"Precondition failed: authoritative current value for '{eff_key}' is {auth_current!r}, "
+            f"expected post-change value {expected_after_change!r} from '{cid_s}'."
+        )
+
+    if expected_current_value is not None and not _strict_config_equal(auth_current, expected_current_value):
+        return _fail(
+            f"Precondition failed: current value for '{eff_key}' is {auth_current!r}, "
+            f"does not match proposal expected_current_value {expected_current_value!r}."
+        )
+
+    eff_proposed = auth_prior if proposed_value is None else proposed_value
+    if proposed_value is not None and not _strict_config_equal(proposed_value, auth_prior):
+        return _fail(
+            f"Precondition failed: proposed_value {proposed_value!r} for '{eff_key}' "
+            f"does not match authoritative prior value {auth_prior!r} for '{cid_s}'."
+        )
+
+    if isinstance(rollback_params, dict) and rollback_params:
+        rb_env = _norm_str(rollback_params.get("environment")).lower()
+        rb_svc = _norm_str(rollback_params.get("service"))
+        rb_key = _norm_str(rollback_params.get("config_key"))
+        if rb_env and rb_env != auth_env:
+            return _fail(f"Precondition failed: rollback_params environment '{rb_env}' != '{auth_env}'.")
+        if rb_svc and rb_svc != auth_svc:
+            return _fail(f"Precondition failed: rollback_params service '{rb_svc}' != '{auth_svc}'.")
+        if rb_key and rb_key != eff_key:
+            return _fail(f"Precondition failed: rollback_params config_key '{rb_key}' != '{eff_key}'.")
+        if "target_value" in rollback_params and not _strict_config_equal(rollback_params["target_value"], auth_current):
+            return _fail(
+                f"Precondition failed: rollback_params target_value {rollback_params['target_value']!r} "
+                f"does not match authoritative current value {auth_current!r}."
+            )
+
+    return True, "", {
+        "resource_key": matched_rkey,
+        "service": auth_svc,
+        "environment": auth_env,
+        "change_id": cid_s,
+        "config_key": eff_key,
+        "before_value": auth_current,
+        "after_value": eff_proposed,
+        "initialized_resources": resources,
+    }
+
+
 def record_synthetic_state_transition(
     *,
     incident_id: str,
@@ -154,6 +459,11 @@ def record_synthetic_state_transition(
     proposal_id: str = "",
     service: str = "",
     execution_id: str = "",
+    environment: str = "",
+    config_key: str = "",
+    before_value: Any = None,
+    after_value: Any = None,
+    initialized_resources: Optional[Dict[str, Any]] = None,
     state_path: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
     """Persist a synthetic service config/deploy/restart state transition partitioned strictly per incident_id."""
@@ -175,14 +485,28 @@ def record_synthetic_state_transition(
         inc_s,
         {"services": {}, "operations": {}},
     )
+    if isinstance(initialized_resources, dict) and initialized_resources and not inc_bucket.get("resources"):
+        inc_bucket["resources"] = initialized_resources
     svc = inc_bucket.setdefault("services", {}).setdefault(
         tgt_s,
         {"reverted_changes": [], "rolled_back_deploys": [], "restarted_count": 0, "scaled_down": False},
     )
     act = (action or "").strip().lower()
     cid = (change_id or "").strip().upper()
-    if act == "revert_config" and cid and cid not in svc["reverted_changes"]:
-        svc["reverted_changes"].append(cid)
+    env_s = _norm_str(environment).lower()
+    key_s = _norm_str(config_key)
+    if act == "revert_config" and cid:
+        if cid not in svc["reverted_changes"]:
+            svc["reverted_changes"].append(cid)
+        if env_s and key_s:
+            rkey = f"{svc_s}:{env_s}"
+            res = inc_bucket.setdefault("resources", {}).get(rkey)
+            if isinstance(res, dict):
+                res.setdefault("config", {})[key_s] = after_value
+                res.setdefault("reverted_changes", [])
+                if cid not in res["reverted_changes"]:
+                    res["reverted_changes"].append(cid)
+                res["active_change_id"] = f"REVERTED:{cid}"
     elif act == "rollback_deploy" and cid and cid not in svc["rolled_back_deploys"]:
         svc["rolled_back_deploys"].append(cid)
     elif act == "restart_service":
@@ -199,6 +523,10 @@ def record_synthetic_state_transition(
         "operation_id": op_s,
         "action": act,
         "change_id": cid,
+        "environment": env_s,
+        "config_key": key_s,
+        "before_value": before_value,
+        "after_value": after_value,
         "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "service_state": dict(svc),
     }
