@@ -1037,6 +1037,21 @@ if __name__ == "__main__":
     transport = sys.argv[1] if len(sys.argv) > 1 else "stdio"
     token = os.environ.get("INTEL_MCP_TOKEN", "").strip()
     validate_intel_mcp_startup(transport, token)
+    from storage.encrypted_records import encryption_at_rest_enabled
+    log_event(
+        _int_logger,
+        logging.INFO,
+        "mcp.security.mode",
+        outcome="ready",
+        transport=transport,
+        production_mode=(
+            os.environ.get("PRODUCTION_MODE", "").strip() == "1"
+            or os.environ.get("AEGIS_ENV", "").strip().lower() == "production"
+        ),
+        encryption_at_rest=encryption_at_rest_enabled(),
+        strict_encrypted_read=os.environ.get("AEGIS_STRICT_ENCRYPTED_READ", "0").strip() == "1",
+        rust_ledger_index=os.environ.get("AEGIS_USE_RUST_LEDGER_INDEX", "0").strip() == "1",
+    )
 
     if transport in ("sse", "--sse"):
         port = int(sys.argv[2]) if len(sys.argv) > 2 else 8793

@@ -553,6 +553,18 @@ if __name__ == "__main__":
     transport = sys.argv[1] if len(sys.argv) > 1 else "stdio"
     token = os.environ.get("EVIDENCE_MCP_TOKEN", "").strip()
     validate_evidence_mcp_startup(transport, token)
+    log_event(
+        _ev_logger,
+        logging.INFO,
+        "mcp.security.mode",
+        outcome="ready",
+        transport=transport,
+        production_mode=(
+            os.environ.get("PRODUCTION_MODE", "").strip() == "1"
+            or os.environ.get("AEGIS_ENV", "").strip().lower() == "production"
+        ),
+        inject_metrics_timeout=os.environ.get("AEGIS_INJECT_METRICS_TIMEOUT", "0").strip() == "1",
+    )
     if transport in ("sse", "--sse"):
         port = int(sys.argv[2]) if len(sys.argv) > 2 else 8791
         host = "127.0.0.1"

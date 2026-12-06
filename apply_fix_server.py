@@ -470,6 +470,20 @@ if __name__ == "__main__":
     transport = sys.argv[1] if len(sys.argv) > 1 else "stdio"
     token = os.environ.get("ACTIONS_MCP_TOKEN", "").strip()
     validate_actions_mcp_startup(transport, token)
+    enforce_val, enforce_appr, _ = resolve_enforcement_policy()
+    from storage.encrypted_records import encryption_at_rest_enabled
+    log_event(
+        _act_logger,
+        logging.INFO,
+        "mcp.security.mode",
+        outcome="ready",
+        transport=transport,
+        production_mode=_is_production_mode(),
+        enforce_validation=enforce_val,
+        enforce_approval=enforce_appr,
+        encryption_at_rest=encryption_at_rest_enabled(),
+        rust_ledger_index=_can_use_rust_ledger_index(),
+    )
 
     if transport in ("sse", "--sse"):
         port = int(sys.argv[2]) if len(sys.argv) > 2 else 8792
