@@ -2830,6 +2830,8 @@ class GatewayController:
                 self._persist_incident(st)
                 done_ev.set()
 
+        stdio_post_restart_escalated = st.status == IncidentStatus.ESCALATED and bool(self.reconciliation_required.get(inc_id))
+
         self._emit(
             "approval.updated",
             {
@@ -2859,7 +2861,7 @@ class GatewayController:
             outcome=apr["status"],
             details={"approver": approver},
         )
-        if dec_norm == "approve":
+        if dec_norm == "approve" and not stdio_post_restart_escalated:
             self._emit("remediation.started", {"incident_id": inc_id, "proposal_id": apr["proposal_id"], "execution_mode": "simulated"})
             log_event(_gw_logger, logging.INFO, "remediation.started", incident_id=inc_id, approval_id=approval_id, proposal_id=apr["proposal_id"], outcome="started")
             self._record_timeline(inc_id, "remediation.started", event_id=f"{inc_id}:remediation.started:{approval_id}", approval_id=approval_id, proposal_id=apr["proposal_id"], outcome="started")
@@ -3584,12 +3586,10 @@ def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
                         ev = await asyncio.wait_for(queue.get(), timeout=5.0)
                         yield ev.to_sse_dict()
                     except asyncio.TimeoutError:
-                        hb = ctrl.bus.publish(
-                            "system.health",
-                            {"gateway": "live", "execution_mode": "simulated", "heartbeat": True},
-                        )
-                        if hb:
-                            yield hb.to_sse_dict()
+                        yield {
+                            "event": "system.health",
+                            "data": json.dumps({"gateway": "live", "execution_mode": "simulated", "heartbeat": True}),
+                        }
             finally:
                 ctrl.bus.unsubscribe(sub_id)
 

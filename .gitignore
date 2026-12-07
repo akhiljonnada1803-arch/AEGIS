@@ -26,6 +26,7 @@ data/incidents/**/escalation_summary.md
 
 # Dependencies and build artifacts
 node_modules/
+frontend/dist/
 __pycache__/
 *.pyc
 *.bak

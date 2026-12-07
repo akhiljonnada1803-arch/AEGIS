@@ -518,35 +518,12 @@ def validate_evidence_mcp_startup(transport: str, token: str, env: Optional[Dict
         )
 
 
-class BearerAuthMiddleware:
-    """ASGI middleware enforcing Authorization: Bearer <token> when EVIDENCE_MCP_TOKEN is configured."""
-    def __init__(self, app: Any, token: str):
-        self.app = app
-        self.token = token.strip()
+from mcp_http_common import BearerAuthMiddleware as _BaseBearerAuthMiddleware, serve_mcp_transport
 
-    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
-        if scope["type"] == "http":
-            headers = dict(scope.get("headers", []))
-            auth_header = headers.get(b"authorization", b"").decode("utf-8", errors="replace").strip()
-            expected = f"Bearer {self.token}" if self.token else ""
-            is_valid = bool(self.token and hmac.compare_digest(auth_header, expected))
-            if not is_valid:
-                log_event(_ev_logger, logging.WARNING, "mcp.auth.failed", outcome="unauthorized", path=scope.get("path"))
-                body = json.dumps({"error": "Unauthorized: invalid or missing bearer token"}).encode("utf-8")
-                await send({
-                    "type": "http.response.start",
-                    "status": 401,
-                    "headers": [
-                        [b"content-type", b"application/json"],
-                        [b"content-length", str(len(body)).encode("ascii")],
-                    ],
-                })
-                await send({
-                    "type": "http.response.body",
-                    "body": body,
-                })
-                return
-        await self.app(scope, receive, send)
+
+class BearerAuthMiddleware(_BaseBearerAuthMiddleware):
+    def __init__(self, app: Any, token: str, logger: Optional[logging.Logger] = None):
+        super().__init__(app, token, logger=logger or _ev_logger)
 
 
 if __name__ == "__main__":
@@ -565,38 +542,5 @@ if __name__ == "__main__":
         ),
         inject_metrics_timeout=os.environ.get("AEGIS_INJECT_METRICS_TIMEOUT", "0").strip() == "1",
     )
-    if transport in ("sse", "--sse"):
-        port = int(sys.argv[2]) if len(sys.argv) > 2 else 8791
-        host = "127.0.0.1"
-        log_event(_ev_logger, logging.INFO, "mcp.server.starting", outcome="starting", transport="sse", port=port)
-        if token:
-            log_event(_ev_logger, logging.INFO, "mcp.auth.enabled", outcome="enabled", transport="sse", port=port)
-            import anyio
-            import uvicorn
-
-            starlette_app = mcp.sse_app(host=host)
-            authed_app = BearerAuthMiddleware(starlette_app, token)
-            config = uvicorn.Config(authed_app, host=host, port=port, log_level="info")
-            server = uvicorn.Server(config)
-            anyio.run(server.serve)
-        else:
-            mcp.run(transport="sse", host=host, port=port)
-    elif transport in ("streamable-http", "--streamable-http"):
-        port = int(sys.argv[2]) if len(sys.argv) > 2 else 8791
-        host = "127.0.0.1"
-        log_event(_ev_logger, logging.INFO, "mcp.server.starting", outcome="starting", transport="streamable-http", port=port)
-        if token:
-            log_event(_ev_logger, logging.INFO, "mcp.auth.enabled", outcome="enabled", transport="streamable-http", port=port)
-            import anyio
-            import uvicorn
-
-            starlette_app = mcp.streamable_http_app()
-            authed_app = BearerAuthMiddleware(starlette_app, token)
-            config = uvicorn.Config(authed_app, host=host, port=port, log_level="info")
-            server = uvicorn.Server(config)
-            anyio.run(server.serve)
-        else:
-            mcp.run(transport="streamable-http", host=host, port=port)
-    else:
-        mcp.run(transport="stdio")
+    serve_mcp_transport(mcp, transport, token, default_port=8791, logger=_ev_logger)
 

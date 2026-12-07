@@ -396,22 +396,13 @@ def get_scenario_logs(scenario_name: str, max_lines: int = 25):
 
 
 def get_applied_fixes():
-    """Reads applied_fixes.jsonl from get_fixes_log_path()."""
+    """Reads applied_fixes.jsonl from get_fixes_log_path(), decrypting envelopes if enabled."""
+    from storage.encrypted_records import read_jsonl_records
+
     fixes_file = get_fixes_log_path()
-    records = []
-    if fixes_file.exists():
-        try:
-            with fixes_file.open("r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if line:
-                        try:
-                            records.append(json.loads(line))
-                        except json.JSONDecodeError:
-                            pass
-        except Exception:
-            pass
-    return records
+    if not fixes_file.exists():
+        return []
+    return read_jsonl_records(fixes_file)
 
 
 def get_memory_data():
@@ -424,7 +415,6 @@ def get_memory_data():
                 return json.load(f)
         except Exception:
             pass
-    return []
     return []
 
 

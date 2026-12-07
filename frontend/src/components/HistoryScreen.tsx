@@ -79,7 +79,9 @@ export const HistoryScreen: React.FC = () => {
                       {action} ({target})
                     </span>
                     <div className="flex items-center gap-1.5">
-                      <span className="status-badge">SIMULATED ({execMode})</span>
+                      <span className="status-badge">
+                        {execMode.includes("SIMUL") ? `SIMULATED (${execMode})` : execMode}
+                      </span>
                       <span className="status-badge">{status}</span>
                     </div>
                   </div>

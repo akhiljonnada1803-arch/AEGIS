@@ -62,18 +62,26 @@ class BudgetController:
             inc = tracker.get_incident_summary(incident_id)
             overall = tracker.get_summary()
             res_inc_usd, res_total_usd, res_inc_calls = self._reserved_totals(incident_id)
+            inc_usd = inc["total_cost_usd"] + res_inc_usd
+            tot_usd = overall["total_cost_usd"] + res_total_usd
+            inc_calls = inc["llm_calls"] + res_inc_calls
+            if self._store is not None:
+                s_inc_usd, s_tot_usd, s_inc_calls = self._store.get_totals(incident_id)
+                inc_usd = max(inc_usd, s_inc_usd)
+                tot_usd = max(tot_usd, s_tot_usd)
+                inc_calls = max(inc_calls, s_inc_calls)
 
-            if inc["total_cost_usd"] + res_inc_usd >= self.config.per_incident_usd:
+            if inc_usd >= self.config.per_incident_usd:
                 raise BudgetExhaustedError(
-                    f"Per-incident budget exhausted for {incident_id} (${inc['total_cost_usd'] + res_inc_usd:.4f} >= ${self.config.per_incident_usd:.4f})."
+                    f"Per-incident budget exhausted for {incident_id} (${inc_usd:.4f} >= ${self.config.per_incident_usd:.4f})."
                 )
-            if overall["total_cost_usd"] + res_total_usd >= self.config.monthly_usd:
+            if tot_usd >= self.config.monthly_usd:
                 raise BudgetExhaustedError(
-                    f"Monthly budget exhausted (${overall['total_cost_usd'] + res_total_usd:.4f} >= ${self.config.monthly_usd:.4f})."
+                    f"Monthly budget exhausted (${tot_usd:.4f} >= ${self.config.monthly_usd:.4f})."
                 )
-            if inc["llm_calls"] + res_inc_calls >= self.config.max_llm_calls:
+            if inc_calls >= self.config.max_llm_calls:
                 raise BudgetExhaustedError(
-                    f"Max LLM calls reached for {incident_id} ({inc['llm_calls'] + res_inc_calls} >= {self.config.max_llm_calls})."
+                    f"Max LLM calls reached for {incident_id} ({inc_calls} >= {self.config.max_llm_calls})."
                 )
             if reasoning_round > self.config.max_reasoning_rounds:
                 raise BudgetExhaustedError(

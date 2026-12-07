@@ -245,12 +245,15 @@ export const LandingPage: React.FC = () => {
                       className="btn-primary flex-1"
                       disabled={triggeringScenario === inc.scenario || !backendReachable}
                       onClick={() => {
-                        void triggerIncident(inc.scenario!)
-                          .then(() => {
+                        void triggerIncident(inc.scenario!).then((ok) => {
+                          if (ok) {
                             fireToast("info", `Triggered scenario: ${inc.scenario}`);
                             setActiveNav("overview");
-                          })
-                          .catch(() => fireToast("error", `Failed to trigger ${inc.scenario}`));
+                          } else {
+                            const err = useAegisStore.getState().actionError;
+                            fireToast("error", err || `Failed to trigger ${inc.scenario}`);
+                          }
+                        });
                       }}
                     >
                       {triggeringScenario === inc.scenario ? "Running..." : "Trigger"}

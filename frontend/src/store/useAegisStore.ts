@@ -86,7 +86,7 @@ interface AegisStore {
   verifyAuditChain: () => Promise<void>;
   fetchIncidentTimeline: (incidentId: string, cursor?: string) => Promise<void>;
   selectIncident: (incidentId: string) => Promise<void>;
-  triggerIncident: (scenario: string) => Promise<void>;
+  triggerIncident: (scenario: string) => Promise<boolean>;
   reconcileIncident: (incidentId: string) => Promise<ReconcileIncidentResponse | null>;
   submitApprovalDecision: (
     approvalId: string,
@@ -637,14 +637,16 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
         return;
       }
 
-      set((s) => ({
-        selectedIncidentDetail: detail ?? s.selectedIncidentDetail,
+      set({
+        selectedIncidentDetail: detail,
         incidentTimeline: timelineItems,
         isLoadingTimeline: false,
-        timelineError,
+        timelineError:
+          timelineError ??
+          (!detailRes.ok ? await extractErrorDetail(detailRes, "Failed to load incident details") : null),
         timelineHasMore,
         timelineCursor,
-      }));
+      });
     } catch (e: unknown) {
       if (reqSeq !== incidentSelectSeq) return;
       const msg = e instanceof Error ? e.message : "Failed to load incident";
@@ -665,7 +667,7 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
       });
       if (res.status === 401) {
         set({ authStatus: "unauthenticated", operator: null });
-        return;
+        return false;
       }
       if (!res.ok) {
         throw new Error(await extractErrorDetail(res, "Trigger failed"));
@@ -673,9 +675,11 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
       const detail = (await res.json()) as IncidentDetail;
       set({ selectedIncidentId: detail.id, selectedIncidentDetail: detail });
       await get().fetchSnapshot();
+      return true;
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : "Failed to trigger incident";
       set({ actionError: msg });
+      return false;
     } finally {
       set({ triggeringScenario: null });
     }

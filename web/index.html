@@ -8,7 +8,7 @@
     <script>
       // Set theme class before any content loads
       const url = new URL(window.location.href);
-      const theme = url.searchParams.get("theme") || "light";
+      const theme = url.searchParams.get("theme") === "dark" ? "dark" : "light";
       document.documentElement.classList.remove("dark", "light");
       document.documentElement.classList.add(theme);
     </script>

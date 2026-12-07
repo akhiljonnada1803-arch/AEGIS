@@ -39,18 +39,23 @@ export const ApprovalQueue: React.FC = () => {
       decision === "approve" ? "Approved by operator" : "Rejected by operator";
     const rationale = reasons[approval.approval_id]?.trim() || fallbackReason;
 
-    await submitDecision(approval.approval_id, decision, rationale);
+    const ok = await submitDecision(approval.approval_id, decision, rationale);
     const latestError = useAegisStore.getState().actionError;
-    setDialog(null);
-    if (latestError) {
-      fireToast(
-        "error",
-        `${decision === "approve" ? "Approval" : "Rejection"} failed: ${latestError}`,
-      );
-    } else {
+    if (ok) {
+      setDialog(null);
+      setReasons((prev) => {
+        const next = { ...prev };
+        delete next[approval.approval_id];
+        return next;
+      });
       fireToast(
         decision === "approve" ? "success" : "info",
         `${decision === "approve" ? "Approved" : "Rejected"}: ${approval.approval_id}`,
+      );
+    } else {
+      fireToast(
+        "error",
+        `${decision === "approve" ? "Approval" : "Rejection"} failed: ${latestError || "Request failed"}`,
       );
     }
   };

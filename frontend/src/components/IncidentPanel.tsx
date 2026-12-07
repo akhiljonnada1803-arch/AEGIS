@@ -132,9 +132,14 @@ export const IncidentPanel: React.FC = () => {
                     style={{ fontSize: 11.5 }}
                     disabled={triggeringScenario === inc.scenario}
                     onClick={() => {
-                      void triggerIncident(inc.scenario!)
-                        .then(() => fireToast("info", `Triggered scenario: ${inc.scenario}`))
-                        .catch(() => fireToast("error", `Failed to trigger ${inc.scenario}`));
+                      void triggerIncident(inc.scenario!).then((ok) => {
+                        if (ok) {
+                          fireToast("info", `Triggered scenario: ${inc.scenario}`);
+                        } else {
+                          const err = useAegisStore.getState().actionError;
+                          fireToast("error", err || `Failed to trigger ${inc.scenario}`);
+                        }
+                      });
                     }}
                   >
                     {triggeringScenario === inc.scenario ? "Running..." : "Trigger"}

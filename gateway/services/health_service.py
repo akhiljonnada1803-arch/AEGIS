@@ -75,9 +75,15 @@ class DependencyHealthService:
             if (gateway_db_status == "live" and approvals_db_status == "live" and auth_db_status == "live")
             else "degraded"
         )
+        orchestrator_mode = (
+            "trueforge"
+            if os.environ.get("AEGIS_EXECUTION_MODE", "stdio").strip().lower() == "trueforge"
+            else "stdio"
+        )
         return {
             "gateway": gateway_status,
             "execution_mode": "simulated",
+            "orchestrator_mode": orchestrator_mode,
             "dependencies": {
                 "orchestrator": "live",
                 "evidence_mcp": ev_ok,
@@ -107,6 +113,9 @@ class DependencyHealthService:
             and os.environ.get("AEGIS_DATA_ENCRYPTION_KEY", "").strip()
             == os.environ.get("APPROVAL_SIGNING_SECRET", "").strip()
         )
+        from apply_fix_server import resolve_enforcement_policy
+
+        enforce_val, _, _ = resolve_enforcement_policy()
         mode = os.environ.get("AEGIS_ENV", "development").strip().lower()
         return {
             "encryption_algorithm": "AES-256-GCM",
@@ -116,7 +125,7 @@ class DependencyHealthService:
             "privacy_gateway": "active",
             "transport_mode": mode,
             "tls_enforced": mode == "production",
-            "enforce_validation": os.environ.get("ENFORCE_VALIDATION", "0") == "1",
+            "enforce_validation": enforce_val,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
 

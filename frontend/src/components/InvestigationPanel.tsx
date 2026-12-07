@@ -259,7 +259,9 @@ export const InvestigationPanel: React.FC = () => {
                     }}
                   >
                     Verdict: {detail.verification.verdict.toUpperCase()}{" "}
-                    <span className="status-badge">SIMULATED</span>
+                    <span className="status-badge">
+                      {detail.execution_mode === "simulated" ? "SIMULATED" : detail.execution_mode.toUpperCase()}
+                    </span>
                   </div>
                   <div>
                     Metric: {detail.verification.metric_checked} ={" "}
@@ -413,10 +415,16 @@ export const InvestigationPanel: React.FC = () => {
         backgroundRef={backgroundRef}
         title={
           confirmDecision === "approve"
-            ? "Confirm Simulated Remediation Approval"
+            ? pendingApproval?.execution_mode === "simulated"
+              ? "Confirm Simulated Remediation Approval"
+              : "Confirm Remediation Approval"
             : "Confirm Remediation Rejection"
         }
-        badgeText="SIMULATED EXECUTION"
+        badgeText={
+          pendingApproval?.execution_mode === "simulated"
+            ? "SIMULATED EXECUTION"
+            : `${(pendingApproval?.execution_mode || "production").toUpperCase()} EXECUTION`
+        }
       >
         {confirmDecision && pendingApproval && detail.proposal && (
           <>
@@ -431,7 +439,9 @@ export const InvestigationPanel: React.FC = () => {
             </div>
             <p id="inv-confirm-desc" className="m-0 text-xs text-[var(--cb-muted)]">
               {confirmDecision === "approve"
-                ? "Approving records your decision and authorizes the Gateway to request simulated execution from Actions MCP. Execution status will update only after backend confirmation."
+                ? pendingApproval.execution_mode === "simulated"
+                  ? "Approving records your decision and authorizes the Gateway to request simulated execution from Actions MCP. Execution status will update only after backend confirmation."
+                  : "Approving records your decision and authorizes the Gateway to request execution from Actions MCP. Execution status will update only after backend confirmation."
                 : "Rejecting closes this proposal without executing remediation and escalates the incident."}
             </p>
             {actionError && (

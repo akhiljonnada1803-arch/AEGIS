@@ -5,8 +5,14 @@ from __future__ import annotations
 import sqlite3
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Tuple
+
+
+def _month_start_epoch() -> float:
+    now_dt = datetime.now(timezone.utc)
+    return datetime(now_dt.year, now_dt.month, 1, tzinfo=timezone.utc).timestamp()
 
 
 class SQLiteBudgetStore:
@@ -23,30 +29,66 @@ class SQLiteBudgetStore:
         return conn
 
     def _init_schema(self) -> None:
+        for attempt in range(5):
+            conn = self._connect()
+            try:
+                conn.execute("PRAGMA journal_mode=WAL;")
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS budget_reservations (
+                        reservation_id TEXT PRIMARY KEY,
+                        incident_id TEXT NOT NULL,
+                        estimated_usd REAL NOT NULL,
+                        expires_at REAL NOT NULL
+                    );
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS budget_ledger (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        incident_id TEXT NOT NULL,
+                        cost_usd REAL NOT NULL,
+                        is_llm INTEGER NOT NULL,
+                        recorded_at REAL NOT NULL
+                    );
+                    """
+                )
+                return
+            except sqlite3.OperationalError as exc:
+                if "locked" in str(exc).lower() and attempt < 4:
+                    time.sleep(0.05 * (attempt + 1))
+                    continue
+                raise
+            finally:
+                conn.close()
+
+    def get_totals(self, incident_id: str) -> Tuple[float, float, int]:
+        """Return (incident_usd_with_reserved, monthly_usd_with_reserved, incident_llm_calls_with_reserved)."""
+        now = time.time()
+        month_start = _month_start_epoch()
         conn = self._connect()
         try:
-            conn.execute("PRAGMA journal_mode=WAL;")
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS budget_reservations (
-                    reservation_id TEXT PRIMARY KEY,
-                    incident_id TEXT NOT NULL,
-                    estimated_usd REAL NOT NULL,
-                    expires_at REAL NOT NULL
-                );
-                """
-            )
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS budget_ledger (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    incident_id TEXT NOT NULL,
-                    cost_usd REAL NOT NULL,
-                    is_llm INTEGER NOT NULL,
-                    recorded_at REAL NOT NULL
-                );
-                """
-            )
+            row_res_inc = conn.execute(
+                "SELECT COALESCE(SUM(estimated_usd), 0.0), COUNT(*) FROM budget_reservations WHERE incident_id = ? AND expires_at > ?;",
+                (incident_id, now),
+            ).fetchone()
+            row_res_tot = conn.execute(
+                "SELECT COALESCE(SUM(estimated_usd), 0.0) FROM budget_reservations WHERE expires_at > ?;",
+                (now,),
+            ).fetchone()
+            row_led_inc = conn.execute(
+                "SELECT COALESCE(SUM(cost_usd), 0.0), COALESCE(SUM(is_llm), 0) FROM budget_ledger WHERE incident_id = ?;",
+                (incident_id,),
+            ).fetchone()
+            row_led_tot = conn.execute(
+                "SELECT COALESCE(SUM(cost_usd), 0.0) FROM budget_ledger WHERE recorded_at >= ?;",
+                (month_start,),
+            ).fetchone()
+            inc_usd = float(row_led_inc[0]) + float(row_res_inc[0])
+            tot_usd = float(row_led_tot[0]) + float(row_res_tot[0])
+            inc_calls = int(row_led_inc[1]) + int(row_res_inc[1])
+            return inc_usd, tot_usd, inc_calls
         finally:
             conn.close()
 
@@ -85,8 +127,10 @@ class SQLiteBudgetStore:
             ).fetchone()
             led_inc_usd, led_inc_calls = float(row_led_inc[0]), int(row_led_inc[1])
 
+            month_start = _month_start_epoch()
             row_led_tot = conn.execute(
-                "SELECT COALESCE(SUM(cost_usd), 0.0) FROM budget_ledger;"
+                "SELECT COALESCE(SUM(cost_usd), 0.0) FROM budget_ledger WHERE recorded_at >= ?;",
+                (month_start,),
             ).fetchone()
             led_tot_usd = float(row_led_tot[0])
 
@@ -110,6 +154,35 @@ class SQLiteBudgetStore:
             except Exception:
                 pass
             raise
+        finally:
+            conn.close()
+
+    def get_totals(self, incident_id: str) -> Tuple[float, float, int]:
+        """Return (incident_usd_with_reserved, monthly_usd_with_reserved, incident_llm_calls_with_reserved)."""
+        now = time.time()
+        month_start = _month_start_epoch()
+        conn = self._connect()
+        try:
+            row_res_inc = conn.execute(
+                "SELECT COALESCE(SUM(estimated_usd), 0.0), COUNT(*) FROM budget_reservations WHERE incident_id = ? AND expires_at > ?;",
+                (incident_id, now),
+            ).fetchone()
+            row_res_tot = conn.execute(
+                "SELECT COALESCE(SUM(estimated_usd), 0.0) FROM budget_reservations WHERE expires_at > ?;",
+                (now,),
+            ).fetchone()
+            row_led_inc = conn.execute(
+                "SELECT COALESCE(SUM(cost_usd), 0.0), COALESCE(SUM(is_llm), 0) FROM budget_ledger WHERE incident_id = ?;",
+                (incident_id,),
+            ).fetchone()
+            row_led_tot = conn.execute(
+                "SELECT COALESCE(SUM(cost_usd), 0.0) FROM budget_ledger WHERE recorded_at >= ?;",
+                (month_start,),
+            ).fetchone()
+            inc_usd = float(row_led_inc[0]) + float(row_res_inc[0])
+            tot_usd = float(row_led_tot[0]) + float(row_res_tot[0])
+            inc_calls = int(row_led_inc[1]) + int(row_res_inc[1])
+            return inc_usd, tot_usd, inc_calls
         finally:
             conn.close()
 
@@ -137,5 +210,34 @@ class SQLiteBudgetStore:
             except Exception:
                 pass
             raise
+        finally:
+            conn.close()
+
+    def get_totals(self, incident_id: str) -> Tuple[float, float, int]:
+        """Return (incident_usd_with_reserved, monthly_usd_with_reserved, incident_llm_calls_with_reserved)."""
+        now = time.time()
+        month_start = _month_start_epoch()
+        conn = self._connect()
+        try:
+            row_res_inc = conn.execute(
+                "SELECT COALESCE(SUM(estimated_usd), 0.0), COUNT(*) FROM budget_reservations WHERE incident_id = ? AND expires_at > ?;",
+                (incident_id, now),
+            ).fetchone()
+            row_res_tot = conn.execute(
+                "SELECT COALESCE(SUM(estimated_usd), 0.0) FROM budget_reservations WHERE expires_at > ?;",
+                (now,),
+            ).fetchone()
+            row_led_inc = conn.execute(
+                "SELECT COALESCE(SUM(cost_usd), 0.0), COALESCE(SUM(is_llm), 0) FROM budget_ledger WHERE incident_id = ?;",
+                (incident_id,),
+            ).fetchone()
+            row_led_tot = conn.execute(
+                "SELECT COALESCE(SUM(cost_usd), 0.0) FROM budget_ledger WHERE recorded_at >= ?;",
+                (month_start,),
+            ).fetchone()
+            inc_usd = float(row_led_inc[0]) + float(row_res_inc[0])
+            tot_usd = float(row_led_tot[0]) + float(row_res_tot[0])
+            inc_calls = int(row_led_inc[1]) + int(row_res_inc[1])
+            return inc_usd, tot_usd, inc_calls
         finally:
             conn.close()

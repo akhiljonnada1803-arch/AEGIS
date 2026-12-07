@@ -1,3 +1,4 @@
+import calendar
 import hashlib
 import hmac
 import json
@@ -298,7 +299,7 @@ def apply_fix(
         if rec_time is None:
             utc_str = last_rec.get("utc_time", "")
             try:
-                rec_time = time.mktime(time.strptime(utc_str, "%Y-%m-%dT%H:%M:%SZ"))
+                rec_time = calendar.timegm(time.strptime(utc_str, "%Y-%m-%dT%H:%M:%SZ"))
             except Exception:
                 rec_time = 0
 
@@ -403,10 +404,16 @@ def apply_fix(
                 except Exception as e:
                     return {"status": "rejected", "reason": f"Approval enforcement error reading ledger: {e}"}
 
+        # Security policy (single-use fail-closed): consume the approval token BEFORE
+        # precondition checks and state transitions so a failed or drifted attempt
+        # cannot be replayed with the same approval token (requires fresh approval).
         if enforce_appr and appr_id:
             appr_db_env = os.environ.get("APPROVAL_STORE_PATH", "").strip()
+            legacy_appr_env = os.environ.get("AEGIS_CONSUMED_APPROVALS_DB", "").strip()
             if appr_db_env:
                 appr_db_path = Path(appr_db_env).resolve()
+            elif legacy_appr_env:
+                appr_db_path = Path(legacy_appr_env).resolve()
             elif os.environ.get("APPLIED_FIXES_PATH", "").strip():
                 appr_db_path = target_log.with_suffix(".approvals.db")
             else:
@@ -450,6 +457,7 @@ def apply_fix(
                 record["config_key"] = precond_meta.get("config_key", "")
                 record["before_value"] = precond_meta.get("before_value")
                 record["after_value"] = precond_meta.get("after_value")
+
             if eff_payload_hash:
                 record["action_payload_hash"] = eff_payload_hash
 
@@ -547,35 +555,12 @@ def validate_actions_mcp_startup(transport: str, token: str, env: Optional[Dict[
         )
 
 
-class BearerAuthMiddleware:
-    """Lightweight ASGI middleware enforcing Authorization: Bearer <token> on all incoming HTTP requests."""
-    def __init__(self, app, token: str):
-        self.app = app
-        self.token = token.strip()
+from mcp_http_common import BearerAuthMiddleware as _BaseBearerAuthMiddleware, serve_mcp_transport
 
-    async def __call__(self, scope, receive, send):
-        if scope["type"] == "http":
-            headers = dict(scope.get("headers", []))
-            auth_header = headers.get(b"authorization", b"").decode("utf-8", errors="replace").strip()
-            expected = f"Bearer {self.token}" if self.token else ""
-            is_valid = bool(self.token and hmac.compare_digest(auth_header, expected))
-            if not is_valid:
-                log_event(_act_logger, logging.WARNING, "mcp.auth.failed", outcome="unauthorized", path=scope.get("path"))
-                body = json.dumps({"error": "Unauthorized: invalid or missing bearer token"}).encode("utf-8")
-                await send({
-                    "type": "http.response.start",
-                    "status": 401,
-                    "headers": [
-                        [b"content-type", b"application/json"],
-                        [b"content-length", str(len(body)).encode("ascii")],
-                    ],
-                })
-                await send({
-                    "type": "http.response.body",
-                    "body": body,
-                })
-                return
-        await self.app(scope, receive, send)
+
+class BearerAuthMiddleware(_BaseBearerAuthMiddleware):
+    def __init__(self, app: Any, token: str, logger: Optional[logging.Logger] = None):
+        super().__init__(app, token, logger=logger or _act_logger)
 
 
 if __name__ == "__main__":
@@ -596,38 +581,4 @@ if __name__ == "__main__":
         encryption_at_rest=encryption_at_rest_enabled(),
         rust_ledger_index=_can_use_rust_ledger_index(),
     )
-
-    if transport in ("sse", "--sse"):
-        port = int(sys.argv[2]) if len(sys.argv) > 2 else 8792
-        host = "127.0.0.1"
-        log_event(_act_logger, logging.INFO, "mcp.server.starting", outcome="starting", transport="sse", port=port)
-        if token:
-            log_event(_act_logger, logging.INFO, "mcp.auth.enabled", outcome="enabled", transport="sse", port=port)
-            import anyio
-            import uvicorn
-
-            starlette_app = mcp.sse_app(host=host)
-            authed_app = BearerAuthMiddleware(starlette_app, token)
-            config = uvicorn.Config(authed_app, host=host, port=port, log_level="info")
-            server = uvicorn.Server(config)
-            anyio.run(server.serve)
-        else:
-            mcp.run(transport="sse", host=host, port=port)
-    elif transport in ("streamable-http", "--streamable-http"):
-        port = int(sys.argv[2]) if len(sys.argv) > 2 else 8792
-        host = "127.0.0.1"
-        log_event(_act_logger, logging.INFO, "mcp.server.starting", outcome="starting", transport="streamable-http", port=port)
-        if token:
-            log_event(_act_logger, logging.INFO, "mcp.auth.enabled", outcome="enabled", transport="streamable-http", port=port)
-            import anyio
-            import uvicorn
-
-            starlette_app = mcp.streamable_http_app()
-            authed_app = BearerAuthMiddleware(starlette_app, token)
-            config = uvicorn.Config(authed_app, host=host, port=port, log_level="info")
-            server = uvicorn.Server(config)
-            anyio.run(server.serve)
-        else:
-            mcp.run(transport="streamable-http", host=host, port=port)
-    else:
-        mcp.run(transport="stdio")
+    serve_mcp_transport(mcp, transport, token, default_port=8792, logger=_act_logger)
