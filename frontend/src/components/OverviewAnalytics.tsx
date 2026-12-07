@@ -1,64 +1,128 @@
 import React from "react";
+import { ArrowRight } from "lucide-react";
 import { useAegisStore } from "../store/useAegisStore";
+import { Gauge, InfoDot, Land } from "./ui/corbel-primitives";
 
 export const OverviewAnalytics: React.FC = () => {
   const incidents = useAegisStore((s) => s.incidents);
   const events = useAegisStore((s) => s.events);
   const health = useAegisStore((s) => s.health);
   const securityStatus = useAegisStore((s) => s.securityStatus);
+  const metrics = useAegisStore((s) => s.metrics);
   const setActiveNav = useAegisStore((s) => s.setActiveNav);
 
   // Severity distribution from real gateway incidents
   const criticalCount = incidents.filter((i) => i.severity === "critical").length;
   const degradedCount = incidents.filter((i) => i.severity === "degraded" || i.severity === "high").length;
   const mediumCount = incidents.filter((i) => i.severity === "medium" || i.severity === "warning").length;
-  const healthyCount = Math.max(0, incidents.length - criticalCount - degradedCount - mediumCount);
+  const otherCount = Math.max(0, incidents.length - criticalCount - degradedCount - mediumCount);
   const total = Math.max(1, incidents.length);
 
   const severityRows = [
-    { label: "Critical", count: criticalCount, color: "#B42332", pct: Math.round((criticalCount / total) * 100) },
-    { label: "High / Degraded", count: degradedCount, color: "#C65B32", pct: Math.round((degradedCount / total) * 100) },
-    { label: "Medium", count: mediumCount, color: "#A66C16", pct: Math.round((mediumCount / total) * 100) },
-    { label: "Informational / Other", count: healthyCount, color: "#3568A8", pct: Math.round((healthyCount / total) * 100) },
+    { label: "Critical", count: criticalCount, color: "var(--aegis-sem-critical)", pct: Math.round((criticalCount / total) * 100) },
+    { label: "High / Degraded", count: degradedCount, color: "var(--aegis-sem-high)", pct: Math.round((degradedCount / total) * 100) },
+    { label: "Medium", count: mediumCount, color: "var(--aegis-sem-medium)", pct: Math.round((mediumCount / total) * 100) },
+    { label: "Informational / Other", count: otherCount, color: "var(--cb-c1)", pct: Math.round((otherCount / total) * 100) },
   ];
 
-  // Real event stream buckets (last 8 event groups by 1-minute or index window, no fabricated data)
-  const bucketLabels = ["T-7", "T-6", "T-5", "T-4", "T-3", "T-2", "T-1", "NOW"];
-  const bucketCounts = new Array(8).fill(0);
-  if (events.length > 0) {
-    events.slice(0, 64).forEach((_, idx) => {
-      const b = Math.min(7, Math.floor((idx / Math.max(1, Math.min(64, events.length))) * 8));
-      bucketCounts[7 - b] += 1;
-    });
-  }
-  const maxBucket = Math.max(1, ...bucketCounts);
+  // Group live SSE events by actual event type (never fabricated time buckets)
+  const eventCountsByType = events.reduce<Record<string, number>>((acc, ev) => {
+    acc[ev.event] = (acc[ev.event] ?? 0) + 1;
+    return acc;
+  }, {});
+  const topEventTypes = Object.entries(eventCountsByType)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6);
+  const maxEventTypeCount = Math.max(1, ...topEventTypes.map(([, c]) => c));
 
   const depEntries = health ? Object.entries(health.dependencies) : [];
   const healthyDeps = depEntries.filter(([, st]) =>
     ["healthy", "available", "connected", "live"].includes(st),
   ).length;
 
+  // Deterministic readiness score from real gateway health & security flags
+  const depRatio = depEntries.length > 0 ? healthyDeps / depEntries.length : 0;
+  const secBonus =
+    (securityStatus?.key_separation_valid ? 15 : 0) +
+    (securityStatus?.enforce_validation ? 15 : 0);
+  const readinessScore = health
+    ? Math.round(depRatio * 70 + secBonus)
+    : 0;
+
+  const totalMetricCounters = metrics
+    ? Object.values(metrics.counters || {}).reduce(
+        (sum, grp) => sum + Object.values(grp).reduce((s, n) => s + n, 0),
+        0,
+      )
+    : 0;
+
   return (
     <div className="grid-analytics">
-      {/* Severity Distribution */}
-      <div className="panel" style={{ display: "flex", flexDirection: "column" }}>
-        <div className="panel-header">
-          <span className="panel-title">Severity Distribution</span>
-          <span className="mono" style={{ fontSize: 11, color: "var(--aegis-ink-secondary)" }}>
-            {incidents.length} scenarios
+      {/* Corbel Solid Ocean Readiness Gauge Card */}
+      <Land
+        i={0}
+        label="System readiness score"
+        className="cb-ocean col-span-12 flex flex-col justify-between p-5 xl:col-span-4"
+      >
+        <header className="mb-3 flex items-center justify-between gap-2">
+          <h2 className="m-0 flex items-center gap-1.5 text-[15px] font-semibold">
+            Operational Readiness
+            <InfoDot text="Computed from live dependency health (70%) plus key separation and validation guard enforcement (30%)." />
+          </h2>
+          <span className="status-badge">
+            {health?.gateway?.toUpperCase() ?? "OFFLINE"}
           </span>
-        </div>
-        <div style={{ padding: "16px 18px", display: "flex", flexDirection: "column", gap: 12, flex: 1 }}>
-          {/* Stacked Proportion Bar */}
-          <div
-            style={{
-              height: 10,
-              borderRadius: 999,
-              backgroundColor: "var(--aegis-bg-subtle)",
-              overflow: "hidden",
-              display: "flex",
-            }}
+        </header>
+
+        <Gauge
+          score={readinessScore}
+          subLabel="of 100 readiness"
+          ariaLabel={`Operational readiness score ${readinessScore} of 100`}
+        />
+
+        <div className="mt-4 grid gap-1.5">
+          <div className="flex items-center justify-between text-[12.5px]">
+            <span className="cb-muted">Healthy Dependencies</span>
+            <strong className="mono">{health ? `${healthyDeps} / ${depEntries.length}` : "Unavailable"}</strong>
+          </div>
+          <div className="flex items-center justify-between text-[12.5px]">
+            <span className="cb-muted">Key Separation</span>
+            <strong className="mono">
+              {securityStatus ? (securityStatus.key_separation_valid ? "VERIFIED" : "VIOLATION") : "Unavailable"}
+            </strong>
+          </div>
+          <div className="flex items-center justify-between text-[12.5px]">
+            <span className="cb-muted">Validation Guard</span>
+            <strong className="mono">
+              {securityStatus ? (securityStatus.enforce_validation ? "ENFORCED" : "DISABLED") : "Unavailable"}
+            </strong>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveNav("health")}
+            className="mt-2 inline-flex items-center gap-1.5 self-start border-0 bg-transparent p-0 text-[12.5px] font-semibold text-current underline decoration-[var(--cb-line-2)] underline-offset-[3px] hover:decoration-current"
           >
+            Inspect health &amp; metrics <ArrowRight size={14} aria-hidden="true" />
+          </button>
+        </div>
+      </Land>
+
+      {/* Severity Distribution */}
+      <Land
+        i={1}
+        label="Severity distribution"
+        className="cb-pane col-span-12 flex flex-col p-5 md:col-span-6 xl:col-span-4"
+      >
+        <header className="mb-3.5 flex items-center justify-between gap-2">
+          <h2 className="m-0 flex items-center gap-1.5 text-[15px] font-semibold">
+            Severity Distribution
+            <InfoDot text="Proportion of registered and active incidents by severity level." />
+          </h2>
+          <span className="mono cb-faint text-[11.5px] font-semibold">{incidents.length} total</span>
+        </header>
+
+        <div className="flex flex-1 flex-col justify-between gap-3">
+          <div className="cb-well flex h-2.5 overflow-hidden rounded-full">
             {incidents.length > 0 &&
               severityRows.map((row) =>
                 row.count > 0 ? (
@@ -74,118 +138,86 @@ export const OverviewAnalytics: React.FC = () => {
               )}
           </div>
 
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <div className="flex flex-col gap-2.5">
             {severityRows.map((row) => (
-              <div
-                key={row.label}
-                style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12.5 }}
-              >
-                <span style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--aegis-ink-primary)" }}>
-                  <span style={{ width: 9, height: 9, borderRadius: 3, backgroundColor: row.color }} />
+              <div key={row.label} className="flex items-center justify-between text-[13px]">
+                <span className="flex items-center gap-2 text-[var(--cb-text)]">
+                  <span
+                    className="h-2.5 w-2.5 rounded-[3px]"
+                    style={{ backgroundColor: row.color }}
+                    aria-hidden="true"
+                  />
                   {row.label}
                 </span>
-                <span className="mono" style={{ fontWeight: 700, color: "var(--aegis-ink-primary)" }}>
-                  {row.count} <span style={{ color: "var(--aegis-ink-muted)", fontWeight: 400 }}>({row.pct}%)</span>
+                <span className="mono font-bold text-[var(--cb-text)]">
+                  {row.count}{" "}
+                  <span className="cb-faint font-normal">({row.pct}%)</span>
                 </span>
               </div>
             ))}
           </div>
-        </div>
-      </div>
 
-      {/* Incident & Telemetry Activity Trend */}
-      <div className="panel" style={{ display: "flex", flexDirection: "column" }}>
-        <div className="panel-header">
-          <span className="panel-title">Incident Telemetry Trend</span>
-          <span className="mono" style={{ fontSize: 11, color: "var(--aegis-ink-secondary)" }}>
-            {events.length} SSE events
-          </span>
-        </div>
-        <div style={{ padding: "16px 18px", flex: 1, display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 10 }}>
-          {events.length === 0 ? (
-            <div style={{ fontSize: 12.5, color: "var(--aegis-ink-muted)", padding: "18px 0" }}>
-              No live SSE events recorded in this session yet. Trigger an incident scenario to observe real-time telemetry flow.
-            </div>
-          ) : (
-            <svg viewBox="0 0 320 96" style={{ width: "100%", height: 96, display: "block" }} aria-label="Incident event activity chart">
-              {bucketCounts.map((val, idx) => {
-                const barH = Math.max(4, Math.round((val / maxBucket) * 64));
-                const x = idx * 38 + 10;
-                const y = 74 - barH;
-                return (
-                  <g key={bucketLabels[idx]}>
-                    <rect x={x} y={y} width={22} height={barH} rx={4} fill={idx === 7 ? "#54152B" : "#A44960"} />
-                    <text
-                      x={x + 11}
-                      y={90}
-                      textAnchor="middle"
-                      fill="#74656B"
-                      fontSize={9}
-                      fontFamily="Arimo, sans-serif"
-                    >
-                      {bucketLabels[idx]}
-                    </text>
-                  </g>
-                );
-              })}
-            </svg>
-          )}
-          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11.5, color: "var(--aegis-ink-secondary)" }}>
+          <div className="cb-muted flex justify-between border-t border-dashed border-[var(--cb-line-2)] pt-2.5 text-[12px]">
             <span>Active: {incidents.filter((i) => !["standby", "resolved", "rejected"].includes(i.status)).length}</span>
             <span>Resolved: {incidents.filter((i) => i.status === "resolved").length}</span>
             <span>Escalated: {incidents.filter((i) => i.status === "escalated").length}</span>
           </div>
         </div>
-      </div>
+      </Land>
 
-      {/* System Health Summary */}
-      <div className="panel" style={{ display: "flex", flexDirection: "column" }}>
-        <div className="panel-header">
-          <span className="panel-title">System Health Summary</span>
-          <button type="button" className="btn-secondary" onClick={() => setActiveNav("health")}>
-            Details
-          </button>
+      {/* Live SSE Event Breakdown & Gateway Metrics */}
+      <Land
+        i={2}
+        label="Telemetry breakdown"
+        className="cb-pane col-span-12 flex flex-col p-5 md:col-span-6 xl:col-span-4"
+      >
+        <header className="mb-3.5 flex items-center justify-between gap-2">
+          <h2 className="m-0 flex items-center gap-1.5 text-[15px] font-semibold">
+            Telemetry &amp; Metrics
+            <InfoDot text="Live SSE event counts by event type and process-local gateway counters from /api/metrics." />
+          </h2>
+          <span className="mono cb-faint text-[11.5px] font-semibold">{events.length} SSE</span>
+        </header>
+
+        <div className="flex flex-1 flex-col justify-between gap-3">
+          {topEventTypes.length === 0 ? (
+            <p className="cb-faint m-0 py-4 text-[12.5px]">
+              No live SSE events recorded in this session yet. Trigger an incident scenario to observe telemetry flow.
+            </p>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {topEventTypes.map(([evName, count]) => (
+                <div key={evName} className="grid gap-1">
+                  <div className="mono flex justify-between text-[11.5px]">
+                    <span className="truncate font-semibold text-[var(--cb-text)]">{evName}</span>
+                    <span className="cb-faint">{count}</span>
+                  </div>
+                  <div className="cb-well h-1.5 overflow-hidden rounded-full">
+                    <div
+                      className="h-full rounded-full"
+                      style={{
+                        width: `${Math.max(8, Math.round((count / maxEventTypeCount) * 100))}%`,
+                        backgroundColor: "var(--cb-c1)",
+                      }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="cb-well grid grid-cols-2 gap-2 rounded-[14px] p-3 text-[11.5px]">
+            <div>
+              <span className="cb-faint block text-[10.5px]">METRICS SCOPE</span>
+              <strong className="mono">{metrics?.scope ?? "unavailable"}</strong>
+            </div>
+            <div>
+              <span className="cb-faint block text-[10.5px]">RECORDED OPS</span>
+              <strong className="mono">{metrics ? totalMetricCounters : "—"}</strong>
+            </div>
+          </div>
         </div>
-        <div style={{ padding: "16px 18px", display: "flex", flexDirection: "column", gap: 10, flex: 1 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <span style={{ fontSize: 12.5, color: "var(--aegis-ink-secondary)" }}>Gateway Status</span>
-            <span
-              className="status-badge"
-              style={{
-                color: health ? "var(--aegis-sem-healthy)" : "var(--aegis-sem-critical)",
-                backgroundColor: health ? "var(--aegis-sem-healthy-bg)" : "var(--aegis-sem-critical-bg)",
-                borderColor: health ? "var(--aegis-sem-healthy-border)" : "var(--aegis-sem-critical-border)",
-              }}
-            >
-              {health?.gateway?.toUpperCase() ?? "OFFLINE"}
-            </span>
-          </div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12.5 }}>
-            <span style={{ color: "var(--aegis-ink-secondary)" }}>Dependencies Healthy</span>
-            <span className="mono" style={{ fontWeight: 700, color: "var(--aegis-ink-primary)" }}>
-              {health ? `${healthyDeps} / ${depEntries.length}` : "Unavailable"}
-            </span>
-          </div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12.5 }}>
-            <span style={{ color: "var(--aegis-ink-secondary)" }}>Key Separation</span>
-            <span
-              className="mono"
-              style={{
-                fontWeight: 700,
-                color: securityStatus?.key_separation_valid ? "var(--aegis-sem-healthy)" : "var(--aegis-ink-muted)",
-              }}
-            >
-              {securityStatus ? (securityStatus.key_separation_valid ? "VERIFIED" : "VIOLATION") : "Unavailable"}
-            </span>
-          </div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12.5 }}>
-            <span style={{ color: "var(--aegis-ink-secondary)" }}>Validation Guard</span>
-            <span className="mono" style={{ fontWeight: 700, color: "var(--aegis-ink-primary)" }}>
-              {securityStatus ? (securityStatus.enforce_validation ? "ENFORCED" : "DISABLED") : "Unavailable"}
-            </span>
-          </div>
-        </div>
-      </div>
+      </Land>
     </div>
   );
 };

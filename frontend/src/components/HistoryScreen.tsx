@@ -14,7 +14,7 @@ export const HistoryScreen: React.FC = () => {
           <span className="panel-title">Incident Memory Episodes</span>
           <span className="status-badge">{memoryEpisodes.length} records</span>
         </div>
-        <div style={{ maxHeight: 540, overflowY: "auto" }}>
+        <div className="cb-scroll max-h-[540px] overflow-y-auto">
           {memoryEpisodes.length === 0 ? (
             <EmptyState
               icon="inbox"
@@ -25,27 +25,20 @@ export const HistoryScreen: React.FC = () => {
             memoryEpisodes.map((ep, idx) => (
               <div
                 key={`${ep.incident_id ?? idx}`}
-                style={{
-                  padding: 14,
-                  borderBottom: "1px solid var(--aegis-border)",
-                  fontSize: 12.5,
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 4,
-                }}
+                className="cb-row flex flex-col gap-1 border-b border-[var(--cb-line)] p-3.5 text-[12.5px] last:border-b-0"
               >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span className="mono" style={{ fontWeight: 700, color: "var(--aegis-ink-primary)" }}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="mono font-bold text-[var(--cb-text)]">
                     {ep.incident_id || "unknown"}
                   </span>
-                  <span className="mono" style={{ fontSize: 11, color: "var(--aegis-ink-secondary)" }}>
+                  <span className="mono cb-muted text-[11px]">
                     {ep.service || "unknown service"} | {ep.outcome ?? "unknown"}
                   </span>
                 </div>
-                <div style={{ color: "var(--aegis-ink-primary)" }}>
+                <div className="text-[var(--cb-text)]">
                   {ep.top_cause ?? "No root cause recorded"}
                 </div>
-                <div className="mono" style={{ fontSize: 11, color: "var(--aegis-ink-muted)" }}>
+                <div className="mono cb-faint text-[11px]">
                   fix: {ep.fix_applied ?? "none"}
                 </div>
               </div>
@@ -59,7 +52,7 @@ export const HistoryScreen: React.FC = () => {
           <span className="panel-title">Remediation Execution Ledger</span>
           <span className="status-badge">{ledgerRecords.length} entries</span>
         </div>
-        <div style={{ maxHeight: 540, overflowY: "auto" }}>
+        <div className="cb-scroll max-h-[540px] overflow-y-auto">
           {ledgerRecords.length === 0 ? (
             <EmptyState
               icon="shield"
@@ -79,31 +72,22 @@ export const HistoryScreen: React.FC = () => {
               return (
                 <div
                   key={`${changeId}-${idx}`}
-                  style={{
-                    padding: 14,
-                    borderBottom: "1px solid var(--aegis-border)",
-                    fontSize: 12.5,
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 4,
-                  }}
+                  className="cb-row flex flex-col gap-1 border-b border-[var(--cb-line)] p-3.5 text-[12.5px] last:border-b-0"
                 >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                    <span className="mono" style={{ fontWeight: 700, color: "var(--aegis-ink-primary)" }}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="mono font-bold text-[var(--cb-text)]">
                       {action} ({target})
                     </span>
-                    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                    <div className="flex items-center gap-1.5">
                       <span className="status-badge">SIMULATED ({execMode})</span>
                       <span className="status-badge">{status}</span>
                     </div>
                   </div>
-                  <div className="mono" style={{ fontSize: 11, color: "var(--aegis-ink-secondary)" }}>
+                  <div className="mono cb-muted text-[11px]">
                     incident: {incId} | proposal: {propId} | change: {changeId}
                   </div>
                   {recordedAt && (
-                    <div className="mono" style={{ fontSize: 10.5, color: "var(--aegis-ink-muted)" }}>
-                      {fmtTime(recordedAt)}
-                    </div>
+                    <div className="mono cb-faint text-[10.5px]">{fmtTime(recordedAt)}</div>
                   )}
                 </div>
               );

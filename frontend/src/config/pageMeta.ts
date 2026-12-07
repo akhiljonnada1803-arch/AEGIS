@@ -42,8 +42,4 @@ export const PAGE_META: Record<NavSection, PageMetaEntry> = {
     title: "System Health",
     subtitle: "Dependencies, security & cost telemetry",
   },
-  settings: {
-    title: "Settings",
-    subtitle: "Operator identity & telemetry configuration",
-  },
 };

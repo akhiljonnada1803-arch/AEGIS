@@ -284,6 +284,5 @@ export type NavSection =
   | "approvals"
   | "timeline"
   | "history"
-  | "health"
-  | "settings";
+  | "health";
 

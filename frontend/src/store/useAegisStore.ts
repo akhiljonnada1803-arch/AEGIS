@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { CorbelPalette, CorbelTheme } from "../components/ui/corbel-primitives";
 import type {
   ApprovalRecord,
   AuditVerifyResponse,
@@ -20,8 +21,9 @@ import type {
 
 const MAX_EVENTS = 500;
 const DEFAULT_STALE_MS = 15000;
-const DEFAULT_TIMEOUT_MS = 10000;
-const RECONCILE_TIMEOUT_MS = 25000;
+const DEFAULT_TIMEOUT_MS = 25000;
+const ACTION_TIMEOUT_MS = 35000;
+const RECONCILE_TIMEOUT_MS = 35000;
 
 interface AegisStore {
   authStatus: "loading" | "authenticated" | "unauthenticated";
@@ -63,6 +65,8 @@ interface AegisStore {
   selectedNodeId: string | null;
   activeNav: NavSection;
   topologyView: "2d" | "3d";
+  theme: CorbelTheme;
+  palette: CorbelPalette;
   submittingApprovalId: string | null;
   actionError: string | null;
   triggeringScenario: string | null;
@@ -70,6 +74,8 @@ interface AegisStore {
 
   setActiveNav: (nav: NavSection) => void;
   setTopologyView: (mode: "2d" | "3d") => void;
+  setTheme: (theme: CorbelTheme) => void;
+  setPalette: (palette: CorbelPalette) => void;
   setSelectedNodeId: (nodeId: string | null) => void;
   setStaleThresholdMs: (ms: number) => void;
   clearActionError: () => void;
@@ -176,6 +182,19 @@ async function extractErrorDetail(res: Response, fallback: string): Promise<stri
   return body.detail || body.error || `${fallback} (HTTP ${res.status})`;
 }
 
+function readStoredTheme(): CorbelTheme {
+  try {
+    const v = window.localStorage.getItem("aegis_corbel_theme");
+    return v === "dark" ? "dark" : "light";
+  } catch {
+    return "light";
+  }
+}
+
+function readStoredPalette(): CorbelPalette {
+  return "sage";
+}
+
 export const useAegisStore = create<AegisStore>((set, get) => ({
   authStatus: "loading",
   operator: null,
@@ -198,6 +217,7 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
     try {
       const res = await aegisFetch("/api/auth/login", {
         method: "POST",
+        timeoutMs: ACTION_TIMEOUT_MS,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username, password }),
       });
@@ -289,6 +309,8 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
   selectedNodeId: null,
   activeNav: "overview",
   topologyView: "2d",
+  theme: readStoredTheme(),
+  palette: readStoredPalette(),
   submittingApprovalId: null,
   actionError: null,
   triggeringScenario: null,
@@ -296,6 +318,17 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
 
   setActiveNav: (nav) => set({ activeNav: nav }),
   setTopologyView: (mode) => set({ topologyView: mode }),
+  setTheme: (theme) => {
+    try {
+      window.localStorage.setItem("aegis_corbel_theme", theme);
+    } catch {
+      /* ignore storage errors */
+    }
+    set({ theme });
+  },
+  setPalette: (_palette) => {
+    set({ palette: "sage" });
+  },
   setSelectedNodeId: (nodeId) => set({ selectedNodeId: nodeId }),
   setStaleThresholdMs: (ms) =>
     set((s) => ({ connection: { ...s.connection, staleThresholdMs: Math.max(3000, ms) } })),
@@ -626,6 +659,7 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
     try {
       const res = await aegisFetch("/api/incidents/trigger", {
         method: "POST",
+        timeoutMs: ACTION_TIMEOUT_MS,
         headers: csrfHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ scenario }),
       });
@@ -691,6 +725,7 @@ export const useAegisStore = create<AegisStore>((set, get) => ({
     try {
       const res = await aegisFetch(`/api/approvals/${encodeURIComponent(approvalId)}/decision`, {
         method: "POST",
+        timeoutMs: ACTION_TIMEOUT_MS,
         headers: csrfHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ decision, reason }),
       });

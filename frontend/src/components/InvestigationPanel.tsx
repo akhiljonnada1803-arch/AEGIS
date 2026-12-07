@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useAegisStore } from "../store/useAegisStore";
+import { ConfirmModal } from "./ConfirmModal";
 import { EmptyState } from "./EmptyState";
 import { fireToast } from "./Toast";
 import { fmtTime } from "../utils/fmt";
@@ -19,6 +20,7 @@ export const InvestigationPanel: React.FC = () => {
   const [confirmingReconcile, setConfirmingReconcile] = useState(false);
   const [confirmDecision, setConfirmDecision] = useState<"approve" | "reject" | null>(null);
   const [decisionReason, setDecisionReason] = useState("");
+  const backgroundRef = useRef<HTMLDivElement | null>(null);
 
   const pendingApproval = detail
     ? approvals.find((a) => a.incident_id === detail.id && a.status === "pending")
@@ -42,422 +44,383 @@ export const InvestigationPanel: React.FC = () => {
     );
   }
 
+  const isDecisionBusy = Boolean(pendingApproval && submittingApprovalId === pendingApproval.approval_id);
+
   return (
     <div className="panel" style={{ height: "100%", display: "flex", flexDirection: "column" }}>
-      <div className="panel-header">
-        <span className="panel-title">
-          Investigation Workspace — {detail.id} ({detail.metadata.service})
-        </span>
-        <span
-          className="status-badge"
-          style={{
-            color: "var(--aegis-sem-medium)",
-            borderColor: "var(--aegis-sem-medium-border)",
-            backgroundColor: "var(--aegis-sem-medium-bg)",
-          }}
-        >
-          {detail.execution_mode === "simulated" ? "SIMULATED EXECUTION" : detail.execution_mode.toUpperCase()}
-        </span>
-      </div>
-
-      <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 14 }}>
-        {/* Incident Summary */}
-        <div
-          style={{
-            backgroundColor: "var(--aegis-bg-subtle)",
-            border: "1px solid var(--aegis-border)",
-            padding: 12,
-            borderRadius: 8,
-          }}
-        >
-          <div className="mono" style={{ fontSize: 11, color: "var(--aegis-ink-secondary)" }}>
-            ALERT: {detail.metadata.alert_name} | Source: {detail.source} | Triggered: {fmtTime(detail.metadata.triggered_at)}
-          </div>
-          <div style={{ fontSize: 13, marginTop: 4, color: "var(--aegis-ink-primary)", fontWeight: 500 }}>
-            {detail.metadata.description}
-          </div>
+      <div ref={backgroundRef} style={{ display: "flex", flexDirection: "column", flex: 1 }}>
+        <div className="panel-header flex-wrap">
+          <span className="panel-title">
+            Investigation Workspace — {detail.id} ({detail.metadata.service})
+          </span>
+          <span
+            className="status-badge"
+            style={{
+              color: "var(--aegis-sem-medium)",
+              borderColor: "var(--aegis-sem-medium-border)",
+              backgroundColor: "var(--aegis-sem-medium-bg)",
+            }}
+          >
+            {detail.execution_mode === "simulated" ? "SIMULATED EXECUTION" : detail.execution_mode.toUpperCase()}
+          </span>
         </div>
 
-        {/* Confirmed Evidence + Root-Cause Hypotheses Grid */}
-        <div className="grid-2col-equal">
-          <div
-            style={{
-              backgroundColor: "var(--aegis-bg-canvas)",
-              border: "1px solid var(--aegis-border)",
-              padding: 12,
-              borderRadius: 8,
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-              <span className="mono" style={{ fontSize: 11, fontWeight: 700, color: "var(--aegis-sem-info)" }}>
-                CONFIRMED TELEMETRY EVIDENCE ({detail.evidence.length})
-              </span>
-              <span className="status-badge" style={{ color: "var(--aegis-sem-healthy)", backgroundColor: "var(--aegis-sem-healthy-bg)", borderColor: "var(--aegis-sem-healthy-border)" }}>
-                PROVENANCE VERIFIED
-              </span>
+        <div className="flex flex-col gap-3.5 p-4">
+          {/* Incident Summary */}
+          <div className="cb-well rounded-[14px] border border-[var(--cb-line)] p-3">
+            <div className="mono cb-muted text-[11px]">
+              ALERT: {detail.metadata.alert_name} | Source: {detail.source} | Triggered:{" "}
+              {fmtTime(detail.metadata.triggered_at)}
             </div>
-            {detail.evidence.length === 0 ? (
-              <div style={{ fontSize: 12.5, color: "var(--aegis-ink-muted)" }}>
-                No evidence collected yet (incident in standby).
-              </div>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {detail.evidence.map((ev, i) => (
-                  <div
-                    key={i}
-                    style={{
-                      fontSize: 12,
-                      borderLeft: `3px solid ${ev.corroborating ? "var(--aegis-sem-healthy)" : "var(--aegis-sem-medium)"}`,
-                      paddingLeft: 10,
-                    }}
-                  >
-                    <div className="mono" style={{ color: "var(--aegis-ink-secondary)", fontSize: 10.5 }}>
-                      [{ev.source}] {ev.timestamp ? fmtTime(ev.timestamp) : "no-ts"} • {ev.provenance}
-                    </div>
-                    <div style={{ color: "var(--aegis-ink-primary)", marginTop: 2 }}>{ev.description}</div>
-                  </div>
-                ))}
-              </div>
-            )}
+            <div className="mt-1 text-[13.5px] font-semibold text-[var(--cb-text)]">
+              {detail.metadata.description}
+            </div>
           </div>
 
-          <div
-            style={{
-              backgroundColor: "var(--aegis-bg-canvas)",
-              border: "1px solid var(--aegis-border)",
-              padding: 12,
-              borderRadius: 8,
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-              <span className="mono" style={{ fontSize: 11, fontWeight: 700, color: "var(--aegis-brand-800)" }}>
-                ROOT-CAUSE HYPOTHESES
-              </span>
-              <span className="status-badge" style={{ color: "var(--aegis-sem-medium)", backgroundColor: "var(--aegis-sem-medium-bg)", borderColor: "var(--aegis-sem-medium-border)" }}>
-                UNCONFIRMED UNTIL VERIFIED
-              </span>
-            </div>
-            {detail.hypotheses.length === 0 ? (
-              <div style={{ fontSize: 12.5, color: "var(--aegis-ink-muted)" }}>No hypotheses ranked yet.</div>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {detail.hypotheses.map((h) => {
-                  const pct = Math.round(h.confidence * 100);
-                  return (
-                    <div
-                      key={h.id}
-                      style={{
-                        padding: 8,
-                        borderRadius: 8,
-                        border: `1px solid ${h.eliminated ? "var(--aegis-border)" : "var(--aegis-brand-300)"}`,
-                        backgroundColor: h.eliminated ? "var(--aegis-bg-subtle)" : "#FFFFFF",
-                        fontSize: 12,
-                      }}
-                    >
-                      <div className="mono" style={{ display: "flex", justifyContent: "space-between", fontWeight: 700 }}>
-                        <span style={{ color: h.eliminated ? "var(--aegis-ink-muted)" : "var(--aegis-ink-primary)" }}>
-                          {h.id}: {h.label}
-                        </span>
-                        <span style={{ color: h.eliminated ? "var(--aegis-ink-muted)" : "var(--aegis-sem-healthy)" }}>
-                          {pct}% {h.eliminated ? "ELIMINATED" : h.provenance}
-                        </span>
-                      </div>
-                      <div
-                        style={{
-                          height: 4,
-                          borderRadius: 999,
-                          backgroundColor: "var(--aegis-bg-subtle)",
-                          marginTop: 6,
-                          overflow: "hidden",
-                        }}
-                      >
-                        <div
-                          style={{
-                            width: `${pct}%`,
-                            height: "100%",
-                            backgroundColor: h.eliminated ? "var(--aegis-ink-muted)" : "var(--aegis-brand-700)",
-                          }}
-                        />
-                      </div>
-                      {h.elimination_reason && (
-                        <div className="mono" style={{ color: "var(--aegis-sem-critical)", fontSize: 10.5, marginTop: 4 }}>
-                          Eliminated: {h.elimination_reason}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Proposal + Validation & Execution + Verification */}
-        <div className="grid-2col-equal">
-          <div
-            style={{
-              backgroundColor: "var(--aegis-bg-canvas)",
-              border: "1px solid var(--aegis-border)",
-              padding: 12,
-              borderRadius: 8,
-            }}
-          >
-            <div className="mono" style={{ fontSize: 11, fontWeight: 700, color: "var(--aegis-ink-primary)", marginBottom: 6 }}>
-              REMEDIATION PROPOSAL &amp; SANDBOX VALIDATION
-            </div>
-            {detail.proposal ? (
-              <div className="mono" style={{ fontSize: 11.5, color: "var(--aegis-ink-primary)", display: "flex", flexDirection: "column", gap: 4 }}>
-                <div>Proposal ID: {detail.proposal.proposal_id}</div>
-                <div>Action: {detail.proposal.action} on {detail.proposal.target} ({detail.proposal.change_id || "none"})</div>
-                <div>Risk: {detail.proposal.risk.toUpperCase()} | Validation: {detail.validation?.status.toUpperCase() || "UNKNOWN"}</div>
-                <div style={{ color: "var(--aegis-ink-secondary)" }}>Blast Radius: {detail.proposal.blast_radius}</div>
-                {pendingApproval && (
-                  <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--aegis-border)" }}>
-                    {actionError && (
-                      <div role="alert" style={{ color: "var(--aegis-sem-critical)", fontSize: 11 }}>
-                        {actionError}
-                      </div>
-                    )}
-                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                      <button
-                        type="button"
-                        className="btn btn-approve"
-                        disabled={submittingApprovalId === pendingApproval.approval_id}
-                        onClick={() => setConfirmDecision("approve")}
-                        style={{ fontSize: 11, padding: "5px 10px" }}
-                      >
-                        {submittingApprovalId === pendingApproval.approval_id ? "Submitting..." : "Review & Approve"}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-reject"
-                        disabled={submittingApprovalId === pendingApproval.approval_id}
-                        onClick={() => setConfirmDecision("reject")}
-                        style={{ fontSize: 11, padding: "5px 10px" }}
-                      >
-                        Review & Reject
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div style={{ fontSize: 12.5, color: "var(--aegis-ink-muted)" }}>No remediation proposal generated.</div>
-            )}
-          </div>
-
-          <div
-            style={{
-              backgroundColor: "var(--aegis-bg-canvas)",
-              border: "1px solid var(--aegis-border)",
-              padding: 12,
-              borderRadius: 8,
-            }}
-          >
-            <div className="mono" style={{ fontSize: 11, fontWeight: 700, color: "var(--aegis-ink-primary)", marginBottom: 6 }}>
-              EXECUTION &amp; POST-FIX VERIFICATION
-            </div>
-            {detail.verification ? (
-              <div className="mono" style={{ fontSize: 11.5, color: "var(--aegis-ink-primary)", display: "flex", flexDirection: "column", gap: 4 }}>
-                <div
+          {/* Confirmed Evidence + Root-Cause Hypotheses Grid */}
+          <div className="grid-2col-equal">
+            <div className="rounded-[16px] border border-[var(--cb-line)] bg-[var(--cb-surface-2)] p-3.5">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <span className="mono text-[11px] font-bold text-[var(--aegis-sem-info)]">
+                  CONFIRMED TELEMETRY EVIDENCE ({detail.evidence.length})
+                </span>
+                <span
+                  className="status-badge"
                   style={{
-                    color: detail.verification.verdict === "recovered" ? "var(--aegis-sem-healthy)" : "var(--aegis-sem-critical)",
-                    fontWeight: 700,
+                    color: "var(--aegis-sem-healthy)",
+                    backgroundColor: "var(--aegis-sem-healthy-bg)",
+                    borderColor: "var(--aegis-sem-healthy-border)",
                   }}
                 >
-                  Verdict: {detail.verification.verdict.toUpperCase()} <span className="status-badge">SIMULATED</span>
-                </div>
-                <div>
-                  Metric: {detail.verification.metric_checked} = {detail.verification.post_fix_value} (Threshold: {detail.verification.threshold})
-                </div>
-                <div style={{ color: "var(--aegis-ink-secondary)" }}>{detail.verification.details}</div>
-              </div>
-            ) : detail.execution ? (
-              <div className="mono" style={{ fontSize: 11.5, color: "var(--aegis-ink-primary)" }}>
-                Execution: {detail.execution.status} ({detail.execution.operation_id}) — awaiting verification
-              </div>
-            ) : (
-              <div style={{ fontSize: 12.5, color: "var(--aegis-ink-muted)" }}>No remediation executed or verified yet.</div>
-            )}
-
-            <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--aegis-border)", display: "flex", flexDirection: "column", gap: 8 }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-                <span className="mono" style={{ fontSize: 10.5, color: "var(--aegis-ink-secondary)", fontWeight: 700 }}>
-                  VERIFICATION RECONCILIATION
+                  PROVENANCE VERIFIED
                 </span>
-                {!confirmingReconcile ? (
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    disabled={isReconcilingIncidentId === detail.id}
-                    onClick={() => {
-                      clearReconcileState();
-                      setConfirmingReconcile(true);
-                    }}
-                    aria-label={`Reconcile incident ${detail.id}`}
-                    style={{ fontSize: 11, padding: "4px 10px" }}
-                  >
-                    {isReconcilingIncidentId === detail.id ? "Reconciling..." : "Reconcile Verification"}
-                  </button>
-                ) : (
-                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      disabled={isReconcilingIncidentId === detail.id}
-                      onClick={async () => {
-                        setConfirmingReconcile(false);
-                        const res = await reconcileIncident(detail.id);
-                        if (res) {
-                          fireToast("success", `Reconciliation completed: ${res.reconciliation.outcome}`);
-                        }
+              </div>
+              {detail.evidence.length === 0 ? (
+                <div className="cb-faint text-[12.5px]">
+                  No evidence collected yet (incident in standby).
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {detail.evidence.map((ev, i) => (
+                    <div
+                      key={`${ev.source}-${ev.timestamp ?? "na"}-${i}`}
+                      style={{
+                        fontSize: 12,
+                        borderLeft: `3px solid ${
+                          ev.corroborating ? "var(--aegis-sem-healthy)" : "var(--aegis-sem-medium)"
+                        }`,
+                        paddingLeft: 10,
                       }}
-                      style={{ fontSize: 11, padding: "4px 10px" }}
                     >
-                      {isReconcilingIncidentId === detail.id ? "Reconciling..." : "Confirm Reconciliation"}
-                    </button>
+                      <div className="mono cb-muted text-[10.5px]">
+                        [{ev.source}] {ev.timestamp ? fmtTime(ev.timestamp) : "no-ts"} • {ev.provenance}
+                      </div>
+                      <div className="mt-0.5 text-[var(--cb-text)]">{ev.description}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-[16px] border border-[var(--cb-line)] bg-[var(--cb-surface-2)] p-3.5">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <span className="mono text-[11px] font-bold text-[var(--cb-primary-ink)]">
+                  ROOT-CAUSE HYPOTHESES
+                </span>
+                <span
+                  className="status-badge"
+                  style={{
+                    color: "var(--aegis-sem-medium)",
+                    backgroundColor: "var(--aegis-sem-medium-bg)",
+                    borderColor: "var(--aegis-sem-medium-border)",
+                  }}
+                >
+                  UNCONFIRMED UNTIL VERIFIED
+                </span>
+              </div>
+              {detail.hypotheses.length === 0 ? (
+                <div className="cb-faint text-[12.5px]">No hypotheses ranked yet.</div>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {detail.hypotheses.map((h) => {
+                    const pct = Math.round(h.confidence * 100);
+                    return (
+                      <div
+                        key={h.id}
+                        className="rounded-[12px] p-2.5 text-xs"
+                        style={{
+                          border: `1px solid ${h.eliminated ? "var(--cb-line)" : "var(--cb-line-2)"}`,
+                          backgroundColor: h.eliminated ? "var(--cb-well)" : "var(--cb-glass-3)",
+                        }}
+                      >
+                        <div className="mono flex justify-between gap-2 font-bold">
+                          <span className={h.eliminated ? "cb-faint" : "text-[var(--cb-text)]"}>
+                            {h.id}: {h.label}
+                          </span>
+                          <span
+                            style={{
+                              color: h.eliminated ? "var(--cb-faint)" : "var(--aegis-sem-healthy)",
+                            }}
+                          >
+                            {pct}% {h.eliminated ? "ELIMINATED" : h.provenance}
+                          </span>
+                        </div>
+                        <div className="cb-well mt-1.5 h-1 overflow-hidden rounded-full">
+                          <div
+                            style={{
+                              width: `${pct}%`,
+                              height: "100%",
+                              backgroundColor: h.eliminated ? "var(--cb-faint)" : "var(--cb-c1)",
+                            }}
+                          />
+                        </div>
+                        {h.elimination_reason && (
+                          <div
+                            className="mono mt-1 text-[10.5px]"
+                            style={{ color: "var(--aegis-sem-critical)" }}
+                          >
+                            Eliminated: {h.elimination_reason}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Proposal + Validation & Execution + Verification */}
+          <div className="grid-2col-equal">
+            <div className="rounded-[16px] border border-[var(--cb-line)] bg-[var(--cb-surface-2)] p-3.5">
+              <div className="mono mb-1.5 text-[11px] font-bold text-[var(--cb-text)]">
+                REMEDIATION PROPOSAL &amp; SANDBOX VALIDATION
+              </div>
+              {detail.proposal ? (
+                <div className="mono flex flex-col gap-1 text-[11.5px] text-[var(--cb-text)]">
+                  <div>Proposal ID: {detail.proposal.proposal_id}</div>
+                  <div>
+                    Action: {detail.proposal.action} on {detail.proposal.target} (
+                    {detail.proposal.change_id || "none"})
+                  </div>
+                  <div>
+                    Risk: {detail.proposal.risk.toUpperCase()} | Validation:{" "}
+                    {detail.validation?.status.toUpperCase() || "UNKNOWN"}
+                  </div>
+                  <div className="cb-muted">Blast Radius: {detail.proposal.blast_radius}</div>
+                  {pendingApproval && (
+                    <div className="mt-2 flex flex-col gap-2 border-t border-[var(--cb-line)] pt-2">
+                      {actionError && (
+                        <div role="alert" style={{ color: "var(--aegis-sem-critical)", fontSize: 11 }}>
+                          {actionError}
+                        </div>
+                      )}
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          className="btn btn-approve"
+                          disabled={isDecisionBusy}
+                          onClick={() => setConfirmDecision("approve")}
+                          style={{ fontSize: 11.5 }}
+                        >
+                          {isDecisionBusy ? "Submitting..." : "Review & Approve"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-reject"
+                          disabled={isDecisionBusy}
+                          onClick={() => setConfirmDecision("reject")}
+                          style={{ fontSize: 11.5 }}
+                        >
+                          Review &amp; Reject
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="cb-faint text-[12.5px]">No remediation proposal generated.</div>
+              )}
+            </div>
+
+            <div className="rounded-[16px] border border-[var(--cb-line)] bg-[var(--cb-surface-2)] p-3.5">
+              <div className="mono mb-1.5 text-[11px] font-bold text-[var(--cb-text)]">
+                EXECUTION &amp; POST-FIX VERIFICATION
+              </div>
+              {detail.verification ? (
+                <div className="mono flex flex-col gap-1 text-[11.5px] text-[var(--cb-text)]">
+                  <div
+                    style={{
+                      color:
+                        detail.verification.verdict === "recovered"
+                          ? "var(--aegis-sem-healthy)"
+                          : "var(--aegis-sem-critical)",
+                      fontWeight: 700,
+                    }}
+                  >
+                    Verdict: {detail.verification.verdict.toUpperCase()}{" "}
+                    <span className="status-badge">SIMULATED</span>
+                  </div>
+                  <div>
+                    Metric: {detail.verification.metric_checked} ={" "}
+                    {detail.verification.post_fix_value} (Threshold: {detail.verification.threshold})
+                  </div>
+                  <div className="cb-muted">{detail.verification.details}</div>
+                </div>
+              ) : detail.execution ? (
+                <div className="mono text-[11.5px] text-[var(--cb-text)]">
+                  Execution: {detail.execution.status} ({detail.execution.operation_id}) — awaiting
+                  verification
+                </div>
+              ) : (
+                <div className="cb-faint text-[12.5px]">
+                  No remediation executed or verified yet.
+                </div>
+              )}
+
+              <div className="mt-2.5 flex flex-col gap-2 border-t border-[var(--cb-line)] pt-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="mono cb-muted text-[10.5px] font-bold">
+                    VERIFICATION RECONCILIATION
+                  </span>
+                  {!confirmingReconcile ? (
                     <button
                       type="button"
                       className="btn-ghost"
                       disabled={isReconcilingIncidentId === detail.id}
-                      onClick={() => setConfirmingReconcile(false)}
-                      style={{ fontSize: 11, padding: "4px 10px" }}
+                      onClick={() => {
+                        clearReconcileState();
+                        setConfirmingReconcile(true);
+                      }}
+                      aria-label={`Reconcile incident ${detail.id}`}
+                      style={{ fontSize: 11 }}
                     >
-                      Cancel
+                      {isReconcilingIncidentId === detail.id
+                        ? "Reconciling..."
+                        : "Reconcile Verification"}
                     </button>
+                  ) : (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        disabled={isReconcilingIncidentId === detail.id}
+                        onClick={async () => {
+                          setConfirmingReconcile(false);
+                          const res = await reconcileIncident(detail.id);
+                          if (res) {
+                            fireToast(
+                              "success",
+                              `Reconciliation completed: ${res.reconciliation.outcome}`,
+                            );
+                          }
+                        }}
+                        style={{ fontSize: 11 }}
+                      >
+                        {isReconcilingIncidentId === detail.id
+                          ? "Reconciling..."
+                          : "Confirm Reconciliation"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        disabled={isReconcilingIncidentId === detail.id}
+                        onClick={() => setConfirmingReconcile(false)}
+                        style={{ fontSize: 11 }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {confirmingReconcile && (
+                  <div className="mono cb-muted text-[11px]">
+                    Confirm reconciliation for {detail.id}? This checks post-fix verification state
+                    only and never bypasses approval gates.
+                  </div>
+                )}
+
+                {reconcileError && (
+                  <div
+                    role="alert"
+                    className="mono rounded-[10px] border border-[var(--aegis-sem-critical-border)] bg-[var(--aegis-sem-critical-bg)] px-2.5 py-1.5 text-[11px] text-[var(--aegis-sem-critical)]"
+                  >
+                    {reconcileError}
+                  </div>
+                )}
+
+                {reconcileResult && reconcileResult.incident?.id === detail.id && (
+                  <div className="mono cb-well flex flex-col gap-1 rounded-[10px] border border-[var(--cb-line)] px-2.5 py-2 text-[11px]">
+                    <div className="font-bold">
+                      Outcome: {reconcileResult.reconciliation.outcome}
+                      {reconcileResult.idempotent_replay ? " (idempotent replay)" : ""}
+                    </div>
+                    <div className="cb-muted">
+                      Operator: {reconcileResult.reconciliation.operator} | Operation:{" "}
+                      {reconcileResult.reconciliation.operation_id || "none"}
+                    </div>
+                    <div className="cb-faint">
+                      Reconciled: {fmtTime(reconcileResult.reconciliation.reconciled_at)} | History
+                      entries: {reconcileResult.history?.length ?? 0}
+                    </div>
                   </div>
                 )}
               </div>
-
-              {confirmingReconcile && (
-                <div className="mono" style={{ fontSize: 11, color: "var(--aegis-ink-secondary)" }}>
-                  Confirm reconciliation for {detail.id}? This checks post-fix verification state only and never bypasses approval gates.
-                </div>
-              )}
-
-              {reconcileError && (
-                <div
-                  role="alert"
-                  className="mono"
-                  style={{
-                    fontSize: 11,
-                    color: "var(--aegis-sem-critical)",
-                    backgroundColor: "var(--aegis-sem-critical-bg)",
-                    border: "1px solid var(--aegis-sem-critical-border)",
-                    borderRadius: 6,
-                    padding: "6px 8px",
-                  }}
-                >
-                  {reconcileError}
-                </div>
-              )}
-
-              {reconcileResult && reconcileResult.incident?.id === detail.id && (
-                <div
-                  className="mono"
-                  style={{
-                    fontSize: 11,
-                    color: "var(--aegis-ink-primary)",
-                    backgroundColor: "var(--aegis-bg-subtle)",
-                    border: "1px solid var(--aegis-border)",
-                    borderRadius: 6,
-                    padding: "8px 10px",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 3,
-                  }}
-                >
-                  <div style={{ fontWeight: 700 }}>
-                    Outcome: {reconcileResult.reconciliation.outcome}
-                    {reconcileResult.idempotent_replay ? " (idempotent replay)" : ""}
-                  </div>
-                  <div style={{ color: "var(--aegis-ink-secondary)" }}>
-                    Operator: {reconcileResult.reconciliation.operator} | Operation: {reconcileResult.reconciliation.operation_id || "none"}
-                  </div>
-                  <div style={{ color: "var(--aegis-ink-muted)" }}>
-                    Reconciled: {fmtTime(reconcileResult.reconciliation.reconciled_at)} | History entries: {reconcileResult.history?.length ?? 0}
-                  </div>
-                </div>
-              )}
             </div>
           </div>
+
+          {/* Full Report Text */}
+          {detail.report_text && (
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between">
+                <span className="mono text-[11px] font-bold text-[var(--cb-text)]">
+                  FINAL INCIDENT REPORT (&lt; 2 MIN BRIEF)
+                </span>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  style={{ fontSize: 11 }}
+                  onClick={() => {
+                    if (navigator.clipboard) {
+                      void navigator.clipboard
+                        .writeText(detail.report_text || "")
+                        .then(() => fireToast("info", "Incident report copied"));
+                    }
+                  }}
+                >
+                  Copy Report
+                </button>
+              </div>
+              <pre className="mono cb-well cb-scroll m-0 max-h-[220px] overflow-y-auto whitespace-pre-wrap rounded-[14px] border border-[var(--cb-line)] p-3 text-[11.5px] text-[var(--cb-text)]">
+                {detail.report_text}
+              </pre>
+            </div>
+          )}
         </div>
-
-        {/* Full Report Text */}
-        {detail.report_text && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span className="mono" style={{ fontSize: 11, fontWeight: 700, color: "var(--aegis-ink-primary)" }}>
-                FINAL INCIDENT REPORT (&lt; 2 MIN BRIEF)
-              </span>
-              <button
-                type="button"
-                className="btn-ghost"
-                style={{ fontSize: 11, padding: "3px 8px" }}
-                onClick={() => {
-                  if (navigator.clipboard) {
-                    void navigator.clipboard.writeText(detail.report_text || "").then(() => fireToast("info", "Incident report copied"));
-                  }
-                }}
-              >
-                Copy Report
-              </button>
-            </div>
-            <pre
-              className="mono"
-              style={{
-                backgroundColor: "var(--aegis-bg-subtle)",
-                border: "1px solid var(--aegis-border)",
-                padding: 12,
-                borderRadius: 8,
-                fontSize: 11.5,
-                color: "var(--aegis-ink-primary)",
-                maxHeight: 220,
-                overflowY: "auto",
-                whiteSpace: "pre-wrap",
-                margin: 0,
-              }}
-            >
-              {detail.report_text}
-            </pre>
-          </div>
-        )}
       </div>
 
-      {confirmDecision && pendingApproval && detail.proposal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="inv-confirm-title"
-          style={{
-            position: "fixed",
-            inset: 0,
-            backgroundColor: "rgba(18, 6, 12, 0.72)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: 16,
-            zIndex: 1000,
-          }}
-        >
-          <div
-            className="panel"
-            style={{
-              maxWidth: 480,
-              width: "100%",
-              padding: 18,
-              display: "flex",
-              flexDirection: "column",
-              gap: 10,
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <strong id="inv-confirm-title" style={{ fontSize: 14 }}>
-                {confirmDecision === "approve" ? "Confirm Simulated Remediation Approval" : "Confirm Remediation Rejection"}
-              </strong>
-              <span className="status-badge">SIMULATED EXECUTION</span>
-            </div>
-            <div className="mono" style={{ fontSize: 11.5, display: "flex", flexDirection: "column", gap: 4 }}>
+      <ConfirmModal
+        open={Boolean(confirmDecision && pendingApproval && detail.proposal)}
+        busy={isDecisionBusy}
+        onClose={() => {
+          if (!isDecisionBusy) setConfirmDecision(null);
+        }}
+        titleId="inv-confirm-title"
+        descId="inv-confirm-desc"
+        tone={confirmDecision === "approve" ? "approve" : "reject"}
+        backdropTestId="investigation-modal-backdrop"
+        backgroundRef={backgroundRef}
+        title={
+          confirmDecision === "approve"
+            ? "Confirm Simulated Remediation Approval"
+            : "Confirm Remediation Rejection"
+        }
+        badgeText="SIMULATED EXECUTION"
+      >
+        {confirmDecision && pendingApproval && detail.proposal && (
+          <>
+            <div className="mono cb-well flex flex-col gap-1 rounded-[14px] border border-[var(--cb-line)] p-3 text-[11.5px]">
               <div>Incident ID: {detail.id}</div>
               <div>Proposal: {detail.proposal.proposal_id}</div>
               <div>Action: {detail.proposal.action}</div>
@@ -466,12 +429,20 @@ export const InvestigationPanel: React.FC = () => {
               <div>Proposed Change: {detail.proposal.change_id || "none"}</div>
               <div>Blast Radius: {detail.proposal.blast_radius}</div>
             </div>
-            <p style={{ fontSize: 12, color: "var(--aegis-ink-secondary)", margin: 0 }}>
+            <p id="inv-confirm-desc" className="m-0 text-xs text-[var(--cb-muted)]">
               {confirmDecision === "approve"
                 ? "Approving records your decision and authorizes the Gateway to request simulated execution from Actions MCP. Execution status will update only after backend confirmation."
                 : "Rejecting closes this proposal without executing remediation and escalates the incident."}
             </p>
-            <label className="mono" htmlFor="inv-confirm-reason" style={{ fontSize: 11 }}>
+            {actionError && (
+              <div
+                role="alert"
+                className="mono rounded-[10px] border border-[var(--aegis-sem-critical-border)] bg-[var(--aegis-sem-critical-bg)] px-2.5 py-1.5 text-[11px] text-[var(--aegis-sem-critical)]"
+              >
+                {actionError}
+              </div>
+            )}
+            <label className="mono text-[11px] font-semibold" htmlFor="inv-confirm-reason">
               Operator Rationale (optional)
             </label>
             <input
@@ -480,13 +451,13 @@ export const InvestigationPanel: React.FC = () => {
               value={decisionReason}
               onChange={(e) => setDecisionReason(e.target.value)}
               placeholder="Enter operator rationale"
-              style={{ padding: "6px 8px", borderRadius: 6, border: "1px solid var(--aegis-border-strong)" }}
+              className="cb-input text-xs"
             />
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
+            <div className="mt-1 flex justify-end gap-2">
               <button
                 type="button"
                 className="btn btn-ghost"
-                disabled={submittingApprovalId === pendingApproval.approval_id}
+                disabled={isDecisionBusy}
                 onClick={() => setConfirmDecision(null)}
               >
                 Cancel
@@ -494,33 +465,36 @@ export const InvestigationPanel: React.FC = () => {
               <button
                 type="button"
                 className={confirmDecision === "approve" ? "btn btn-approve" : "btn btn-reject"}
-                disabled={submittingApprovalId === pendingApproval.approval_id}
+                disabled={isDecisionBusy}
                 onClick={async () => {
                   const ok = await submitApprovalDecision(
                     pendingApproval.approval_id,
                     confirmDecision,
-                    decisionReason.trim() || `${confirmDecision === "approve" ? "Approved" : "Rejected"} from Investigation Workspace`,
+                    decisionReason.trim() ||
+                      `${confirmDecision === "approve" ? "Approved" : "Rejected"} from Investigation Workspace`,
                   );
                   if (ok) {
                     fireToast(
                       confirmDecision === "approve" ? "success" : "info",
-                      confirmDecision === "approve" ? "Approval confirmed by backend" : "Rejection confirmed by backend",
+                      confirmDecision === "approve"
+                        ? "Approval confirmed by backend"
+                        : "Rejection confirmed by backend",
                     );
                     setConfirmDecision(null);
                     setDecisionReason("");
                   }
                 }}
               >
-                {submittingApprovalId === pendingApproval.approval_id
+                {isDecisionBusy
                   ? "Submitting..."
                   : confirmDecision === "approve"
-                    ? "Confirm Approve"
-                    : "Confirm Reject"}
+                  ? "Confirm Approve"
+                  : "Confirm Reject"}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ConfirmModal>
     </div>
   );
 };

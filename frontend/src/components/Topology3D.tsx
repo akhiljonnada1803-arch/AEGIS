@@ -7,17 +7,20 @@ import { getStageColor, resolveAffectedNodeId } from "../utils/stage";
 import { Topology2D } from "./Topology2D";
 
 const STATUS_COLOR: Record<ServiceStatus, string> = {
-  healthy: "#187A56",
-  degraded: "#A66C16",
-  critical: "#B42332",
-  unknown: "#74656B",
-  unavailable: "#978A90",
+  healthy: "#22735c",
+  degraded: "#9a670a",
+  critical: "#b1412a",
+  unknown: "#55636e",
+  unavailable: "#6b7780",
 };
 
 export function detectWebGL(): boolean {
   try {
     const canvas = document.createElement("canvas");
-    return !!(window.WebGLRenderingContext && (canvas.getContext("webgl") || canvas.getContext("experimental-webgl")));
+    return !!(
+      window.WebGLRenderingContext &&
+      (canvas.getContext("webgl") || canvas.getContext("experimental-webgl"))
+    );
   } catch {
     return false;
   }
@@ -98,20 +101,20 @@ const NodeMesh: React.FC<{
       {(isSelected || isAffected) && (
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.45, 0]}>
           <ringGeometry args={[0.7, 0.85, 24]} />
-          <meshBasicMaterial color={isSelected ? "#54152B" : stageColor} />
+          <meshBasicMaterial color={isSelected ? "#2a6f9a" : stageColor} />
         </mesh>
       )}
       <Html position={[0, 0.65, 0]} center distanceFactor={10} style={{ pointerEvents: "none" }}>
         <div
           className="mono"
           style={{
-            backgroundColor: "#FFFFFF",
-            border: `1px solid ${isSelected ? "#54152B" : color}`,
-            color: "#271820",
+            backgroundColor: "var(--cb-float)",
+            border: `1px solid ${isSelected ? "var(--cb-text)" : color}`,
+            color: "var(--cb-text)",
             fontSize: 10,
             padding: "2px 6px",
             borderRadius: 6,
-            boxShadow: "0 1px 3px rgba(48,16,29,0.12)",
+            boxShadow: "0 2px 6px rgba(0,0,0,0.16)",
             whiteSpace: "nowrap",
           }}
         >
@@ -127,6 +130,7 @@ export const Topology3D: React.FC = () => {
   const selectedNodeId = useAegisStore((s) => s.selectedNodeId);
   const setSelectedNodeId = useAegisStore((s) => s.setSelectedNodeId);
   const detail = useAegisStore((s) => s.selectedIncidentDetail);
+  const theme = useAegisStore((s) => s.theme);
 
   const [webglOk, setWebglOk] = useState<boolean>(true);
   const [reducedMotion, setReducedMotion] = useState<boolean>(false);
@@ -141,21 +145,14 @@ export const Topology3D: React.FC = () => {
   const positions = useMemo(() => (topology ? compute3DPositions(topology.nodes) : {}), [topology]);
 
   if (!topology) {
-    return <div style={{ padding: 20, fontSize: 12.5, color: "var(--aegis-ink-muted)" }}>NO TOPOLOGY DATA AVAILABLE</div>;
+    return <div className="cb-faint p-5 text-[12.5px]">NO TOPOLOGY DATA AVAILABLE</div>;
   }
 
   if (!webglOk) {
     return (
-      <div style={{ display: "flex", flexDirection: "column", flex: 1 }}>
+      <div className="flex flex-1 flex-col">
         <div
-          className="mono"
-          style={{
-            padding: "8px 14px",
-            borderBottom: "1px solid var(--aegis-sem-medium-border)",
-            backgroundColor: "var(--aegis-sem-medium-bg)",
-            color: "var(--aegis-sem-medium)",
-            fontSize: 11.5,
-          }}
+          className="mono border-b border-[var(--aegis-sem-medium-border)] bg-[var(--aegis-sem-medium-bg)] px-3.5 py-2 text-[11.5px] text-[var(--aegis-sem-medium)]"
         >
           WebGL unavailable in this browser/GPU environment — displaying accessible 2D topology fallback.
         </div>
@@ -170,52 +167,40 @@ export const Topology3D: React.FC = () => {
   const stageColor = getStageColor(currentStatus, currentPhase);
   const stageLabel = currentPhase.replace(/_/g, " ").toUpperCase();
   const triggerKey = `${topology.updated_at}:${detail?.id ?? "none"}:${currentStatus}:${currentPhase}:${selectedNodeId ?? "none"}`;
+  const sceneBg = theme === "dark" ? "#0f171c" : "#f3f5f6";
+  const gridMain = theme === "dark" ? "#3b5160" : "#b8c4cc";
+  const gridSub = theme === "dark" ? "#1c2830" : "#dde3e7";
+  const defaultEdgeColor = theme === "dark" ? "#5a7282" : "#8c9ba5";
 
   return (
     <WebGLErrorBoundary
       fallback={
-        <div style={{ display: "flex", flexDirection: "column", flex: 1 }}>
-          <div
-            className="mono"
-            style={{
-              padding: "8px 14px",
-              borderBottom: "1px solid var(--aegis-sem-medium-border)",
-              backgroundColor: "var(--aegis-sem-medium-bg)",
-              color: "var(--aegis-sem-medium)",
-              fontSize: 11.5,
-            }}
-          >
+        <div className="flex flex-1 flex-col">
+          <div className="mono border-b border-[var(--aegis-sem-medium-border)] bg-[var(--aegis-sem-medium-bg)] px-3.5 py-2 text-[11.5px] text-[var(--aegis-sem-medium)]">
             3D WebGL context error — switched to 2D topology fallback.
           </div>
           <Topology2D />
         </div>
       }
     >
-      <div style={{ display: "flex", flexDirection: "column", flex: 1 }}>
-        <div
-          style={{
-            padding: "8px 14px",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            backgroundColor: "var(--aegis-bg-subtle)",
-            borderBottom: "1px solid var(--aegis-border)",
-          }}
-        >
-          <span className="mono" style={{ fontSize: 10.5, fontWeight: 700, color: stageColor }}>
+      <div className="flex flex-1 flex-col">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--cb-line)] bg-[var(--cb-well)] px-3.5 py-2">
+          <span className="mono text-[10.5px] font-bold" style={{ color: stageColor }}>
             {detail ? `${detail.id} • ${stageLabel}` : "NO ACTIVE INCIDENT"}
           </span>
-          <span className="mono" style={{ fontSize: 10, color: "var(--aegis-ink-secondary)" }}>
-            {reducedMotion ? "Static mode (prefers-reduced-motion)" : "Drag to orbit • Scroll to zoom • Click node to inspect"}
+          <span className="mono cb-muted text-[10px]">
+            {reducedMotion
+              ? "Static mode (prefers-reduced-motion)"
+              : "Drag to orbit • Scroll to zoom • Click node to inspect"}
           </span>
         </div>
-        <div style={{ height: 410, backgroundColor: "#FCF9FA" }}>
+        <div style={{ height: 410, backgroundColor: sceneBg }}>
           <Canvas frameloop="demand" camera={{ position: [0, 2, 11], fov: 48 }}>
             <StageInvalidator triggerKey={triggerKey} />
-            <color attach="background" args={["#FCF9FA"]} />
+            <color attach="background" args={[sceneBg]} />
             <ambientLight intensity={0.85} />
             <directionalLight position={[6, 10, 8]} intensity={0.95} />
-            <gridHelper args={[20, 20, "#D28A98", "#EDE1E5"]} position={[0, -4, 0]} />
+            <gridHelper args={[20, 20, gridMain, gridSub]} position={[0, -4, 0]} />
 
             {topology.edges.map((e, i) => {
               const p1 = positions[e.source];
@@ -227,7 +212,15 @@ export const Topology3D: React.FC = () => {
                 <Line
                   key={`${e.source}-${e.target}-${i}`}
                   points={[p1, p2]}
-                  color={touchesSelected ? "#54152B" : touchesAffected ? stageColor : "#D28A98"}
+                  color={
+                    touchesSelected
+                      ? theme === "dark"
+                        ? "#e8eef1"
+                        : "#14202a"
+                      : touchesAffected
+                      ? stageColor
+                      : defaultEdgeColor
+                  }
                   lineWidth={touchesSelected || touchesAffected ? 2.2 : 1.1}
                 />
               );
