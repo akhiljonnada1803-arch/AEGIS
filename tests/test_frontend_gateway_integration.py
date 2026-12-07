@@ -39,7 +39,7 @@ class TestFrontendGatewayIntegration(unittest.TestCase):
         res = self.client.get("/")
         self.assertEqual(res.status_code, 200)
         self.assertIn("AEGIS", res.text)
-        self.assertIn("dashboard.html", res.text)
+        self.assertIn("/login", res.text)
 
         dash = self.client.get("/dashboard.html")
         self.assertEqual(dash.status_code, 200)

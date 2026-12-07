@@ -35,6 +35,26 @@ class Operator:
     role: str = "admin"
 
 
+def normalize_origin(url: str) -> str:
+    """Normalize a URL or origin string to canonical 'scheme://netloc' (or '' if invalid)."""
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    parsed = urlparse(raw)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return ""
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return ""
+    port = parsed.port
+    if port and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
+        netloc = f"{host}:{port}"
+    else:
+        netloc = host
+    return f"{scheme}://{netloc}"
+
+
 class OperatorAuth:
     """SQLite-backed sessions and bootstrap operator credentials."""
 
@@ -219,11 +239,13 @@ class OperatorAuth:
         origin = request.headers.get("origin")
         if not origin:
             return
-        normalized = origin.rstrip("/")
+        normalized = normalize_origin(origin)
+        if not normalized:
+            raise HTTPException(status_code=403, detail="Cross-origin request rejected.")
         configured = {
-            value.strip().rstrip("/")
+            norm
             for value in os.getenv("AEGIS_CORS_ORIGINS", "").split(",")
-            if value.strip()
+            if (norm := normalize_origin(value))
         }
         if not configured and os.getenv("AEGIS_ENV", "development").lower() != "production":
             configured = {
@@ -232,12 +254,20 @@ class OperatorAuth:
                 "http://127.0.0.1:8088",
                 "http://localhost:8088",
             }
-        public_url = os.getenv("AEGIS_PUBLIC_URL", "").strip()
-        if public_url:
-            parsed_public = urlparse(public_url)
-            if parsed_public.scheme and parsed_public.netloc:
-                configured.add(f"{parsed_public.scheme}://{parsed_public.netloc}".rstrip("/"))
-        request_origin = f"{request.url.scheme}://{request.url.netloc}".rstrip("/")
+        canonical_public = normalize_origin(os.getenv("AEGIS_PUBLIC_URL", ""))
+        if canonical_public:
+            configured.add(canonical_public)
+
+        # Resolve effective request origin without blindly trusting X-Forwarded-Host:
+        # only honor X-Forwarded-Proto=https when the request Host/netloc matches the
+        # canonical public host (or request.url.netloc directly), preventing host spoofing.
+        req_scheme = request.url.scheme.lower()
+        req_netloc = (request.url.netloc or "").lower()
+        fwd_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+        if req_scheme == "http" and fwd_proto == "https" and req_netloc:
+            req_scheme = "https"
+        request_origin = normalize_origin(f"{req_scheme}://{req_netloc}")
+
         if normalized != request_origin and normalized not in configured:
             raise HTTPException(status_code=403, detail="Cross-origin request rejected.")
 

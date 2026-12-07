@@ -3392,19 +3392,32 @@ def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
         finally:
             reset_correlation_context(tokens)
     operator_auth = OperatorAuth()
-    if os.environ.get("AEGIS_ENV", "development").strip().lower() == "production" and not operator_auth.configured:
+    if (is_prod or os.environ.get("AEGIS_ENV", "development").strip().lower() == "production") and not operator_auth.configured:
         raise RuntimeError("Production gateway startup requires AEGIS_OPERATOR_USERNAME and AEGIS_OPERATOR_PASSWORD.")
     app.state.operator_auth = operator_auth
 
+    from security.operator_auth import normalize_origin
+
+    canonical_public_origin = normalize_origin(os.environ.get("AEGIS_PUBLIC_URL", ""))
     default_cors_origins = (
-        os.environ.get("AEGIS_PUBLIC_URL", "").strip()
+        canonical_public_origin
         if os.environ.get("AEGIS_ENV", "development").strip().lower() == "production"
-        else "http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:8088,http://localhost:8088"
+        else ",".join(
+            o
+            for o in (
+                "http://127.0.0.1:5173",
+                "http://localhost:5173",
+                "http://127.0.0.1:8088",
+                "http://localhost:8088",
+                canonical_public_origin,
+            )
+            if o
+        )
     )
     cors_origins = [
-        value.strip()
+        norm
         for value in os.environ.get("AEGIS_CORS_ORIGINS", default_cors_origins).split(",")
-        if value.strip()
+        if (norm := normalize_origin(value))
     ]
     app.add_middleware(
         CORSMiddleware,
