@@ -69,6 +69,9 @@ export default function App() {
 
   useEffect(() => {
     if (authStatus !== "authenticated") return;
+    if (window.location.pathname === "/login") {
+      window.history.replaceState(null, "", "/dashboard");
+    }
     void fetchSnapshot();
     connectSSE();
     const timer = window.setInterval(() => {
