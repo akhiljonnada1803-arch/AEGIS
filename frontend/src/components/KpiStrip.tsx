@@ -1,6 +1,7 @@
 import React from "react";
 import { useAegisStore } from "../store/useAegisStore";
 import { fmtAge } from "../utils/fmt";
+import { Equaliser, KpiTile, MiniBars, MiniRing } from "./ui/corbel-primitives";
 
 export const KpiStrip: React.FC = () => {
   const backendReachable = useAegisStore((s) => s.backendReachable);
@@ -9,6 +10,7 @@ export const KpiStrip: React.FC = () => {
   const approvals = useAegisStore((s) => s.approvals);
   const detail = useAegisStore((s) => s.selectedIncidentDetail);
   const lastSnapshotAt = useAegisStore((s) => s.connection.lastSnapshotAt);
+  const setActiveNav = useAegisStore((s) => s.setActiveNav);
 
   if (isLoadingSnapshot && incidents.length === 0 && !lastSnapshotAt) {
     return (
@@ -26,36 +28,8 @@ export const KpiStrip: React.FC = () => {
 
   if (!backendReachable) {
     return (
-      <div
-        className="panel"
-        style={{
-          padding: "14px 18px",
-          borderColor: "var(--aegis-sem-critical-border)",
-          backgroundColor: "var(--aegis-sem-critical-bg)",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-        }}
-      >
-        <div>
-          <div className="mono" style={{ fontSize: 13, fontWeight: 700, color: "var(--aegis-sem-critical)" }}>
-            BACKEND UNREACHABLE — NO DATA AVAILABLE
-          </div>
-          <div style={{ fontSize: 12.5, color: "var(--aegis-ink-primary)", marginTop: 2 }}>
-            FastAPI gateway connection lost. Metrics and service statuses are unavailable (not zero).
-          </div>
-        </div>
-        <span
-          className="status-badge mono"
-          style={{
-            color: "var(--aegis-sem-critical)",
-            borderColor: "var(--aegis-sem-critical-border)",
-            backgroundColor: "#FFFFFF",
-          }}
-        >
-          DISCONNECTED
-        </span>
+      <div className="cb-pane px-5 py-3.5 text-xs font-medium text-[var(--cb-muted)]">
+        Gateway metrics and live counts are paused until backend connectivity is restored.
       </div>
     );
   }
@@ -65,95 +39,76 @@ export const KpiStrip: React.FC = () => {
   const criticalIncidents = incidents.filter((i) => i.status !== "standby" && i.severity === "critical").length;
   const pendingApprovals = approvals.filter((a) => a.status === "pending").length;
   const resolvedIncidents = incidents.filter((i) => i.status === "resolved").length;
+  const standbyCount = incidents.filter((i) => i.status === "standby").length;
   const verificationVerdict = detail?.verification?.verdict?.toUpperCase() ?? null;
-
-  const cards = [
-    {
-      label: "TOTAL INCIDENTS",
-      value: String(totalIncidents),
-      sub: `${incidents.filter((i) => i.status === "standby").length} standby • synced ${fmtAge(lastSnapshotAt)}`,
-      accent: "#54152B",
-    },
-    {
-      label: "ACTIVE INCIDENTS",
-      value: String(activeIncidents),
-      sub: "gateway/orchestrator",
-      accent: activeIncidents > 0 ? "#C65B32" : "#74656B",
-    },
-    {
-      label: "CRITICAL INCIDENTS",
-      value: String(criticalIncidents),
-      sub: "p1 severity active",
-      accent: criticalIncidents > 0 ? "#B42332" : "#74656B",
-    },
-    {
-      label: "PENDING APPROVALS",
-      value: String(pendingApprovals),
-      sub: "human gate queue",
-      accent: pendingApprovals > 0 ? "#A66C16" : "#74656B",
-    },
-    {
-      label: "RESOLVED INCIDENTS",
-      value: String(resolvedIncidents),
-      sub: verificationVerdict ? `last verdict: ${verificationVerdict}` : "post-fix verified",
-      accent: resolvedIncidents > 0 || verificationVerdict === "RECOVERED" ? "#187A56" : "#74656B",
-    },
-  ];
+  const resolvedShare = totalIncidents > 0 ? resolvedIncidents / totalIncidents : 0;
 
   return (
-    <div className="grid-kpi">
-      {cards.map((c) => (
-        <div
-          key={c.label}
-          className="panel"
-          style={{
-            padding: "16px 18px",
-            display: "flex",
-            flexDirection: "column",
-            justifyContent: "space-between",
-            gap: 8,
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-            <span
-              className="mono"
-              style={{
-                fontSize: 10.5,
-                fontWeight: 700,
-                letterSpacing: "0.06em",
-                color: "var(--aegis-ink-secondary)",
-              }}
-            >
-              {c.label}
-            </span>
-            <span
-              style={{
-                width: 8,
-                height: 8,
-                borderRadius: 999,
-                backgroundColor: c.accent,
-                flexShrink: 0,
-              }}
-            />
-          </div>
+    <section aria-label="Key metrics" className="grid-kpi">
+      <KpiTile
+        i={0}
+        tone="sky"
+        label="Total Incidents"
+        tip="All scenarios and live incidents registered in the FastAPI gateway."
+        value={String(totalIncidents)}
+        sub={`${standbyCount} standby • synced ${fmtAge(lastSnapshotAt)}`}
+        actionLabel="See registry"
+        onAction={() => setActiveNav("incidents")}
+      >
+        <MiniBars values={[Math.max(1, standbyCount), Math.max(1, activeIncidents + resolvedIncidents), Math.max(1, totalIncidents)]} />
+      </KpiTile>
 
-          <div
-            className="font-heading tabular-nums"
-            style={{
-              fontSize: 30,
-              fontWeight: 800,
-              lineHeight: 1.05,
-              color: "var(--aegis-ink-primary)",
-            }}
-          >
-            {c.value}
-          </div>
+      <KpiTile
+        i={1}
+        tone="mint"
+        label="Active Incidents"
+        tip="Incidents currently investigating, validating, or awaiting approval."
+        value={String(activeIncidents)}
+        sub="gateway / orchestrator"
+        actionLabel="Inspect active"
+        onAction={() => setActiveNav("investigation")}
+      >
+        <Equaliser values={[0.35, 0.55, 0.45, Math.min(1, 0.3 + activeIncidents * 0.2), 0.7, Math.min(1, 0.4 + activeIncidents * 0.25)]} />
+      </KpiTile>
 
-          <div className="mono" style={{ fontSize: 10.5, color: "var(--aegis-ink-muted)" }}>
-            {c.sub}
-          </div>
-        </div>
-      ))}
-    </div>
+      <KpiTile
+        i={2}
+        tone="coral"
+        label="Critical Active"
+        tip="Non-standby incidents with critical P1 severity."
+        value={String(criticalIncidents)}
+        sub="p1 severity active"
+        actionLabel="View topology"
+        onAction={() => setActiveNav("infrastructure")}
+      >
+        <MiniBars values={[1, Math.max(1, totalIncidents - criticalIncidents), Math.max(1, criticalIncidents * 2)]} />
+      </KpiTile>
+
+      <KpiTile
+        i={3}
+        tone="lemon"
+        label="Pending Approvals"
+        tip="Human-in-the-loop remediation requests waiting for operator decision."
+        value={String(pendingApprovals)}
+        sub="human gate queue"
+        actionLabel="Review queue"
+        onAction={() => setActiveNav("approvals")}
+      >
+        <MiniRing share={approvals.length > 0 ? pendingApprovals / approvals.length : 0} />
+      </KpiTile>
+
+      <KpiTile
+        i={4}
+        tone="glass"
+        label="Resolved Incidents"
+        tip="Incidents verified as recovered after remediation."
+        value={String(resolvedIncidents)}
+        sub={verificationVerdict ? `last verdict: ${verificationVerdict}` : "post-fix verified"}
+        actionLabel="See history"
+        onAction={() => setActiveNav("history")}
+      >
+        <MiniRing share={resolvedShare} />
+      </KpiTile>
+    </section>
   );
 };
