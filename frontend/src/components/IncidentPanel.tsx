@@ -2,7 +2,7 @@ import React, { useMemo, useState } from "react";
 import { Play, Search } from "lucide-react";
 import { useAegisStore } from "../store/useAegisStore";
 import { EmptyState } from "./EmptyState";
-import { fireToast } from "./Toast";
+import { TriggerNoticeModal, type TriggerNoticeState } from "./TriggerNoticeModal";
 import { fmtTime } from "../utils/fmt";
 
 type StatusFilter = "all" | "active" | "escalated" | "resolved";
@@ -19,6 +19,7 @@ export const IncidentPanel: React.FC = () => {
   const [query, setQuery] = useState("");
   const [severityFilter, setSeverityFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [triggerNotice, setTriggerNotice] = useState<TriggerNoticeState | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -191,12 +192,13 @@ export const IncidentPanel: React.FC = () => {
                     title={`Trigger fresh ${inc.scenario} incident`}
                     onClick={() => {
                       void triggerIncident(inc.scenario!).then((ok) => {
-                        if (ok) {
-                          fireToast("info", `Triggered scenario: ${inc.scenario}`);
-                        } else {
-                          const err = useAegisStore.getState().actionError;
-                          fireToast("error", err || `Failed to trigger ${inc.scenario}`);
-                        }
+                        const state = useAegisStore.getState();
+                        setTriggerNotice({
+                          scenario: inc.scenario!,
+                          ok,
+                          detail: ok ? state.selectedIncidentDetail : null,
+                          error: ok ? null : state.actionError,
+                        });
                       });
                     }}
                   >
@@ -209,6 +211,11 @@ export const IncidentPanel: React.FC = () => {
           })
         )}
       </div>
+
+      <TriggerNoticeModal
+        notice={triggerNotice}
+        onClose={() => setTriggerNotice(null)}
+      />
     </div>
   );
 };

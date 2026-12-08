@@ -1,7 +1,7 @@
-import React from "react";
+import React, { useState } from "react";
 import { useAegisStore } from "../store/useAegisStore";
 import { EmptyState } from "./EmptyState";
-import { fireToast } from "./Toast";
+import { TriggerNoticeModal, type TriggerNoticeState } from "./TriggerNoticeModal";
 import { AegisLogo } from "./ui/corbel-primitives";
 
 const PIPELINE_STEPS = [
@@ -54,6 +54,7 @@ export const LandingPage: React.FC = () => {
   } = useAegisStore();
 
   const pendingApprovals = approvals.filter((a) => a.status === "pending").length;
+  const [triggerNotice, setTriggerNotice] = useState<TriggerNoticeState | null>(null);
   const activeIncidents = incidents.filter(
     (i) => !["standby", "resolved", "rejected"].includes(i.status),
   ).length;
@@ -246,13 +247,13 @@ export const LandingPage: React.FC = () => {
                       disabled={triggeringScenario === inc.scenario || !backendReachable}
                       onClick={() => {
                         void triggerIncident(inc.scenario!).then((ok) => {
-                          if (ok) {
-                            fireToast("info", `Triggered scenario: ${inc.scenario}`);
-                            setActiveNav("overview");
-                          } else {
-                            const err = useAegisStore.getState().actionError;
-                            fireToast("error", err || `Failed to trigger ${inc.scenario}`);
-                          }
+                          const state = useAegisStore.getState();
+                          setTriggerNotice({
+                            scenario: inc.scenario!,
+                            ok,
+                            detail: ok ? state.selectedIncidentDetail : null,
+                            error: ok ? null : state.actionError,
+                          });
                         });
                       }}
                     >
@@ -265,6 +266,11 @@ export const LandingPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      <TriggerNoticeModal
+        notice={triggerNotice}
+        onClose={() => setTriggerNotice(null)}
+      />
     </div>
   );
 };
