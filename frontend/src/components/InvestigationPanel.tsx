@@ -25,6 +25,13 @@ export const InvestigationPanel: React.FC = () => {
   const pendingApproval = detail
     ? approvals.find((a) => a.incident_id === detail.id && a.status === "pending")
     : undefined;
+  const incidentTerminalOrEscalated = Boolean(
+    detail &&
+      ["escalated", "resolved", "closed", "rejected", "remediated", "failed"].includes(
+        (detail.status || "").toLowerCase(),
+      ),
+  );
+  const canActOnApproval = Boolean(pendingApproval && !incidentTerminalOrEscalated);
 
   useEffect(() => {
     setConfirmingReconcile(false);
@@ -68,13 +75,22 @@ export const InvestigationPanel: React.FC = () => {
         <div className="flex flex-col gap-3.5 p-4">
           {/* Incident Summary */}
           <div className="cb-well rounded-[14px] border border-[var(--cb-line)] p-3">
-            <div className="mono cb-muted text-[11px]">
-              ALERT: {detail.metadata.alert_name} | Source: {detail.source} | Triggered:{" "}
-              {fmtTime(detail.metadata.triggered_at)}
+            <div className="mono cb-muted flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span>
+                ALERT: {detail.metadata.alert_name} | Source: {detail.source} | Triggered:{" "}
+                {fmtTime(detail.metadata.triggered_at)}
+              </span>
+              <span className="status-badge">{detail.status.replace(/_/g, " ").toUpperCase()}</span>
             </div>
             <div className="mt-1 text-[13.5px] font-semibold text-[var(--cb-text)]">
               {detail.metadata.description}
             </div>
+            {detail.metadata.metric && (
+              <div className="mono cb-muted mt-1 text-[11px]">
+                {detail.metadata.metric} = {detail.metadata.value} (threshold:{" "}
+                {detail.metadata.threshold})
+              </div>
+            )}
           </div>
 
           {/* Confirmed Evidence + Root-Cause Hypotheses Grid */}
@@ -87,12 +103,21 @@ export const InvestigationPanel: React.FC = () => {
                 <span
                   className="status-badge"
                   style={{
-                    color: "var(--aegis-sem-healthy)",
-                    backgroundColor: "var(--aegis-sem-healthy-bg)",
-                    borderColor: "var(--aegis-sem-healthy-border)",
+                    color:
+                      detail.evidence.length > 0
+                        ? "var(--aegis-sem-healthy)"
+                        : "var(--cb-muted)",
+                    backgroundColor:
+                      detail.evidence.length > 0
+                        ? "var(--aegis-sem-healthy-bg)"
+                        : "var(--cb-well)",
+                    borderColor:
+                      detail.evidence.length > 0
+                        ? "var(--aegis-sem-healthy-border)"
+                        : "var(--cb-line)",
                   }}
                 >
-                  PROVENANCE VERIFIED
+                  {detail.evidence.length > 0 ? "PROVENANCE VERIFIED" : "NO EVIDENCE"}
                 </span>
               </div>
               {detail.evidence.length === 0 ? (
@@ -142,49 +167,54 @@ export const InvestigationPanel: React.FC = () => {
                 <div className="cb-faint text-[12.5px]">No hypotheses ranked yet.</div>
               ) : (
                 <div className="flex flex-col gap-2">
-                  {detail.hypotheses.map((h) => {
-                    const pct = Math.round(h.confidence * 100);
-                    return (
-                      <div
-                        key={h.id}
-                        className="rounded-[12px] p-2.5 text-xs"
-                        style={{
-                          border: `1px solid ${h.eliminated ? "var(--cb-line)" : "var(--cb-line-2)"}`,
-                          backgroundColor: h.eliminated ? "var(--cb-well)" : "var(--cb-glass-3)",
-                        }}
-                      >
-                        <div className="mono flex justify-between gap-2 font-bold">
-                          <span className={h.eliminated ? "cb-faint" : "text-[var(--cb-text)]"}>
-                            {h.id}: {h.label}
-                          </span>
-                          <span
-                            style={{
-                              color: h.eliminated ? "var(--cb-faint)" : "var(--aegis-sem-healthy)",
-                            }}
-                          >
-                            {pct}% {h.eliminated ? "ELIMINATED" : h.provenance}
-                          </span>
-                        </div>
-                        <div className="cb-well mt-1.5 h-1 overflow-hidden rounded-full">
-                          <div
-                            style={{
-                              width: `${pct}%`,
-                              height: "100%",
-                              backgroundColor: h.eliminated ? "var(--cb-faint)" : "var(--cb-c1)",
-                            }}
-                          />
-                        </div>
-                        {h.elimination_reason && (
-                          <div
-                            className="mono mt-1 text-[10.5px]"
-                            style={{ color: "var(--aegis-sem-critical)" }}
-                          >
-                            Eliminated: {h.elimination_reason}
+                  {[...detail.hypotheses]
+                    .sort((a, b) => b.confidence - a.confidence)
+                    .map((h) => {
+                      const pct = Math.round(h.confidence * 100);
+                      return (
+                        <div
+                          key={h.id}
+                          className="rounded-[12px] p-2.5 text-xs"
+                          style={{
+                            border: `1px solid ${h.eliminated ? "var(--cb-line)" : "var(--cb-line-2)"}`,
+                            backgroundColor: h.eliminated ? "var(--cb-well)" : "var(--cb-glass-3)",
+                          }}
+                        >
+                          <div className="mono flex justify-between gap-2 font-bold">
+                            <span className={h.eliminated ? "cb-faint" : "text-[var(--cb-text)]"}>
+                              {h.id}: {h.label}
+                            </span>
+                            <span
+                              style={{
+                                color: h.eliminated ? "var(--cb-faint)" : "var(--aegis-sem-healthy)",
+                              }}
+                            >
+                              {pct}% {h.eliminated ? "ELIMINATED" : h.provenance}
+                            </span>
                           </div>
-                        )}
-                      </div>
-                    );
-                  })}
+                          {h.summary && (
+                            <div className="cb-muted mt-1 text-[11.5px] leading-snug">{h.summary}</div>
+                          )}
+                          <div className="cb-well mt-1.5 h-1 overflow-hidden rounded-full">
+                            <div
+                              style={{
+                                width: `${pct}%`,
+                                height: "100%",
+                                backgroundColor: h.eliminated ? "var(--cb-faint)" : "var(--cb-c1)",
+                              }}
+                            />
+                          </div>
+                          {h.elimination_reason && (
+                            <div
+                              className="mono mt-1 text-[10.5px]"
+                              style={{ color: "var(--aegis-sem-critical)" }}
+                            >
+                              Eliminated: {h.elimination_reason}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                 </div>
               )}
             </div>
@@ -208,7 +238,7 @@ export const InvestigationPanel: React.FC = () => {
                     {detail.validation?.status.toUpperCase() || "UNKNOWN"}
                   </div>
                   <div className="cb-muted">Blast Radius: {detail.proposal.blast_radius}</div>
-                  {pendingApproval && (
+                  {canActOnApproval && pendingApproval ? (
                     <div className="mt-2 flex flex-col gap-2 border-t border-[var(--cb-line)] pt-2">
                       {actionError && (
                         <div role="alert" style={{ color: "var(--aegis-sem-critical)", fontSize: 11 }}>
@@ -236,7 +266,11 @@ export const InvestigationPanel: React.FC = () => {
                         </button>
                       </div>
                     </div>
-                  )}
+                  ) : pendingApproval && incidentTerminalOrEscalated ? (
+                    <div className="mono cb-muted mt-2 border-t border-[var(--cb-line)] pt-2 text-[11px]">
+                      Incident is {detail.status.toUpperCase()} — this approval request is no longer active.
+                    </div>
+                  ) : null}
                 </div>
               ) : (
                 <div className="cb-faint text-[12.5px]">No remediation proposal generated.</div>

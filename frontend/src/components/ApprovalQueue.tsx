@@ -20,9 +20,12 @@ export const ApprovalQueue: React.FC = () => {
 
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [dialog, setDialog] = useState<PendingDialogState | null>(null);
+  const [filterMode, setFilterMode] = useState<"all" | "pending">("all");
   const backgroundRef = useRef<HTMLDivElement | null>(null);
 
   const pendingCount = approvals.filter((a) => a.status === "pending").length;
+  const visibleApprovals =
+    filterMode === "pending" ? approvals.filter((a) => a.status === "pending") : approvals;
   const isDialogBusy = Boolean(dialog && submittingId === dialog.approval.approval_id);
 
   const closeDialog = useCallback(() => {
@@ -63,8 +66,8 @@ export const ApprovalQueue: React.FC = () => {
   return (
     <div className="panel" style={{ height: "100%", display: "flex", flexDirection: "column" }}>
       <div ref={backgroundRef} style={{ display: "flex", flexDirection: "column", flex: 1 }}>
-        <div className="panel-header flex-wrap">
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <div className="panel-header flex-wrap gap-2">
+          <div className="flex items-center gap-2">
             <span className="panel-title">Human Approval Center</span>
             <span
               className="status-badge"
@@ -77,9 +80,31 @@ export const ApprovalQueue: React.FC = () => {
               {pendingCount} PENDING
             </span>
           </div>
-          <span className="mono cb-faint" style={{ fontSize: 11 }}>
-            Server-enforced • Zero browser token generation
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="cb-well inline-flex gap-1 rounded-full p-0.5">
+              <button
+                type="button"
+                aria-pressed={filterMode === "all"}
+                onClick={() => setFilterMode("all")}
+                className={`btn-toggle ${filterMode === "all" ? "btn-toggle--active" : ""}`}
+                style={{ fontSize: 11, padding: "3px 10px" }}
+              >
+                All ({approvals.length})
+              </button>
+              <button
+                type="button"
+                aria-pressed={filterMode === "pending"}
+                onClick={() => setFilterMode("pending")}
+                className={`btn-toggle ${filterMode === "pending" ? "btn-toggle--active" : ""}`}
+                style={{ fontSize: 11, padding: "3px 10px" }}
+              >
+                Pending ({pendingCount})
+              </button>
+            </div>
+            <span className="mono cb-faint hidden sm:inline" style={{ fontSize: 11 }}>
+              Server-enforced &bull; Zero browser token generation
+            </span>
+          </div>
         </div>
 
         {actionError && (
@@ -107,15 +132,19 @@ export const ApprovalQueue: React.FC = () => {
           </div>
         )}
 
-        <div className="flex flex-col gap-3 p-3.5">
-          {approvals.length === 0 ? (
+        <div className="cb-scroll flex max-h-[600px] flex-1 flex-col gap-3 overflow-y-auto p-3.5">
+          {visibleApprovals.length === 0 ? (
             <EmptyState
               icon="check"
               headline="No pending approvals"
-              sub="All remediation requests have been reviewed. The system is clear."
+              sub={
+                filterMode === "pending" && approvals.length > 0
+                  ? "No pending approvals right now. Switch to All to review past decisions."
+                  : "All remediation requests have been reviewed. The system is clear."
+              }
             />
           ) : (
-            approvals.map((apr) => {
+            visibleApprovals.map((apr) => {
               const isPending = apr.status === "pending";
               const isBusy = submittingId === apr.approval_id;
               const statusColor =
@@ -145,8 +174,13 @@ export const ApprovalQueue: React.FC = () => {
                   }}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="mono text-[12.5px] font-bold text-[var(--cb-text)]">
-                      {apr.approval_id} &bull; {apr.incident_id} &bull; {apr.proposal_id}
+                    <div className="min-w-0">
+                      <div className="mono truncate text-[12.5px] font-bold text-[var(--cb-text)]">
+                        {apr.action} &rarr; {apr.target}
+                      </div>
+                      <div className="mono cb-muted truncate text-[10.5px]">
+                        {apr.approval_id} &bull; {apr.incident_id} &bull; {apr.proposal_id}
+                      </div>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       <span
