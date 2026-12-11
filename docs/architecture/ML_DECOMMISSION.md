@@ -6,7 +6,7 @@
 ---
 
 ## 1. Decommission Summary
-The experimental ML data/evaluation package (`ml/`, `data/ml/`, `tests/ml_tests/`) has been removed from production discovery paths and archived under [research/ml_archive/](file:///c:/PROJECTS/Incident%20Response/research/ml_archive/README.md).
+The experimental ML data/evaluation package (`ml/`, `data/ml/`, `tests/ml_tests/`) and obsolete trained model artifacts (`models/anomaly_model.pkl`, `models/classifier_vectorizer.pkl`, `models/root_cause_classifier.pkl`, `models/incident_analysis_report.json`) have been removed from the active repository, with historical research datasets and manifests archived under [research/ml_archive/](../../research/ml_archive/README.md).
 
 AEGIS production runs exclusively as an **Agent-First, Evidence-Driven** platform backed by deterministic detection, bounded parallel evidence collection, TrueForge/Gemini agent reasoning, human approval gates, and fail-closed MCP execution controls.
 
@@ -21,7 +21,7 @@ AEGIS production runs exclusively as an **Agent-First, Evidence-Driven** platfor
 ---
 
 ## 3. Removed from Production vs. Preserved in Archive
-- **Removed from top-level package discovery:** `ml/`, `data/ml/`, and `tests/ml_tests/` (`import ml` now raises `ModuleNotFoundError`).
+- **Removed from active repository:** `ml/`, `data/ml/`, `tests/ml_tests/`, and `models/` (`anomaly_model.pkl`, `classifier_vectorizer.pkl`, `root_cause_classifier.pkl`, `incident_analysis_report.json`) — `import ml` now raises `ModuleNotFoundError`.
 - **Preserved byte-for-byte in `research/ml_archive/` (with identical SHA-256 hashes):**
   - Curated & synthetic JSONL datasets (`curated_incidents.jsonl`, `synthetic_incidents.jsonl`)
   - Lineage, synthetic, and external registry manifests (`dataset_manifest.json`, `synthetic_manifest.json`, `registry_snapshot.json`)
