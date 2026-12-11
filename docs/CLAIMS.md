@@ -1,7 +1,7 @@
 # Project Claims Register & Verification Audit
 
 **Project:** AEGIS (Incident Response Agent + TrueForge)  
-**Purpose:** Technical and factual audit of claims made across project documentation (`README.md`, `docs/PROJECT_EXPLANATION.md`, `docs/DEMO.md`, `docs/RECORDING.md`, `docs/SUBMISSION_CHECKLIST.md`, and test scripts).  
+**Purpose:** Technical and factual audit of claims made across project documentation (`README.md`, `archive/development-notes/PROJECT_EXPLANATION.md`, `docs/DEMO.md`, `docs/RECORDING.md`, `archive/development-notes/SUBMISSION_CHECKLIST.md`, and test scripts).  
 **Standard:** Every claim is verified against code on disk, command output, or existing TrueForge session data. Non-factual, unverified, or ambiguous claims are replaced with factual wording.  
 **Date:** 2026-11-22  
 
@@ -10,7 +10,7 @@
 ## 1. Scorecard & Self-Evaluation Artifacts in Repository
 
 The following evaluation and benchmark files exist on disk (none have been deleted):
-- **[`docs/SUBMISSION_CHECKLIST.md`](docs/SUBMISSION_CHECKLIST.md)**: PRD compliance checklist mapping requirements to evidence and statuses (Met / Partial / Not met). Numeric self-scores have been removed.
+- **[`archive/development-notes/SUBMISSION_CHECKLIST.md`](../archive/development-notes/SUBMISSION_CHECKLIST.md)**: PRD compliance checklist mapping requirements to evidence and statuses (Met / Partial / Not met). Numeric self-scores have been removed.
 - **[`tests/stability_results.json`](tests/stability_results.json)**: Benchmark log of 4 automated approval gate test runs (`approve-1` through `approve-4`).
 - **[`scripts/dev/run_stability.py`](scripts/dev/run_stability.py)**: Test runner script used to generate stability benchmark data.
 
