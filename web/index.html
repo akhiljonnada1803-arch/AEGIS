@@ -598,5 +598,288 @@ parent.postMessage({type:"21st-preview-key",key:e.key,code:e.code,altKey:e.altKe
 },0)
 })
 })()</script><script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"1080d4faaf6b41c3a89f8597b3f51f92","spa":2}' crossorigin="anonymous"></script>
+<style>
+  #aegis-tf-notice-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(20, 32, 42, 0.48);
+    backdrop-filter: blur(4px);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  #aegis-tf-notice-overlay[hidden] {
+    display: none;
+  }
+  #aegis-tf-notice-card {
+    width: 100%;
+    max-width: 576px;
+    overflow: hidden;
+    border-radius: 20px;
+    border: 1px solid #d5e0d9;
+    background: #fcfdfc;
+    color: #14202a;
+    box-shadow: 0 25px 50px -12px rgba(20, 32, 42, 0.28);
+  }
+  #aegis-tf-notice-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 20px;
+    border-bottom: 1px solid #d5e0d9;
+    background: radial-gradient(110% 130% at 100% 0%, rgba(191, 224, 196, 0.22), transparent 55%), linear-gradient(135deg, #234a3a 0%, #173327 100%);
+  }
+  .aegis-tf-head-left {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .aegis-tf-icon-box {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.14);
+    color: #bfe0c4;
+  }
+  .aegis-tf-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #f3f7f8;
+  }
+  .aegis-tf-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 10px;
+    border-radius: 9999px;
+    border: 1px solid rgba(252, 211, 77, 0.45);
+    background: rgba(254, 243, 199, 0.16);
+    color: #fde68a;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+  }
+  .aegis-tf-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 9999px;
+    background: #fbbf24;
+  }
+  #aegis-tf-notice-close {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #cde3d3;
+    cursor: pointer;
+  }
+  #aegis-tf-notice-close:hover {
+    border-color: rgba(255, 255, 255, 0.22);
+    background: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+  }
+  .aegis-tf-body {
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .aegis-tf-heading {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.35;
+    color: #14202a;
+  }
+  .aegis-tf-desc {
+    margin: 6px 0 0;
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: #4b5d54;
+  }
+  .aegis-tf-sections {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    border-radius: 14px;
+    border: 1px solid #dde6e0;
+    background: #f4f8f5;
+    font-size: 12px;
+  }
+  .aegis-tf-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .aegis-tf-row-title {
+    margin: 0;
+    font-weight: 600;
+    color: #14202a;
+  }
+  .aegis-tf-row-text {
+    margin: 2px 0 0;
+    line-height: 1.5;
+    color: #4b5d54;
+  }
+  .aegis-tf-disclaimer {
+    margin: 0;
+    padding: 8px 12px;
+    border-radius: 10px;
+    border: 1px solid #d2e4d8;
+    background: #edf5ef;
+    color: #1f4435;
+    font-size: 11.5px;
+    line-height: 1.5;
+  }
+  .aegis-tf-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 20px;
+    border-top: 1px solid #dde6e0;
+    background: #f4f8f5;
+  }
+  .aegis-tf-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #1f4b38;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .aegis-tf-link:hover {
+    color: #143326;
+  }
+  #aegis-tf-notice-continue {
+    padding: 7px 14px;
+    border-radius: 10px;
+    border: 0;
+    background: #234a3a;
+    color: #f3f7f8;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  #aegis-tf-notice-continue:hover {
+    background: #173327;
+  }
+</style>
+
+<div
+  id="aegis-tf-notice-overlay"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="aegis-tf-notice-title"
+  hidden
+>
+  <div id="aegis-tf-notice-card">
+    <div id="aegis-tf-notice-header">
+      <div class="aegis-tf-head-left">
+        <span class="aegis-tf-icon-box" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>
+        </span>
+        <span id="aegis-tf-notice-title" class="aegis-tf-title">TrueForge Integration</span>
+        <span class="aegis-tf-badge">
+          <span class="aegis-tf-dot" aria-hidden="true"></span>
+          NOT CONNECTED
+        </span>
+      </div>
+      <button type="button" id="aegis-tf-notice-close" aria-label="Close TrueForge integration notice">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+
+    <div class="aegis-tf-body">
+      <div>
+        <h2 class="aegis-tf-heading">TrueForge is not currently connected to this hosted demo.</h2>
+        <p class="aegis-tf-desc">
+          AEGIS currently runs on its Python reference execution pipeline, which supports incident investigation, evidence analysis, human approval, simulated remediation and recovery verification.
+        </p>
+      </div>
+
+      <div class="aegis-tf-sections">
+        <div class="aegis-tf-row">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#059669" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none;margin-top:2px" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
+          <div>
+            <p class="aegis-tf-row-title">Integration implementation</p>
+            <p class="aegis-tf-row-text">TrueForge runtime configuration, agent setup and MCP server integration have been implemented.</p>
+          </div>
+        </div>
+        <div class="aegis-tf-row">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#059669" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none;margin-top:2px" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
+          <div>
+            <p class="aegis-tf-row-title">Automated testing</p>
+            <p class="aegis-tf-row-text">99 Python deployment, integration and security tests passed, alongside 26 frontend tests.</p>
+          </div>
+        </div>
+        <div class="aegis-tf-row">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#234a3a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none;margin-top:2px" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+          <div>
+            <p class="aegis-tf-row-title">Connection requirements</p>
+            <p class="aegis-tf-row-text">A configured TrueForge runtime, supported LLM provider, MCP endpoints and valid credentials are required to activate the integration.</p>
+          </div>
+        </div>
+      </div>
+
+      <p class="aegis-tf-disclaimer">
+        Automated tests validate implementation and security behavior; live TrueForge connectivity on this hosted deployment has not yet been verified.
+      </p>
+    </div>
+
+    <div class="aegis-tf-footer">
+      <a
+        href="https://github.com/akhiljonnada1803-arch/AEGIS"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="aegis-tf-link"
+      >
+        View TrueForge implementation on GitHub
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+      </a>
+      <button type="button" id="aegis-tf-notice-continue">Continue to Demo</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const DISMISS_KEY = "aegis_hosted_demo_notice_dismissed";
+  const overlay = document.getElementById("aegis-tf-notice-overlay");
+  if (!overlay) return;
+  let dismissed = false;
+  try {
+    dismissed = window.sessionStorage.getItem(DISMISS_KEY) === "1";
+  } catch (_) {}
+  if (!dismissed) {
+    overlay.removeAttribute("hidden");
+  }
+  const dismiss = () => {
+    overlay.setAttribute("hidden", "");
+    try {
+      window.sessionStorage.setItem(DISMISS_KEY, "1");
+    } catch (_) {}
+  };
+  document.getElementById("aegis-tf-notice-close")?.addEventListener("click", dismiss);
+  document.getElementById("aegis-tf-notice-continue")?.addEventListener("click", dismiss);
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !overlay.hasAttribute("hidden")) dismiss();
+  });
+})();
+</script>
 </body>
 </html>
