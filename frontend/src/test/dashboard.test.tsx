@@ -1,9 +1,10 @@
 import React from 'react';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { ApprovalQueue } from '../components/ApprovalQueue';
 import { Topology3D } from '../components/Topology3D';
+import { HostedModeNotice } from '../components/HostedModeNotice';
 import { useAegisStore } from '../store/useAegisStore';
 
 describe('AEGIS Dashboard v2', () => {
@@ -429,5 +430,64 @@ describe('AEGIS Dashboard v2', () => {
     });
     rerender(<App />);
     expect(screen.getAllByText(/BACKEND UNREACHABLE — NO DATA AVAILABLE/i).length).toBeGreaterThan(0);
+  });
+
+  it('shows HostedModeNotice only when orchestrator_mode is not trueforge and persists session dismissal', () => {
+    window.sessionStorage.clear();
+    useAegisStore.setState({
+      health: {
+        gateway: 'live',
+        execution_mode: 'simulated',
+        orchestrator_mode: 'trueforge',
+        dependencies: {},
+        timestamp: new Date().toISOString(),
+      },
+    });
+    const { rerender } = render(<HostedModeNotice />);
+    expect(screen.queryByRole('dialog', { name: /trueforge integration/i })).not.toBeInTheDocument();
+
+    act(() => {
+      useAegisStore.setState({
+        health: {
+          gateway: 'live',
+          execution_mode: 'simulated',
+          orchestrator_mode: 'stdio',
+          dependencies: {},
+          timestamp: new Date().toISOString(),
+        },
+      });
+    });
+    rerender(<HostedModeNotice />);
+
+    const dialog = screen.getByRole('dialog', { name: /trueforge integration/i });
+    expect(dialog).toBeInTheDocument();
+    expect(screen.getByText('NOT CONNECTED')).toBeInTheDocument();
+    expect(
+      screen.getByText('TrueForge is not currently connected to this hosted demo.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/AEGIS currently runs on its Python reference execution pipeline/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/TrueForge runtime configuration, agent setup and MCP server integration have been implemented\./i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/99 Python deployment, integration and security tests passed, alongside 26 frontend tests\./i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/A configured TrueForge runtime, supported LLM provider, MCP endpoints and valid credentials are required to activate the integration\./i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Automated tests validate implementation and security behavior; live TrueForge connectivity on this hosted deployment has not yet been verified\./i),
+    ).toBeInTheDocument();
+
+    const link = screen.getByRole('link', { name: /view trueforge implementation on github/i });
+    expect(link).toHaveAttribute('href', 'https://github.com/akhiljonnada1803-arch/AEGIS');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+
+    fireEvent.click(screen.getByRole('button', { name: /close trueforge integration notice/i }));
+    expect(screen.queryByRole('dialog', { name: /trueforge integration/i })).not.toBeInTheDocument();
+    expect(window.sessionStorage.getItem('aegis_hosted_demo_notice_dismissed')).toBe('1');
   });
 });

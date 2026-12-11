@@ -6,6 +6,7 @@ import { ApprovalQueue } from "./components/ApprovalQueue";
 import { EventStream } from "./components/EventStream";
 import { HealthScreen } from "./components/HealthScreen";
 import { HistoryScreen } from "./components/HistoryScreen";
+import { HostedModeNotice } from "./components/HostedModeNotice";
 import { IncidentPanel } from "./components/IncidentPanel";
 import { InvestigationPanel } from "./components/InvestigationPanel";
 import { KpiStrip } from "./components/KpiStrip";
@@ -446,6 +447,7 @@ export default function App() {
             </div>
 
             <div className="flex flex-col gap-4">
+              <HostedModeNotice />
               <KpiStrip />
               {renderMainContent()}
             </div>
