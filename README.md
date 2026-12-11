@@ -63,6 +63,12 @@ flowchart TD
     PY --> S3
 ```
 
+### Execution Paths: TrueForge Agent vs. Python Reference Pipeline
+
+- **TrueForge Agent Workflow (`AEGIS_EXECUTION_MODE=trueforge`):** Runs autonomous LLM-driven investigation turns (`google-gemini/gemini-3-1-flash-lite`) over Bearer-authenticated HTTP/SSE MCP servers (`8791`, `8792`, `8793`), calling `validate_proposal` and pausing at TrueForge's native `apply_fix` tool approval gate. Only the capabilities exercised in those tool turns (`Tool Approval Gate` and `MCP Tools`) are demonstrated through TrueForge; TrueForge native agent memory is disabled and native local sandboxing is unavailable on Windows (`win32`).
+- **Python Reference Pipeline (`AEGIS_EXECUTION_MODE=stdio` / `main.py`):** Provides the deterministic investigation and remediation workflow using `ThreadPoolExecutor` analysts, `EvidenceFusion` hypothesis scoring, local subprocess guardrails (`onset_check.py`, `pattern_check.py`), `MemoryStore`, and local `stdio` MCP subprocesses.
+- **Implemented vs. Simulated vs. Verified:** Operator auth/CSRF, HMAC single-use approval tokens, execution-time preconditions, AES-256-GCM envelope encryption, SHA-256 audit chaining, and SQLite WAL persistence are implemented in the codebase. The current automated test suites pass (`393` backend tests and `25` frontend tests). All incident telemetry, logs, metrics, deployment histories, and remediation outcomes remain **simulated**.
+
 ---
 
 ## 5. Technology Stack
@@ -70,7 +76,7 @@ flowchart TD
 - **Backend & Gateway:** Python 3.10+, FastAPI, Uvicorn, Pydantic, Starlette, `sse-starlette`, SQLite (WAL mode)
 - **Agent & Tooling Protocol:** Model Context Protocol (`mcp`), TrueForge (`@truefoundry/trueforge`, `google-gemini/gemini-3-1-flash-lite`)
 - **Security & Cryptography:** `cryptography` (AES-256-GCM envelope encryption), HMAC-SHA256 approval tokens, PBKDF2-HMAC-SHA256 operator credentials
-- **Frontend:** React 18, TypeScript, Vite 5, Tailwind CSS, Zustand, React Three Fiber / Three.js
+- **Frontend:** React 18.3 (`^18.3.1`), TypeScript, Vite 5, Tailwind CSS, Zustand, React Three Fiber / Three.js
 - **Optional Acceleration:** Rust ledger/index module (`rust_engine/`)
 
 ---
@@ -197,8 +203,10 @@ Follow [`docs/DEMO.md`](docs/DEMO.md) for the full stage walkthrough and failure
 ## 13. Team Contributions
 
 **Team Crusaders** — Code Relay 5.0 (IIT Bhubaneswar):
-- **Architecture, Backend Orchestration, MCP Security, Gateway & Verification:** Team Crusaders
-- **Command Center UI/UX & Topology Visualization:** Team Crusaders
+- **Akhil Jonnada:** Team Lead, Backend & AI Agent Architecture
+- **Rohit:** Data Engineering & Frontend
+- **Hassini:** AI/ML
+- **Joshna:** Research & Development
 
 ---
 
