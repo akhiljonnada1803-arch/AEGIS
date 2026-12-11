@@ -3353,6 +3353,7 @@ def create_app(controller: Optional[GatewayController] = None) -> FastAPI:
             env_mode="production",
             tls_cert_path=os.environ.get("AEGIS_TLS_CERT_PATH"),
             tls_key_path=os.environ.get("AEGIS_TLS_KEY_PATH"),
+            allow_internal_loopback=False,
         )
     ctrl = controller or GatewayController()
     app = FastAPI(title="AEGIS Operations Command Center Gateway", version="2.1.0")

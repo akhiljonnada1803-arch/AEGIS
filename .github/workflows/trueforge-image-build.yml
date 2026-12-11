@@ -1,0 +1,86 @@
+name: TrueForge Image Build
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "Dockerfile.trueforge"
+      - ".dockerignore"
+      - "start_railway_trueforge.sh"
+      - "railway.trueforge.toml"
+      - "requirements.txt"
+      - "scripts/deploy/bootstrap_trueforge.py"
+      - "config/trueforge/**"
+      - "gateway/**"
+      - "security/**"
+      - "frontend/**"
+      - "evidence_mcp_server.py"
+      - "apply_fix_server.py"
+      - "incident_intel_server.py"
+      - ".github/workflows/trueforge-image-build.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "Dockerfile.trueforge"
+      - ".dockerignore"
+      - "start_railway_trueforge.sh"
+      - "railway.trueforge.toml"
+      - "requirements.txt"
+      - "scripts/deploy/bootstrap_trueforge.py"
+      - "config/trueforge/**"
+      - "gateway/**"
+      - "security/**"
+      - "frontend/**"
+      - "evidence_mcp_server.py"
+      - "apply_fix_server.py"
+      - "incident_intel_server.py"
+      - ".github/workflows/trueforge-image-build.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trueforge-image-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-trueforge-image:
+    name: Build TrueForge Image (Validation Only)
+    runs-on: ubuntu-latest
+    env:
+      BUILDX_NO_DEFAULT_ATTESTATIONS: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Build aegis-trueforge:ci (no push)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: Dockerfile.trueforge
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: aegis-trueforge:ci
+          cache-from: type=gha
+          cache-to: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'type=gha,mode=min' || '' }}
+
+      - name: Verify image contents and runtime binaries
+        run: |
+          docker image inspect aegis-trueforge:ci --format 'Size={{.Size}} Arch={{.Architecture}} OS={{.Os}}'
+          docker run --rm --entrypoint /bin/bash aegis-trueforge:ci -c '
+            set -euo pipefail
+            test ! -e /app/.env
+            test ! -e /app/.git
+            test -x /app/start_railway_trueforge.sh
+            test -d /app/data/incidents
+            test -f /app/frontend/dist/index.html
+            node --version
+            python --version
+            command -v trueforge
+          '

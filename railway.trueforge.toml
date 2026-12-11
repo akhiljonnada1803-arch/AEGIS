@@ -1,0 +1,8 @@
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile.trueforge"
+
+[deploy]
+healthcheckPath = "/api/health/live"
+healthcheckTimeout = 90
+restartPolicyType = "ON_FAILURE"

@@ -63,7 +63,7 @@ payload = {
         ],
         "config": {
             "iteration_limit": 512,
-            "sandbox": {"enabled": True, "file_downloads": True},
+            "sandbox": {"enabled": False, "file_downloads": False},
             "dynamic_sub_agents": {"enabled": True},
             "context_management": {
                 "compaction": {"enabled": True},

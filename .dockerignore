@@ -1,0 +1,54 @@
+# Version control and CI
+.git
+.git/
+.github/
+
+# Environment and secret files (preserve .env.example)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.secret
+*credentials*.json
+
+# Databases, ledgers, locks, and local runtime state
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.jsonl
+*.lock
+logs/
+/*.log
+
+# Exclude runtime data/ state & backups while preserving synthetic incident scenarios
+data/*
+!data/incidents
+
+# Python caches and virtual environments
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+
+# Node / frontend build artifacts (Dockerfile rebuilds frontend/dist independently)
+node_modules/
+frontend/node_modules/
+frontend/dist/
+
+# Temporary files
+*.tmp
+*.bak
+.tmp*
