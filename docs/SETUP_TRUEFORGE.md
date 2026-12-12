@@ -1,175 +1,229 @@
-# TrueForge Agent Platform Setup & Reproducibility Guide
+# TrueForge v0.188.0 Setup & Operations Guide
 
-This guide details the exact steps and commands required to set up the **TrueForge Agent Platform** (`@truefoundry/trueforge@0.188.0`) and reproduce the AEGIS live agent environment on local loopback.
+This guide covers installing, configuring, running, and verifying the **standalone local TrueForge integration** for **AEGIS**.
 
 > **Deployment Boundary:**
-> - **Hosted AEGIS Prototype (Railway):** Runs the deterministic **Python reference pipeline** using synthetic incident data and simulated remediation (`Dockerfile`, `start_railway.sh`, `railway.toml`).
-> - **Standalone TrueForge Integration (This Guide):** Local development/demo runtime (`v0.188.0`) with separate Bearer-authenticated MCP servers (`:8791–:8793`) and independent configuration. It is **not** currently deployed to Railway and is **not** part of the hosted prototype execution path.
+> - **Hosted AEGIS Prototype (Railway):** Runs the deterministic **Python reference pipeline** (`Dockerfile`, `start_railway.sh`, `railway.toml`) using synthetic data and simulated remediation. TrueForge is **not** deployed on Railway.
+> - **Standalone Local TrueForge (This Guide):** Runs `@truefoundry/trueforge@0.188.0` locally on `http://localhost:8790` against three loopback Bearer-authenticated SSE MCP servers (`127.0.0.1:8791–8793`). All incident telemetry and remediation remain **simulated**.
 
 ---
 
-## 1. Prerequisites & Dependencies
+## 1. Prerequisites
 
-1. **Node.js**: $\ge 22.14$ and `npm` installed.
-2. **Python**: $\ge 3.10$ with dependencies installed (`pip install -r requirements.txt`).
-3. **Repository Dependencies**:
-   Install the TrueForge TypeScript SDK and test runner dependencies:
-   ```bash
-   npm install
-   ```
-   *(Verified: installs `@truefoundry/trueforge-sdk` and enables `npx tsx` execution).*
-
----
-
-## 2. Gemini API Key Configuration
-
-The verified TrueForge cloud orchestrator model is `google-gemini/gemini-3-6-flash` (see `config/trueforge/agent_manifest.json`).
-
-### Option A: Via TrueForge UI (Recommended)
-1. Open the TrueForge UI in your browser: `http://127.0.0.1:8790`.
-2. Navigate to **Settings** $\rightarrow$ **Model Providers** $\rightarrow$ **Google Gemini**.
-3. Enter your Gemini API key from Google AI Studio and save.
-
-### Option B: Via Environment Variable
-Set the environment variable in your terminal session before launching TrueForge:
-- **PowerShell**:
+- **Node.js:** $\ge 22.14$ and `npm`
+- **Python:** $\ge 3.10$ (verified on Python 3.14)
+- **Repository dependencies:**
   ```powershell
-  $env:GEMINI_API_KEY = "your-gemini-api-key"
+  python -m pip install -r requirements.txt
+  npm install
   ```
-- **Bash / Linux**:
-  ```bash
-  export GEMINI_API_KEY="your-gemini-api-key"
+- **Frontend build (when serving UI from Gateway):**
+  ```powershell
+  Set-Location frontend
+  npm ci
+  npm run build
+  Set-Location ..
   ```
-*(Note: Loading provider keys directly via environment variable without first configuring in the UI is marked as **not verified**; entering the key via the TrueForge UI is the verified method).*
 
----
+## 2. TrueForge v0.188.0 Installation
 
-## 3. Starting TrueForge with Loopback Outbound Access
+AEGIS targets **`@truefoundry/trueforge@0.188.0`** (pinned in `start_all.ps1`). You can launch it via `npx`:
 
-By default, TrueForge restricts outbound tool connections to prevent SSRF against loopback addresses. To permit connections to local MCP servers on ports 8791, 8792, and 8793, TrueForge must be started with `OUTBOUND_URL_ALLOWED_HOSTS`:
-
-### PowerShell:
 ```powershell
-$env:OUTBOUND_URL_ALLOWED_HOSTS = '["127.0.0.1","localhost"]'
-npx @truefoundry/trueforge
+npx.cmd --yes @truefoundry/trueforge@0.188.0
 ```
 
-### Bash / Linux:
-```bash
-export OUTBOUND_URL_ALLOWED_HOSTS='["127.0.0.1","localhost"]'
-npx @truefoundry/trueforge
+*(Note: When running offline from an existing npx cache, invoke `node <npx-cache>\node_modules\@truefoundry\trueforge\dist\cli.js` directly.)*
+
+## 3. Gemini Model Provider Configuration
+
+The verified model in `config/trueforge/agent_manifest.json` is **`google-gemini/gemini-3-6-flash`**.
+
+- **Why not Groq `alibaba/gpt-oss-120b` or `qwen3-8-27b`?** During Phase 1–3 compatibility probes on `v0.188.0`, `gpt-oss-120b` wrapped `list_tools` inside `call_tool` and `qwen3-8-27b` hallucinated `call_search_tool`. `google-gemini/gemini-3-6-flash` invoked native `list_tools` cleanly.
+
+## 4. Secure API Key Configuration
+
+1. Open `http://localhost:8790` in your browser.
+2. Go to **Settings → Model Providers → Google Gemini**.
+3. Paste your API key and save (TrueForge stores provider credentials in its local SQLite DB — **never** commit keys to Git or `.env.example`).
+
+## 5. Environment Variable Reference
+
+Copy `.env.example` to `.env` and populate genuine local values:
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `EVIDENCE_MCP_TOKEN` | Yes | Bearer token for `incident-evidence` (`:8791`) |
+| `ACTIONS_MCP_TOKEN` | Yes | Bearer token for `incident-actions` (`:8792`) |
+| `INTEL_MCP_TOKEN` | Yes | Bearer token for `incident-intel` (`:8793`) |
+| `APPROVAL_SIGNING_SECRET` | Yes | Dedicated HMAC-SHA256 secret for approval tokens (never passed to TrueForge) |
+| `AEGIS_OPERATOR_USERNAME` | Yes | Gateway operator username (isolated from MCP/TrueForge) |
+| `AEGIS_OPERATOR_PASSWORD` | Yes | Gateway operator password (14+ chars, isolated from MCP/TrueForge) |
+| `AEGIS_AUTH_DB_PATH` | Optional | Operator auth SQLite path (default: `data/auth/operator_auth.sqlite3`) |
+| `GATEWAY_DB_PATH` | Optional | Gateway SQLite path (default: `data/gateway_state.db`) |
+| `APPROVAL_STORE_PATH` | Optional | Single-use consumed approvals SQLite DB (default: `consumed_approvals.db`) |
+| `AEGIS_ENCRYPT_AT_REST` | Optional | `1` to enable AES-256-GCM JSONL ledger encryption |
+| `AEGIS_DATA_ENCRYPTION_KEY` | If encrypted / prod | 32-byte base64 key (must differ from `APPROVAL_SIGNING_SECRET`) |
+| `AEGIS_EXECUTION_MODE` | Optional | `stdio` (default Python reference pipeline) or `trueforge` |
+| `TRUEFORGE_URL` | Optional | TrueForge base URL (default: `http://localhost:8790`) |
+| `AEGIS_PUBLIC_URL` | Production | Canonical HTTPS public origin |
+| `AEGIS_ENV` | Optional | `development` or `production` |
+| `ENFORCE_VALIDATION` | Default `1` | Require matching `validate_proposal` record before `apply_fix` |
+| `ENFORCE_APPROVAL` | Default `1` | Require valid single-use HMAC approval token before `apply_fix` |
+| `OUTBOUND_URL_ALLOWED_HOSTS` | TrueForge | Set `'["127.0.0.1","localhost"]'` so TrueForge can reach loopback MCP servers |
+
+## 6. MCP Server Configuration
+
+Reference template: `config/trueforge/mcp_servers.example.json`.
+
+> **Important:** `start_all.ps1` strips `EVIDENCE_MCP_TOKEN`, `ACTIONS_MCP_TOKEN`, `INTEL_MCP_TOKEN`, and `APPROVAL_SIGNING_SECRET` from TrueForge's process environment. Configure the real Bearer tokens directly in TrueForge (**Settings → MCP Servers**) as `auth: { "type": "header", "headers": { "Authorization": "Bearer <token>" } }`.
+
+## 7. Evidence MCP (`incident-evidence`, `:8791`)
+
+- File: `evidence_mcp_server.py`
+- URL: `http://127.0.0.1:8791/sse`
+- Manifest: `preload: true`, `require_approval_for_tools: ["@write", "@destructive"]`
+- Tools: `search_logs`, `query_metrics`, `get_deploy_history`
+
+## 8. Actions MCP (`incident-actions`, `:8792`)
+
+- File: `apply_fix_server.py`
+- URL: `http://127.0.0.1:8792/sse`
+- Manifest: `preload: true`, `require_approval_for_tools: ["apply_fix"]`
+- Tools: `apply_fix` (simulated only; requires Bearer token + valid `validate_proposal` + single-use HMAC token + execution-time preconditions)
+
+## 9. Incident Intelligence MCP (`incident-intel`, `:8793`)
+
+- File: `incident_intel_server.py`
+- URL: `http://127.0.0.1:8793/sse`
+- Manifest: **`preload: false`, `preload_tools: []`** *(enables TrueForge Deferred Tools)*
+- Tools: `recall_similar_incidents`, `rank_root_causes`, `validate_proposal`, `get_runbook`, `verify_fix`, `record_incident_resolution`
+
+## 10. Specialist Sub-Agent Configuration
+
+AEGIS does **not** register separate static TrueForge agent rows for specialists. Only **`incident-orchestrator`** exists in TrueForge's `agent` table; it spawns dynamic child threads at runtime:
+- **`log-analyst`** → `search_logs`
+- **`metrics-analyst`** → `query_metrics`
+- **`deploy-analyst`** → `get_deploy_history`
+
+## 11. Dynamic Sub-Agent Orchestration
+
+Enabled via `manifest.config.dynamic_sub_agents: { "enabled": true }`. Under Gemini free-tier `5 RPM`, instruct the orchestrator to spawn **one dynamic sub-agent at a time** (waiting for `thread.done` before spawning the next) to avoid parallel `HTTP 429` bursts.
+
+```mermaid
+sequenceDiagram
+    participant O as incident-orchestrator
+    participant L as log-analyst
+    participant M as metrics-analyst
+    participant D as deploy-analyst
+    participant E as incident-evidence (:8791)
+    O->>L: create_sub_agent
+    L->>E: search_logs(IR-003)
+    L-->>O: thread.done (23 NPEs)
+    O->>M: create_sub_agent
+    M->>E: query_metrics(IR-003)
+    M-->>O: thread.done (5xx peak 15.8%)
+    O->>D: create_sub_agent
+    D->>E: get_deploy_history(IR-003)
+    D-->>O: thread.done (DEPLOY-087)
 ```
 
-TrueForge will start and listen on `http://127.0.0.1:8790`. Verify health with:
-- **PowerShell**:
-  ```powershell
-  Invoke-RestMethod -Uri "http://127.0.0.1:8790/api/v1/agents" -Method Get
-  ```
-- **Bash / Linux**:
-  ```bash
-  curl http://127.0.0.1:8790/api/v1/agents
-  ```
-*(Verified: returns HTTP 200 with list of agents).*
+## 12. Deferred Tool Discovery
 
----
+Because `incident-intel` sets `preload: false` and `preload_tools: []`, TrueForge omits its 6 schemas from initial `tool_definitions` (measured constant at **`1,121` tokens** on `v0.188.0`, down from `1,398`). The agent discovers and invokes tools lazily via TrueForge's `deferred-tools` system tools:
 
-## 4. Starting Local MCP Servers
+1. `list_tools({ "mcp_server": "incident-intel" })` — returns tool names only.
+2. `get_tool_info({ "mcp_server": "incident-intel", "tool_name": "<name>" })` — returns `description`, `inputSchema`, and `outputSchema`.
+3. `call_tool({ "mcp_server": "incident-intel", "tool_name": "<name>", "input": { ... } })` — executes the remote MCP tool.
 
-Before registering tools with TrueForge, ensure the three MCP servers are running and healthy on their respective ports:
-- **incident-evidence** on port 8791 (SSE, telemetry tools)
-- **incident-actions** on port 8792 (SSE, Bearer token auth required, `ENFORCE_VALIDATION=1`)
-- **incident-intel** on port 8793 (SSE, Bearer token auth required, `ENFORCE_VALIDATION=1`)
+## 13. Human Approval Workflow
 
-### Server-Side Enforcement (`ENFORCE_VALIDATION` & `ENFORCE_APPROVAL`)
-- Both `ENFORCE_VALIDATION` and `ENFORCE_APPROVAL` are **enabled by default (fail-closed)** in `apply_fix_server.py`.
-- `validate_proposal` on `incident-intel` records successful validations (with SHA-256 hash of `incident_id|proposal_id|action|target|change_id`, UTC timestamp, and status) to `validations.jsonl` (configurable via `VALIDATIONS_PATH`, gitignored).
-- If `apply_fix` is invoked without a matching validation within 600s or without a valid, unexpired, unconsumed HMAC `approval_token`, it refuses execution cleanly (`status: "rejected"`).
-- Disabling enforcement is strictly restricted to non-production environments by setting both `ALLOW_UNENFORCED_DEV=1` and `ENFORCE_VALIDATION=0` / `ENFORCE_APPROVAL=0`; in production (`PRODUCTION_MODE=1` or `AEGIS_ENV=production`), opt-out attempts fail closed.
+1. After `validate_proposal` returns `status: "passed"`, `incident-orchestrator` calls `apply_fix`.
+2. TrueForge intercepts it and emits `tool.approval_required`, pausing the turn (`status: "paused"`).
+3. An explicit human operator decision is required:
+   - **Approve:** Gateway mints a single-use HMAC-SHA256 token, executes `apply_fix` via Actions MCP (`:8792`), then closes TrueForge's paused turn with `user.tool_approval` `status: "deny"` (`reason: "Executed via Gateway-authorized Actions MCP operation_id=<id>"`) so TrueForge cannot replay `apply_fix` directly.
+   - **Reject:** Sends `user.tool_approval` `status: "deny"` — execution is blocked and `applied_fixes.jsonl` remains unchanged.
 
-Start all three servers via PowerShell (which automatically configures `ENFORCE_VALIDATION=1`):
+## 14. HMAC Approval Token Requirements (`state.py`)
+
+- Signed with dedicated `APPROVAL_SIGNING_SECRET` (`hmac.compare_digest` verification).
+- Bound to `(approval_id, incident_id, proposal_id, action, target_service, change_id, decision, approver, issued_at, expires_at, action_payload_hash)`.
+- Strict mode (`PRODUCTION_MODE=1` or `ENFORCE_VALIDATION=1`) requires non-empty matching `action_payload_hash`.
+- Rejects expired tokens and future `issued_at > now + 30.0` (`APPROVAL_CLOCK_SKEW_SECONDS`).
+- Atomically consumed once in `SQLiteApprovalStore` (`storage/approval_store.py`, SQLite WAL `BEGIN IMMEDIATE`).
+
+## 15. Starting All Services
+
 ```powershell
-powershell -ExecutionPolicy Bypass -File start_mcp_servers.ps1
-```
-Or start each server individually:
-```bash
-# Terminal 1: Evidence (SSE port 8791)
-python evidence_mcp_server.py sse 8791
+# Starts MCP servers (8791-8793) + pinned TrueForge v0.188.0 (8790)
+powershell -ExecutionPolicy Bypass -File start_all.ps1
 
-# Terminal 2: Actions (SSE port 8792, requires ACTIONS_MCP_TOKEN in .env and ENFORCE_VALIDATION=1)
-export ENFORCE_VALIDATION=1
-export VALIDATIONS_PATH=validations.jsonl
-python apply_fix_server.py sse 8792
-
-# Terminal 3: Intel (SSE port 8793, requires INTEL_MCP_TOKEN in .env and ENFORCE_VALIDATION=1)
-export ENFORCE_VALIDATION=1
-export VALIDATIONS_PATH=validations.jsonl
-python incident_intel_server.py sse 8793
+# In a separate terminal, start the Gateway (8088)
+python -m uvicorn gateway.app:app --host 127.0.0.1 --port 8088
 ```
 
----
+## 16. Health Checks
 
-## 5. Registering MCP Servers in TrueForge
-
-Reference configuration: `config/trueforge/mcp_servers.example.json` (aligned to `@truefoundry/trueforge-sdk` `RemoteMcpServerManifest` + `McpServerHeaderAuth`: `auth: { "type": "header", "headers": { "Authorization": "Bearer <token>" } }`).
-
-> **Important Provisioning Note:** `start_all.ps1` intentionally strips `EVIDENCE_MCP_TOKEN`, `ACTIONS_MCP_TOKEN`, `INTEL_MCP_TOKEN`, and `APPROVAL_SIGNING_SECRET` from TrueForge's process environment before launching `@truefoundry/trueforge`. TrueForge stores MCP header secrets as literal configured values rather than performing environment-variable interpolation on `<*_MCP_TOKEN>` strings. Therefore, an administrator must supply the genuine token values from `.env` directly inside TrueForge Settings (never commit real tokens to files).
-
-In the TrueForge UI (**MCP Servers** tab $\rightarrow$ **Add Server**), or via API (`POST /api/v1/settings/mcp-servers` / `PUT /api/v1/settings/mcp-servers/{name}`):
-
-1. **`incident-evidence`**:
-   - **Type**: `remote`
-   - **URL**: `http://127.0.0.1:8791/sse`
-   - **Auth (`auth.type`)**: `header`
-   - **Headers (`auth.headers`)**: `Authorization: Bearer <your actual EVIDENCE_MCP_TOKEN from .env>`
-2. **`incident-actions`**:
-   - **Type**: `remote`
-   - **URL**: `http://127.0.0.1:8792/sse`
-   - **Auth (`auth.type`)**: `header`
-   - **Headers (`auth.headers`)**: `Authorization: Bearer <your actual ACTIONS_MCP_TOKEN from .env>`
-3. **`incident-intel`**:
-   - **Type**: `remote`
-   - **URL**: `http://127.0.0.1:8793/sse`
-   - **Auth (`auth.type`)**: `header`
-   - **Headers (`auth.headers`)**: `Authorization: Bearer <your actual INTEL_MCP_TOKEN from .env>`
-
-*(Status note: TrueForge header injection against live authenticated MCP SSE endpoints requires runtime UI/API secret provisioning and has not been re-verified live in Stage B2.1).*
-
----
-
-## 6. Creating or Updating the Incident Response Agent
-
-The agent manifest specification is exported in `config/trueforge/agent_manifest.json`.
-
-### Updating the Existing Agent
-To update an existing agent manifest in-place with instructions, model (`google-gemini/gemini-3-1-flash-lite`), tools, and mandatory tool approval (`require_approval_for_tools: ["apply_fix"]`), run the helper script:
-```bash
-python scripts/dev/update_agent_manifest.py
+```powershell
+foreach ($p in 8791,8792,8793) {
+  "{0}: {1}" -f $p, (Test-NetConnection -ComputerName 127.0.0.1 -Port $p -InformationLevel Quiet)
+}
+(Invoke-RestMethod -Uri "http://localhost:8790/api/v1/agents").data |
+  Select-Object id, name, @{n="model";e={$_.manifest.model.name}}
 ```
-*(Verified: `scripts/dev/update_agent_manifest.py` makes a `PUT` request to `http://127.0.0.1:8790/api/v1/agents/{agent_id}` and returns HTTP 200 with the active manifest).*
 
-### Creating a New Agent from Scratch
-To create a fresh agent using the manifest template:
-1. Copy `config/trueforge/agent_manifest.json`.
-2. Send a `POST` request to `http://127.0.0.1:8790/api/v1/agents`:
-- **PowerShell**:
-  ```powershell
-  Invoke-RestMethod -Uri "http://127.0.0.1:8790/api/v1/agents" -Method Post -ContentType "application/json" -InFile "config\trueforge\agent_manifest.json"
-  ```
-- **Bash / Linux**:
-  ```bash
-  curl -X POST http://127.0.0.1:8790/api/v1/agents \
-    -H "Content-Type: application/json" \
-    -d @config/trueforge/agent_manifest.json
-  ```
-*(Note: Creating a new agent purely via raw `curl POST` without previous UI project initialization is marked as **not verified**; updating an existing agent via `scripts/dev/update_agent_manifest.py` is fully verified).*
+Unauthenticated probes to `http://127.0.0.1:8791/sse`, `8792/sse`, and `8793/sse` must return **`HTTP 401 Unauthorized`**.
 
----
+## 17. Running a Complete Incident Investigation
 
-## 7. Verification
+1. Ensure the live `incident-orchestrator` manifest matches `config/trueforge/agent_manifest.json` (verify with `python scripts/dev/update_agent_manifest.py` if needed).
+2. Create a session via `POST http://localhost:8790/api/v1/sessions` with `{"agent": {"name": "incident-orchestrator"}}`.
+3. Start a turn via `POST /api/v1/sessions/{session_id}/turns` with `"stream": false` and synthetic alert `IR-003` (`bad_deploy`, `checkout-api`, `5xx_rate_pct=15.2`, threshold `2.0`).
+4. Poll `GET /api/v1/sessions/{session_id}/turns/{turn_id}` and `/events` until `status == "paused"`.
 
-Verify the entire setup by checking the automated TrueForge approval gate test harness:
-```bash
-npx tsx tests/approval/check_gate.ts approve --auto --scenario decoy_deploy
+## 18. Testing Approval and Simulated Remediation
+
+- **Before approval:** Confirm `applied_fixes.jsonl` line count has not changed.
+- **Approve path:** Verified via `TrueForgeAdapter.execute_approved_fix_via_mcp` in Phase 14 (`01m9n22mtw8pb5yntfcgztsz7x` → `operation_id: 23c9c6e9-4a11-486d-90b1-8bb2164baae5`, `applied_fixes.jsonl`: `161` → `162`).
+- **Reject path:** Send `POST /api/v1/sessions/{sid}/turns/{tid}/events` with `{"events": [{"type": "user.tool_approval", "thread_id": "main", "tool_call_id": "<id>", "approval": {"status": "deny", "reason": "<reason>"}}]}` (verified in Phase 4 `01m9mngxnc8z239vsgya7bn63j`, `applied_fixes.jsonl`: `161` → `161`).
+
+## 19. Recovery Verification
+
+After simulated execution, run a follow-up turn invoking `incident-intel:verify_fix` (`incident_id="IR-003"`, `operation_id="<op_id>"`) and `incident-evidence:query_metrics` (`post_fix=True`). Verified Phase 14 outcome (`01m9n3sf55syvw48ak0n4a81q1`): `5xx_rate_pct: 0.35` vs threshold `2`, `verdict: "recovered"`, `rolled_back_deploys: ["DEPLOY-087"]`, and `record_incident_resolution` `saved: true`.
+
+## 20. Shutdown Instructions
+
+```powershell
+powershell -ExecutionPolicy Bypass -File start_all.ps1 -Stop
 ```
-*(Verified: triggers turn on port 8790, detects `tool.approval_required` on `apply_fix`, approves, and verifies execution).*
 
+Verify ports `8790–8793` are no longer listening.
+
+## 21. Troubleshooting
+
+- **`127.0.0.1:8790` refuses connection:** Standalone TrueForge `v0.188.0` binds IPv6 `localhost` on Windows; use `http://localhost:8790`.
+- **Groq model wraps `list_tools` inside `call_tool`:** Switch to `google-gemini/gemini-3-6-flash` (see Section 3).
+- **`HTTP 429` during investigation:** Run dynamic sub-agents sequentially (1 at a time), wait for the sliding window to clear, and **never** auto-retry `apply_fix`.
+- **TrueForge blocked from calling loopback MCP:** Ensure `OUTBOUND_URL_ALLOWED_HOSTS='["127.0.0.1","localhost"]'` is set in TrueForge's environment.
+- **`TransportSecurityError` on `http://localhost:8790`:** `PRODUCTION_MODE=1` enforces HTTPS; use `PRODUCTION_MODE=0` / `AEGIS_ENV=development` for local loopback adapter clients.
+
+## 22. Windows-Specific Considerations
+
+- Native TrueForge local sandboxing is unavailable on Windows (`win32`); keep `sandbox: { "enabled": false, "file_downloads": false }` in both `config/trueforge/agent_manifest.json` and `scripts/dev/update_agent_manifest.py`.
+- Use PowerShell 5.1 syntax (`;` instead of `&&`) and `npx.cmd`.
+
+## 23. Security Precautions
+
+- Never commit `.env`, API keys, Bearer tokens, `APPROVAL_SIGNING_SECRET`, or `AEGIS_DATA_ENCRYPTION_KEY`.
+- Rotate any key accidentally pasted into chat or logs.
+- Keep MCP servers bound strictly to `127.0.0.1`.
+- Never disable `ENFORCE_VALIDATION`, `ENFORCE_APPROVAL`, or `require_approval_for_tools: ["apply_fix"]`.
+
+## 24. Known Limitations
+
+- **Simulated only:** All telemetry and remediation run against synthetic scenario state.
+- **Not deployed on Railway:** TrueForge is local-only; the hosted Railway app runs the Python reference pipeline.
+- **Native Memory disabled:** Requires an external Zep provider key (`memory.enabled: false`; Python `MemoryStore` is separate).
+- **Native Skills table empty:** `0` rows in TrueForge's `skill` table; `runbooks/SKILL_*.md` are served via `incident-intel:get_runbook`.
+- **Windows Sandbox disabled:** `sandbox.enabled: false`.
+- **Free-tier Gemini limits:** `5 RPM` and occasional upstream `Headers Timeout Error` can interrupt unpaced runs.
