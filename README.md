@@ -1,214 +1,259 @@
-# AEGIS — Autonomous Incident Response Agent
+# AEGIS — Human-in-the-Loop Incident Response Agent
 
-**Team:** Crusaders | **Track:** Code Relay 5.0 (IIT Bhubaneswar) — Agentic AI & Automation (Web2) | **Built on TrueForge**
+**Team:** CRUSADERS | **Track:** Code Relay 5.0 (IIT Bhubaneswar) — Agentic AI & Automation (Web2) | **Built with TrueForge & MCP**
 
-> [!NOTE]
-> **Simulation Disclosure:** All incident telemetry, logs, metrics, deployment histories, and remediation actions in AEGIS are **simulated** using synthetic scenario state (`data/incidents/`, `applied_fixes.jsonl`, `applied_fixes.state.json`). No real cloud or production infrastructure is modified.
-
----
-
-## 1. Project Overview
-
-AEGIS is an autonomous on-call incident response prototype that ingests simulated infrastructure alerts, collects telemetry across logs, metrics, and deployments in parallel, ranks root causes with deterministic temporal and pattern guardrails, recalls prior incident resolutions, and enforces mandatory human approval before executing simulated remediation and post-fix verification.
+> **Simulation Disclosure:** All incident telemetry, logs, metrics, deployment histories, and remediation actions in AEGIS are **simulated** using synthetic scenario state (`data/incidents/`, `applied_fixes.jsonl`, `applied_fixes.state.json`). No real cloud or production infrastructure is modified. Do not treat this prototype as production-ready infrastructure automation.
 
 ---
+
+## 1. Project Introduction
+
+**AEGIS** is an incident-response agent prototype that ingests simulated infrastructure alerts, delegates investigation across logs, metrics, and deployment history to specialist analysts, fuses evidence into ranked root causes using deterministic guardrails, validates remediation proposals, enforces a cryptographic human-approval pause, executes simulated remediation, and verifies post-fix recovery with an auditable trail.
 
 ## 2. Problem Statement
 
-On-call engineers face high alert volume and slow Mean Time to Resolution (MTTR) when correlating logs, metrics, and recent deployments across distributed services. Conversely, letting an autonomous LLM agent execute remediation commands without deterministic guardrails or cryptographic human authorization risks hallucinated root causes, infinite retry loops, and unsafe state changes. AEGIS bridges this gap by combining parallel AI/deterministic investigation with a fail-closed, server-enforced human approval boundary.
+On-call engineers face high alert volume and slow Mean Time to Resolution (MTTR) when correlating scattered logs, metrics, and deployment records under pressure. Conversely, letting an LLM execute remediation commands without deterministic checks or cryptographic human authorization risks hallucinated root causes, replay bugs, and unsafe state changes.
 
----
+## 3. AEGIS Solution
 
-## 3. Key Capabilities
+AEGIS pairs **LLM-driven orchestration** with **fail-closed deterministic security controls**:
+- **AI proposes and investigates; deterministic guardrails validate.**
+- **Humans authorize; server-side cryptography enforces.**
+- **Post-fix telemetry verifies; SQLite WAL and SHA-256 chaining audit.**
 
-- **Parallel Telemetry Collection:** Concurrent querying of logs, metrics, and deployment history via isolated MCP (`Model Context Protocol`) servers.
-- **Deterministic + LLM Root-Cause Fusion:** Hypothesis ranking backed by temporal onset checks (`sandbox/onset_check.py`), error-pattern matching (`sandbox/pattern_check.py`), and historical incident memory recall.
-- **Mandatory Human Approval Gate:** Remediation cannot execute until an authenticated operator explicitly approves or rejects the validated proposal.
-- **Operations Command Center:** Real-time React + TypeScript dashboard featuring a 3-column Overview with an interactive **2D Radial Hub-and-Spoke Topology** (`2D Radial` and `3D View`), Incident Registry, Investigation Workspace, Trigger notification modal, Approval Queue, Durable Timeline + SSE stream, and Health/Audit verification.
-- **Cost & Budget Governance:** Per-incident, monthly, and LLM-call caps backed by atomic SQLite WAL reservations (`BudgetController`), escalating safely when limits are reached.
+AEGIS provides two clearly separated execution paths:
+- **Hosted Prototype (Railway — `AEGIS_EXECUTION_MODE=stdio`):** Runs the deterministic **Python reference pipeline** over `stdio` MCP subprocesses (`Dockerfile`, `start_railway.sh`, `railway.toml`).
+- **Standalone Local TrueForge Integration (`AEGIS_EXECUTION_MODE=trueforge`):** Runs LLM-driven turns locally on **TrueForge `v0.188.0`** (`google-gemini/gemini-3-6-flash`) over three Bearer-authenticated HTTP/SSE MCP servers (`:8791–:8793`). It is **not** currently deployed to Railway.
 
----
+## 4. Key Capabilities
 
-## 4. Architecture Overview
+| Capability | Status | Details |
+|---|---|---|
+| **Multi-Source Evidence Collection** | Live-demonstrated | Logs, metrics, and deployment history via `incident-evidence` MCP (`:8791`) |
+| **Dynamic Specialist Sub-Agents** | Live-demonstrated | Sequential `log-analyst`, `metrics-analyst`, and `deploy-analyst` threads on TrueForge `v0.188.0` |
+| **Deferred Tool Discovery** | Live-demonstrated | `incident-intel` (`preload: false`, `preload_tools: []`) loaded lazily via `list_tools` → `get_tool_info` → `call_tool` (`tool_definitions`: `1,121` tokens) |
+| **Deterministic Guardrails & Fusion** | Unit-tested & live-demonstrated | Temporal onset checks, error-pattern checks, bounded hypothesis ranking (`rank_root_causes`), proposal validation (`validate_proposal`) |
+| **Cryptographic Human Approval** | Unit-tested & live-demonstrated | Mandatory `tool.approval_required` pause, HMAC-SHA256 single-use tokens, strict-mode `action_payload_hash`, `issued_at` skew check (`30s`) |
+| **Simulated Remediation & Verification** | Live-demonstrated | Precondition-checked `apply_fix` (`:8792`) + stateful `verify_fix` (`:8793`) + resolution write-back (`record_incident_resolution`) |
+| **Tamper-Evident Audit & Encryption** | Unit-tested & implemented | AES-256-GCM JSONL envelope encryption, SQLite WAL stores, SHA-256 audit chain (`/api/audit/verify`) |
+
+
+## 5. Multi-Agent Investigation Architecture
+
+- **Orchestrator (`incident-orchestrator`):** Coordinates investigation, synthesizes specialist outputs, invokes deferred `incident-intel` tools, pauses at `apply_fix`, and triggers `verify_fix` after authorized simulated remediation (`config/trueforge/agent_manifest.json`).
+- **Log Analyst (`log-analyst`):** Queries `incident-evidence:search_logs` to extract dominant error patterns, counts, and onset timestamps.
+- **Metrics Analyst (`metrics-analyst`):** Queries `incident-evidence:query_metrics` to identify breached thresholds (e.g. `5xx_rate_pct`, `latency_p99_ms`).
+- **Deployment Analyst (`deploy-analyst`):** Queries `incident-evidence:get_deploy_history` to surface suspect deploys and config changes preceding error onset.
+
+In the Python reference pipeline, equivalent specialist roles run concurrently via `ThreadPoolExecutor` (`agents/`).
+
+## 6. End-to-End Incident-Response Workflow
+
+1. **Alert Intake:** Trigger a synthetic scenario via the web UI, `POST /api/incidents/trigger`, or `python main.py`.
+2. **Evidence Delegation:** Specialist analysts collect logs, metrics, and deployment history.
+3. **Evidence Fusion & Root-Cause Ranking:** Hypotheses are scored and filtered through deterministic onset and pattern checks (`rank_root_causes`).
+4. **Proposal Validation:** `validate_proposal` checks action/target/change consistency and appends a signed record to `validations.jsonl`.
+5. **Mandatory Human Approval Pause:** Execution halts at `AWAITING_HUMAN_APPROVAL` (TrueForge `tool.approval_required` on `apply_fix`).
+6. **Simulated Remediation:** Only after explicit operator approval does the Gateway mint a single-use HMAC-SHA256 token and invoke `apply_fix` (`applied_fixes.jsonl`, `applied_fixes.state.json`).
+7. **Recovery Verification:** `verify_fix` and `query_metrics(post_fix=True)` inspect simulated post-fix telemetry against thresholds.
+8. **Audit & Resolution Write-Back:** Verified recoveries record provenance via `record_incident_resolution` and remain verifiable in the SHA-256 audit chain.
+
+## 7. Architecture Diagram
 
 ```mermaid
 flowchart TD
-    subgraph UI_TIER["Operations Command Center (React + TypeScript)"]
-        UI["Overview (Radial Topology), Incidents, Investigate, Approvals, Health"]
+    UI["React 18 Command Center\n(Overview / Topology3D / Approvals)"] -->|"Same-Origin /api + HttpOnly Cookies + CSRF"| GW["FastAPI Gateway (:8088)\nAuth, Budget, HMAC Signing, Audit Chain"]
+
+    subgraph LocalTF["Standalone Local TrueForge Path (Not on Railway)"]
+        TF["TrueForge v0.188.0 (:8790)\nincident-orchestrator (gemini-3-6-flash)"]
+        LA["log-analyst"]
+        MA["metrics-analyst"]
+        DA["deploy-analyst"]
+        TF -->|"create_sub_agent"| LA
+        TF -->|"create_sub_agent"| MA
+        TF -->|"create_sub_agent"| DA
     end
 
-    subgraph GATEWAY_TIER["FastAPI Gateway (:8088)"]
-        GW["Auth + CSRF, SSE EventBus, Incident Orchestrator, SQLite WAL Stores"]
+    subgraph HostedPy["Hosted Railway Reference Path"]
+        PY["Python Reference Pipeline\nThreadPoolExecutor + Deterministic Guardrails"]
     end
 
-    subgraph AGENT_TIER["Reasoning & Tool Execution"]
-        TF["TrueForge Runtime (:8790)\nTool Approval Gate on apply_fix"]
-        PY["Python Reference Pipeline\nThreadPoolExecutor + Sandbox Guardrails"]
+    subgraph MCP["Loopback Authenticated MCP Servers"]
+        S1["incident-evidence (:8791)\nsearch_logs, query_metrics, get_deploy_history"]
+        S3["incident-intel (:8793)\nDeferred: rank_root_causes, validate_proposal,\nverify_fix, get_runbook, recall/record"]
+        S2["incident-actions (:8792)\napply_fix (HMAC + Single-Use + Preconditions)"]
     end
 
-    subgraph MCP_TIER["Loopback MCP Servers (SSE / stdio)"]
-        S1["incident-evidence :8791\nsearch_logs, query_metrics, get_deploy_history"]
-        S2["incident-actions :8792\napply_fix (Bearer Auth + Preconditions)"]
-        S3["incident-intel :8793\nrecall, runbook, validate_proposal, verify_fix"]
-    end
-
-    UI -->|"Same-Origin /api + HttpOnly Cookies"| GW
     GW --> TF
     GW --> PY
-    TF --> S1
-    TF --> S3
-    TF -->|"After Human Approval"| S2
+    LA --> S1
+    MA --> S1
+    DA --> S1
+    TF -->|"list_tools / get_tool_info / call_tool"| S3
+    TF -->|"Pause at tool.approval_required"| GW
+    GW -->|"After Explicit Human Approval"| S2
     PY --> S1
-    PY --> S2
     PY --> S3
+    PY --> S2
 ```
 
-### Execution Paths: TrueForge Agent vs. Python Reference Pipeline
+## 8. Technology Stack
 
-- **TrueForge Agent Workflow (`AEGIS_EXECUTION_MODE=trueforge`, standalone local runtime):** Runs LLM-driven investigation turns locally on TrueForge `v0.188.0` (`google-gemini/gemini-3-6-flash`) over Bearer-authenticated HTTP/SSE MCP servers (`8791`, `8792`, `8793`), and is **not** deployed on the hosted Railway prototype. Across separate documented sessions (not one single uninterrupted run), 4 of 6 TrueForge capabilities have been demonstrated:
-  - **Tool Approval (demonstrated):** Mandatory `tool.approval_required` pause on `apply_fix`, explicit rejection (`01m9mngxnc8z239vsgya7bn63j`), and separate HMAC-authorized simulated execution (`01m8yhgv1q14eeevkrdwkpbqg6`).
-  - **Sub-Agents (demonstrated in a historical session):** Dynamic `log-analyst`, `metrics-analyst`, and `deploy-analyst` threads completed in the `2026-12-04` `v0.188.0` run (`01m913sanjtwef29x422qc0qba`, which stopped before `apply_fix`).
-  - **Context Engineering (demonstrated through Deferred Tools):** Native `list_tools` → `get_tool_info` → `call_tool` lazy schema loading on `incident-intel` (`01m9mngxnc8z239vsgya7bn63j`, `tool_definitions` constant at `1,121` tokens). Compaction itself has not been demonstrated live.
-  - **MCP Tools & Skills (demonstrated via MCP):** Three authenticated SSE MCP servers (`8791–8793`) and an MCP-served runbook (`SKILL_bad_deploy.md` via `get_runbook`). Native TrueForge `skill`-table registration is **not** implemented/demonstrated (`0` rows).
-  - **Native Memory (not demonstrated):** Disabled (`memory.enabled: false`; `v0.188.0` requires an external Zep provider key).
-  - **Sandboxed Code Execution (not demonstrated):** Disabled (`sandbox.enabled: false`; native local sandboxing is unavailable on Windows `win32`).
-- **Python Reference Pipeline (`AEGIS_EXECUTION_MODE=stdio` / `main.py`, hosted Railway path):** Provides the deterministic investigation and simulated remediation workflow using `ThreadPoolExecutor` analysts, `EvidenceFusion` hypothesis scoring, local subprocess guardrails (`onset_check.py`, `pattern_check.py`), `MemoryStore`, and local `stdio` MCP subprocesses.
-- **Implemented vs. Simulated vs. Verified:** Operator auth/CSRF, HMAC single-use approval tokens, execution-time preconditions, AES-256-GCM envelope encryption, SHA-256 audit chaining, and SQLite WAL persistence are implemented in the codebase. Historical trained ML model artifacts (`models/*.pkl`) have been removed; active root-cause investigation relies on evidence fusion, deterministic guardrails, and LLM-assisted investigation, and the 3D topology dashboard (`Topology3D`) remains an active feature. The latest recorded verification results show `402 passed, 2 skipped, 63 subtests passed` for the backend suite and `25` passing frontend tests. All incident telemetry, logs, metrics, deployment histories, and remediation outcomes remain **simulated**.
-
----
-
-## 5. Technology Stack
-
-- **Backend & Gateway:** Python 3.10+, FastAPI, Uvicorn, Pydantic, Starlette, `sse-starlette`, SQLite (WAL mode)
-- **Agent & Tooling Protocol:** Model Context Protocol (`mcp`), TrueForge (`@truefoundry/trueforge@0.188.0`, `google-gemini/gemini-3-6-flash`)
+- **Backend & Gateway:** Python 3.10+ (verified on 3.14), FastAPI, Uvicorn, Pydantic, Starlette, `sse-starlette`, SQLite (WAL mode)
+- **Agent & Protocol Layer:** Model Context Protocol (`mcp`), TrueForge (`@truefoundry/trueforge@0.188.0`, `google-gemini/gemini-3-6-flash`), `@truefoundry/trueforge-sdk`
 - **Security & Cryptography:** `cryptography` (AES-256-GCM envelope encryption), HMAC-SHA256 approval tokens, PBKDF2-HMAC-SHA256 operator credentials
-- **Frontend:** React 18.3 (`^18.3.1`), TypeScript, Vite 5, Tailwind CSS, Zustand, React Three Fiber / Three.js
+- **Frontend:** React 18.3 (`^18.3.1`), TypeScript, Vite 5, Tailwind CSS, Zustand, React Three Fiber / Three.js (`Topology3D`), Vitest
 - **Optional Acceleration:** Rust ledger/index module (`rust_engine/`)
 
----
+## 9. MCP Server Architecture
 
-## 6. How AEGIS Works
+| Server | File | Port | Auth | Tools |
+|---|---|---:|---|---|
+| `incident-evidence` | `evidence_mcp_server.py` | `8791` | Bearer (`EVIDENCE_MCP_TOKEN`) | `search_logs`, `query_metrics`, `get_deploy_history` |
+| `incident-actions` | `apply_fix_server.py` | `8792` | Bearer (`ACTIONS_MCP_TOKEN`) + HMAC token | `apply_fix` *(approval-gated, simulated)* |
+| `incident-intel` | `incident_intel_server.py` | `8793` | Bearer (`INTEL_MCP_TOKEN`) | `recall_similar_incidents`, `rank_root_causes`, `validate_proposal`, `get_runbook`, `verify_fix`, `record_incident_resolution` |
 
-1. **Alert Ingestion:** An operator triggers a simulated scenario (or submits an alert) via `/api/incidents/trigger` or the CLI (`main.py`).
-2. **Parallel Evidence Collection:** Evidence analysts query logs, metrics, and deployment records concurrently.
-3. **Root-Cause Analysis & Validation:** Hypotheses are scored and filtered through deterministic onset/pattern guardrails, then validated via `validate_proposal` (`validations.jsonl`).
-4. **Human Approval Pause:** The incident enters `AWAITING_HUMAN_APPROVAL`, issuing a canonical action-payload hash and HMAC-signed approval request.
-5. **Simulated Remediation & Verification:** Only after explicit operator approval does `apply_fix` verify execution-time preconditions, consume the single-use approval token, record the synthetic transition (`applied_fixes.jsonl`, `applied_fixes.state.json`), and run `verify_fix` against the simulated outcome state.
+All HTTP/SSE servers enforce constant-time Bearer token validation via `mcp_http_common.py` (`hmac.compare_digest`). Unauthenticated `/sse` probes return `HTTP 401`.
 
-### Simulated Scenarios (`data/incidents/`)
+## 10. Evidence Fusion and Root-Cause Analysis
 
-| Incident ID | Target Service | Scenario | Root Cause | Expected Simulated Action |
-|---|---|---|---|---|
-| `IR-001` | `registration-api` | `db_conn_leak` | Config `CFG-204` reduced DB connection pool capacity | `revert_config` (`CFG-204`) |
-| `IR-002` | `registration-api` | `db_conn_leak_repeat` | Repeat pool exhaustion recalling historical operator constraint | `revert_config` (`CFG-211`) |
-| `IR-003` | `checkout-api` | `bad_deploy` | Defective deployment `DEPLOY-087` causing 5xx errors | `rollback_deploy` (`DEPLOY-087`) |
-| `IR-004` | `notification-service` | `memory_leak` | Progressive heap exhaustion and OOM alerts | `restart_service` |
-| `IR-005` | `checkout-api` | `decoy_deploy` | Code bug in `DEPLOY-092` with decoy config `CFG-218` | `rollback_deploy` (`DEPLOY-092`) |
-| `IR-006` | `registration-api` | `retry_path` | Downstream connection contention / retry storm | `restart_service` (or escalate on reject) |
+- `agents/evidence_fusion.py` correlates log error signatures, metric threshold breaches, and change events preceding onset (`sandbox/onset_check.py`, `sandbox/pattern_check.py`).
+- Known synthetic scenarios produce bounded confidence scores (e.g., `0.98` for `IR-003` / `DEPLOY-087`).
+- When templates or metrics are unavailable, degraded mode applies explicit confidence penalties and labels outputs rather than fabricating certainty.
+- `runbooks/SKILL_*.md` (`SKILL_bad_deploy.md`, `SKILL_db_conn_leak.md`, `SKILL_memory_leak.md`, `SKILL_apache_http_403.md`, `SKILL_ssh_bruteforce.md`) are served deterministically via `incident-intel:get_runbook`.
 
----
+## 11. Human Approval and Remediation Security
 
-## 7. Human Approval Workflow
+- **Server-Side Authority:** Operator decisions go through `POST /api/approvals/{approval_id}/decision` with an authenticated session and CSRF token; the browser never mints approval tokens.
+- **Canonical Payload Binding (`state.py`):** `issue_approval_token` and `verify_approval_token` bind a canonical SHA-256 `action_payload_hash` (mandatory in strict mode: `PRODUCTION_MODE=1` or `ENFORCE_VALIDATION=1`).
+- **Timestamp & Replay Protection:** Tokens reject expired `expires_at`, future `issued_at` beyond `APPROVAL_CLOCK_SKEW_SECONDS` (`30.0s`), and invalid types. `SQLiteApprovalStore` (`storage/approval_store.py`) consumes each `approval_id` atomically (`BEGIN IMMEDIATE`, SQLite WAL).
+- **Precondition Enforcement & Secret Isolation:** `apply_fix_server.py` validates execution preconditions before mutating synthetic state. `start_all.ps1` strips `APPROVAL_SIGNING_SECRET` and all MCP tokens from TrueForge's process environment.
+- **UI Safety:** Both the Investigation Workspace and Approval Queue require an explicit confirmation modal clearly labeled `SIMULATED EXECUTION`.
 
-- **Server-Enforced Authority:** Approval decisions are submitted via `POST /api/approvals/{approval_id}/decision` with an authenticated operator session and CSRF token; the browser never generates approval tokens.
-- **Canonical Payload Binding:** `validate_proposal`, the approval token, and `apply_fix` bind a canonical SHA-256 hash of `(action, target, change_id, environment, config_key, expected_current_value, proposed_value, rollback_params)`.
-- **Single-Use Replay Protection:** `SQLiteApprovalStore` (`consumed_approvals.db`) atomically consumes each `approval_id` before precondition checks and state transitions so failed or already-executed approvals cannot be replayed.
-- **UI Confirmation:** Both the Investigation Workspace and Approval Queue require an explicit confirmation modal displaying incident ID, proposal, target, environment, and `SIMULATED EXECUTION` status.
+## 12. Auditability and Persistence
 
----
+- **Gateway State:** `data/gateway_state.db` (SQLite WAL — incidents, approvals, timeline, reconciliations, SHA-256 hash-chained `audit_chain` verifiable via `/api/audit/verify`).
+- **Ledgers & State Files:** `validations.jsonl`, `applied_fixes.jsonl`, `applied_fixes.state.json`, `mcp_audit.jsonl`, `consumed_approvals.db` (with optional AES-256-GCM envelope encryption via `storage/encrypted_records.py`).
+- **Operator Auth Store:** `data/auth/operator_auth.sqlite3` (HttpOnly `SameSite=Strict` sessions, double-submit CSRF, login rate limiting).
 
-## 8. Security Mechanisms
-
-- **Operator Authentication & Proxy Safety:** HttpOnly `SameSite=Strict` session cookies, double-submit CSRF protection, login rate limiting, canonical `AEGIS_PUBLIC_URL` normalization, and trusted reverse-proxy `X-Forwarded-Proto` handling (`security/operator_auth.py`).
-- **Encryption at Rest:** AES-256-GCM envelope encryption (`storage/encrypted_records.py`, `security/encryption_manager.py`) with enforced key separation (`AEGIS_DATA_ENCRYPTION_KEY != APPROVAL_SIGNING_SECRET`).
-- **Tamper-Evident Audit Chain:** SHA-256 hash-chained gateway audit records verifiable via `/api/audit/verify`.
-- **Sanitization & Tool Auth:** Secret/PII redaction (`security/detectors.py`) and constant-time Bearer token middleware (`mcp_http_common.py`) on HTTP/SSE MCP servers.
-
----
-
-## 9. Installation and Setup
+## 13. Installation and Setup
 
 ### Prerequisites
-- **Python:** $\ge 3.10$
-- **Node.js:** $\ge 20$
-- **TrueForge (optional, for `trueforge` mode):** See [`docs/SETUP_TRUEFORGE.md`](docs/SETUP_TRUEFORGE.md)
+- **Python:** $\ge 3.10$ (tested on Python 3.14)
+- **Node.js:** $\ge 20$ ($\ge 22.14$ for local TrueForge `v0.188.0`)
+- **TrueForge (optional local mode):** See [`docs/SETUP_TRUEFORGE.md`](docs/SETUP_TRUEFORGE.md)
 
-### Setup Steps
 ```powershell
 # 1. Install Python dependencies
 python -m pip install -r requirements.txt
 
-# 2. Install & build frontend dependencies
+# 2. Install & build frontend
 Set-Location frontend
 npm ci
 npm run build
 Set-Location ..
 
-# 3. Configure environment variables
+# 3. Create .env from template (never commit .env)
 Copy-Item .env.example .env
 ```
 
-Set the following required values in `.env` (or in your Railway / host environment):
-- `AEGIS_OPERATOR_USERNAME` and `AEGIS_OPERATOR_PASSWORD` (minimum 14 characters)
-- `AEGIS_DATA_ENCRYPTION_KEY` and `APPROVAL_SIGNING_SECRET` (distinct secrets)
-- `EVIDENCE_MCP_TOKEN`, `ACTIONS_MCP_TOKEN`, `INTEL_MCP_TOKEN`
-- `AEGIS_PUBLIC_URL` (e.g. `https://<your-domain>` in hosted deployments)
+Required environment variables (see `.env.example`): `EVIDENCE_MCP_TOKEN`, `ACTIONS_MCP_TOKEN`, `INTEL_MCP_TOKEN`, `APPROVAL_SIGNING_SECRET`, `AEGIS_OPERATOR_USERNAME`, `AEGIS_OPERATOR_PASSWORD` (14+ chars), plus `AEGIS_DATA_ENCRYPTION_KEY` (32-byte base64) when encryption at rest / production mode is enabled, and `AEGIS_PUBLIC_URL` in HTTPS production deployments.
 
----
+## 14. Running the Application
 
-## 10. Running the Project
-
-### Offline Deterministic CLI Demo (No LLM Quota Required)
-```bash
-python main.py --incident db_conn_leak --demo
-```
-
-### Local Command Center (Gateway + MCP Servers)
 ```powershell
-# Optional: start MCP SSE servers + TrueForge (ports 8790-8793)
+# Offline deterministic CLI demo (no LLM quota required)
+python main.py --incident db_conn_leak --demo
+
+# Optional: start local MCP SSE servers (8791-8793) + TrueForge v0.188.0 (8790)
 powershell -ExecutionPolicy Bypass -File start_all.ps1
 
 # Start FastAPI Gateway (port 8088)
 python -m uvicorn gateway.app:app --host 127.0.0.1 --port 8088
 
-# Optional frontend hot-reload dev server (port 5173 -> proxies /api to 8088)
+# Optional: frontend dev server (port 5173 -> proxies /api to 8088)
 Set-Location frontend
 npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
-### Railway Deployment
-The repository includes [`Dockerfile`](Dockerfile), [`start_railway.sh`](start_railway.sh), and [`railway.toml`](railway.toml) for single-container deployment (building `frontend/dist`, starting loopback MCP SSE servers, and serving Uvicorn with `--proxy-headers` restricted to `FORWARDED_ALLOW_IPS` private ingress CIDRs; healthcheck at `/api/health/live`).
+### Simulated Scenarios (`data/incidents/`)
 
----
+| Incident / Folder | Service | Scenario | Expected Simulated Action |
+|---|---|---|---|
+| `IR-001` (`db_conn_leak`) | `registration-api` | `CFG-204` reduced DB pool capacity | `revert_config` (`CFG-204`) |
+| `IR-002` (`db_conn_leak_repeat`) | `registration-api` | Repeat pool exhaustion with recalled constraint | `revert_config` (`CFG-211`) |
+| `IR-003` (`bad_deploy`) | `checkout-api` | Defective deploy `DEPLOY-087` causing 5xx / NPEs | `rollback_deploy` (`DEPLOY-087`) |
+| `IR-004` (`memory_leak`) | `notification-service` | Progressive heap exhaustion / OOM | `restart_service` |
+| `IR-005` (`decoy_deploy`) | `checkout-api` | Code bug in `DEPLOY-092` with decoy `CFG-218` | `rollback_deploy` (`DEPLOY-092`) |
+| `IR-006` (`retry_path`) | `registration-api` | Downstream contention / retry storm | `restart_service` (or escalate) |
 
-## 11. Testing
+Additional scenario directories in `data/incidents/`: `Apache`, `SSH`, and `stress_test_10k`.
+
+### Hosted Railway Deployment
+[`Dockerfile`](Dockerfile), [`start_railway.sh`](start_railway.sh), and [`railway.toml`](railway.toml) deploy the **Python reference pipeline** and built React frontend as a single container (`/api/health/live`). TrueForge is **not** deployed in this container.
+
+## 15. Testing and Validation
 
 ```powershell
-# Full backend pytest suite
+# Full backend suite
 python -m pytest -q
 
-# Frontend TypeScript check, Vitest suite, and Vite production build
+# Wave 1, TrueForge reliability, MCP security, approval, and validation suites
+python -m pytest -q tests/test_wave1_hardening.py tests/test_trueforge_reliability_248.py tests/test_mcp_security.py tests/test_approval_bridge.py tests/test_validation_enforcement.py
+
+# Frontend checks
 Set-Location frontend
 npx tsc --noEmit
 npm test
 npm run build
 ```
 
----
+**Latest recorded verification results:**
+- Full Python suite (Phase 8.2 baseline): **`402 passed, 2 skipped, 1 warning, 63 subtests passed`** (`exit 0`).
+- Targeted backend suite (clean submission branch): **`35 passed, 2 subtests passed`** (`exit 0`).
+- Frontend (clean submission branch): `tsc --noEmit` **`exit 0`**, Vitest **`26 passed (26)`** across 4 test files, Vite production build **`exit 0`** (`Topology3D` intact).
 
-## 12. Demo Instructions
+## 16. Demonstration Results (Phase 14 Unified Live E2E)
 
-Follow [`docs/DEMO.md`](docs/DEMO.md) for the full stage walkthrough and failure-recovery plan. For a quick UI walkthrough:
-1. Sign in at `/login` with your configured operator account.
-2. Review the **Overview** 3-column radial topology and active incident ticker.
-3. Open **Incidents**, click **Trigger** on a scenario, inspect the popup notification, and click **Inspect & Respond**.
-4. Review evidence, ranked root causes, and rollback plan, then click **Review & Approve** in the confirmation modal to observe simulated remediation and post-fix verification.
+Session **`01m9n22mtw8pb5yntfcgztsz7x`** executed live on **TrueForge `v0.188.0`** with **`google-gemini/gemini-3-6-flash`** for synthetic incident **`IR-003` (`bad_deploy`)**:
 
----
+1. **Three dynamic sub-agents completed sequentially (`done`):**
+   - `log-analyst` (`01m9n23acv2x6x6hz6h1gq6kd0`) → `search_logs` (`23` `NullPointerException`s)
+   - `metrics-analyst` (`01m9n243ktk877cjtwr4n6d0g2`) → `query_metrics` (`5xx_rate_pct` peak **`15.8`**)
+   - `deploy-analyst` (`01m9n26g5fh9a32j7808c81gns`) → `get_deploy_history` (**`DEPLOY-087`**)
+2. **Deferred Tools discovery & invocation (`tool_definitions` constant at `1,121` tokens):**
+   - `list_tools` → `get_tool_info(rank_root_causes)` → `call_tool(rank_root_causes)` (`0.98`, `proceed_to_remediation`) → `get_tool_info(validate_proposal)` → `call_tool(validate_proposal)` (`status: "passed"`).
+3. **Mandatory approval pause & explicit human approval:**
+   - Paused at `tool.approval_required` (`01m9n3cdr6w0qt4s8kjqqty01w`).
+   - After explicit human `APPROVE`, a single-use HMAC-SHA256 token (`APR-IR-003-PROP-IR-003-P14-1`) authorized simulated `rollback_deploy` via Actions MCP (`:8792`) → **`status: "simulated_applied"`**, **`operation_id: 23c9c6e9-4a11-486d-90b1-8bb2164baae5`** (`applied_fixes.jsonl`: `161` → `162`).
+   - TrueForge's paused turn closed out with `user.tool_approval` `deny` (`HTTP 201`) to prevent direct replay.
+4. **Post-remediation verification & persistence (`verify_turn_id: 01m9n3sf55syvw48ak0n4a81q1`):**
+   - `verify_fix` (`01m9n3sw2vtvf34cnybz441zrm`): `5xx_rate_pct` **`0.35`** vs threshold **`2`**, **`verdict: "recovered"`**.
+   - `query_metrics(post_fix=true)` (`01m9n3t95n53vx17t7a23f10gt`): `rolled_back_deploys: ["DEPLOY-087"]`, `anomalies: []`.
+   - `record_incident_resolution` (`01m9n3ttm9tefppmwm0b6tcngv`): `saved: true`, `verification_source: "stateful_synthetic_telemetry"`.
 
-## 13. Team Contributions
+Full evidence package: [`docs/evidence/code-relay-5/`](docs/evidence/code-relay-5/) (see [`phase14_complete_e2e_report.md`](docs/evidence/code-relay-5/phase14_complete_e2e_report.md), [`final_capability_matrix.md`](docs/evidence/code-relay-5/final_capability_matrix.md), and [`evidence_manifest.sha256`](docs/evidence/code-relay-5/evidence_manifest.sha256)).
 
-**Team Crusaders** — Code Relay 5.0 (IIT Bhubaneswar):
+## 17. Known Limitations
+
+1. **Synthetic Data & Simulated Remediation Only:** No real cloud or production infrastructure is queried or modified.
+2. **Not Production-Ready:** Single-node SQLite/JSONL state, single-operator auth, and local loopback MCP servers are prototype-tier controls.
+3. **Native TrueForge Memory & Sandbox:** Native TrueForge memory requires an external Zep provider key (`memory.enabled: false`); native local sandboxing is unavailable on Windows (`win32`, `sandbox.enabled: false`).
+4. **Native TrueForge Skill Registration:** TrueForge's native `skill` table has `0` rows; `runbooks/SKILL_*.md` are served through `incident-intel:get_runbook`.
+5. **LLM Rate Limits & Timeouts:** Free-tier Gemini `5 RPM` and occasional upstream timeouts require sequential sub-agent execution and pacing.
+6. **Compaction Not Exercised Live:** Deferred Tools (`list_tools` / `get_tool_info` / `call_tool`) are live-demonstrated; `compaction` has not been triggered live in archived logs.
+
+## 18. Future Roadmap
+
+- Containerized Linux deployment for native TrueForge sandboxing and `SKILL.md` registration.
+- Distributed Postgres/Redis state and replay locking for multi-replica Gateways.
+- Read-only integrations with live observability tools (Prometheus, Loki/OpenTelemetry, GitHub Releases).
+- Secret rotation automation and RBAC/SSO operator identity.
+- Modular refactoring of `gateway/app.py` and `gateway/services/trueforge_adapter.py`.
+
+## 19. Team CRUSADERS
+
+**Code Relay 5.0 — IIT Bhubaneswar**
 - **Akhil Jonnada:** Team Lead, Backend & AI Agent Architecture
 - **Rohit:** Data Engineering & Frontend
 - **Hassini:** AI/ML
@@ -216,19 +261,9 @@ Follow [`docs/DEMO.md`](docs/DEMO.md) for the full stage walkthrough and failure
 
 ---
 
-## 14. Current Limitations
-
-1. **Simulated Environment Only:** All telemetry, state transitions, and recovery checks operate on synthetic incident data; no real production infrastructure is modified.
-2. **Loopback MCP Binding:** MCP servers bind to `127.0.0.1` inside the host/container and are not designed for direct public exposure.
-3. **Process-Local SSE Replay:** The gateway `EventBus` replay buffer (`500` events) is process-local in memory (durable timeline events are persisted in SQLite).
-4. **TrueForge Windows Sandbox & Quota Limits:** TrueForge native local sandboxing is unavailable on Windows (`win32`), and live TrueForge turns depend on upstream Gemini API availability/quotas.
-5. **Single-Container Persistence on Ephemeral Hosts:** Hosted deployments (such as Railway) require a persistent volume for SQLite WAL databases and JSONL ledgers to survive container restarts.
-
----
-
 ## Additional Documentation
 
-- **[API Reference](docs/API_REFERENCE.md)**
+- **[TrueForge Setup Guide](docs/SETUP_TRUEFORGE.md)** | **[Demo Guide](docs/DEMO.md)** | **[API Reference](docs/API_REFERENCE.md)**
 - **[System Architecture](docs/architecture/SYSTEM_ARCHITECTURE.md)** | **[Security Architecture](docs/architecture/SECURITY_ARCHITECTURE.md)** | **[Database Design](docs/architecture/DATABASE_DESIGN.md)**
 - **[Operator Authentication](docs/OPERATOR_AUTHENTICATION.md)** | **[Backup & Recovery Runbook](docs/BACKUP_AND_RECOVERY_RUNBOOK.md)**
-- **[Claims Register](docs/CLAIMS.md)** | **[Evidence Directory](docs/evidence/README.md)** | **[Rust Engine Docs](docs/rust-engine/RUST_ENGINE_INTEGRATION.md)**
+- **[Claims Register](docs/CLAIMS.md)** | **[Code Relay 5.0 Evidence](docs/evidence/code-relay-5/)**
