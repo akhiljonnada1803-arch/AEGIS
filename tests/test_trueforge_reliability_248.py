@@ -75,16 +75,23 @@ class TestTrueForgeReliability248(unittest.TestCase):
             )
             self.assertFalse(res.get("saved"))
 
-    def test_manifest_preloads_incident_intel_and_preserves_approval_gate(self) -> None:
-        """Manifest must preload essential incident-intel tools and keep apply_fix approval gate."""
+    def test_manifest_defers_incident_intel_and_preserves_approval_gate(self) -> None:
+        """Manifest must defer incident-intel for Context Engineering and keep apply_fix approval gate."""
         manifest_path = Path(__file__).resolve().parents[1] / "config" / "trueforge" / "agent_manifest.json"
         data = json.loads(manifest_path.read_text(encoding="utf-8"))
         manifest = data["manifest"]
         servers = {s["name"]: s for s in manifest["mcp_servers"]}
 
-        self.assertIn("incident-intel", servers)
+        self.assertEqual(data.get("name"), "incident-orchestrator")
+        self.assertEqual(
+            set(servers.keys()),
+            {"incident-evidence", "incident-intel", "incident-actions"},
+        )
+        self.assertTrue(manifest["config"]["dynamic_sub_agents"]["enabled"])
+
         intel = servers["incident-intel"]
-        self.assertTrue(intel.get("preload"), "incident-intel should preload to avoid broken deferred-tools calls")
+        self.assertIs(intel.get("preload"), False, "incident-intel must defer tools for TrueForge Deferred Tools")
+        self.assertEqual(intel.get("preload_tools"), [], "incident-intel preload_tools must be empty when deferred")
         for tool in (
             "recall_similar_incidents",
             "rank_root_causes",
