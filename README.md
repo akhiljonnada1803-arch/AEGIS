@@ -65,16 +65,22 @@ flowchart TD
 
 ### Execution Paths: TrueForge Agent vs. Python Reference Pipeline
 
-- **TrueForge Agent Workflow (`AEGIS_EXECUTION_MODE=trueforge`):** Runs autonomous LLM-driven investigation turns (`google-gemini/gemini-3-1-flash-lite`) over Bearer-authenticated HTTP/SSE MCP servers (`8791`, `8792`, `8793`), calling `validate_proposal` and pausing at TrueForge's native `apply_fix` tool approval gate. Only the capabilities exercised in those tool turns (`Tool Approval Gate` and `MCP Tools`) are demonstrated through TrueForge; TrueForge native agent memory is disabled and native local sandboxing is unavailable on Windows (`win32`).
-- **Python Reference Pipeline (`AEGIS_EXECUTION_MODE=stdio` / `main.py`):** Provides the deterministic investigation and remediation workflow using `ThreadPoolExecutor` analysts, `EvidenceFusion` hypothesis scoring, local subprocess guardrails (`onset_check.py`, `pattern_check.py`), `MemoryStore`, and local `stdio` MCP subprocesses.
-- **Implemented vs. Simulated vs. Verified:** Operator auth/CSRF, HMAC single-use approval tokens, execution-time preconditions, AES-256-GCM envelope encryption, SHA-256 audit chaining, and SQLite WAL persistence are implemented in the codebase. Historical trained ML model artifacts (`models/*.pkl`) have been removed; active root-cause investigation relies on evidence fusion, deterministic guardrails, and LLM-assisted investigation, and the 3D topology dashboard (`Topology3D`) remains an active feature. The current automated test suites pass (`393` backend tests and `25` frontend tests). All incident telemetry, logs, metrics, deployment histories, and remediation outcomes remain **simulated**.
+- **TrueForge Agent Workflow (`AEGIS_EXECUTION_MODE=trueforge`, standalone local runtime):** Runs LLM-driven investigation turns locally on TrueForge `v0.188.0` (`google-gemini/gemini-3-6-flash`) over Bearer-authenticated HTTP/SSE MCP servers (`8791`, `8792`, `8793`), and is **not** deployed on the hosted Railway prototype. Across separate documented sessions (not one single uninterrupted run), 4 of 6 TrueForge capabilities have been demonstrated:
+  - **Tool Approval (demonstrated):** Mandatory `tool.approval_required` pause on `apply_fix`, explicit rejection (`01m9mngxnc8z239vsgya7bn63j`), and separate HMAC-authorized simulated execution (`01m8yhgv1q14eeevkrdwkpbqg6`).
+  - **Sub-Agents (demonstrated in a historical session):** Dynamic `log-analyst`, `metrics-analyst`, and `deploy-analyst` threads completed in the `2026-12-04` `v0.188.0` run (`01m913sanjtwef29x422qc0qba`, which stopped before `apply_fix`).
+  - **Context Engineering (demonstrated through Deferred Tools):** Native `list_tools` → `get_tool_info` → `call_tool` lazy schema loading on `incident-intel` (`01m9mngxnc8z239vsgya7bn63j`, `tool_definitions` constant at `1,121` tokens). Compaction itself has not been demonstrated live.
+  - **MCP Tools & Skills (demonstrated via MCP):** Three authenticated SSE MCP servers (`8791–8793`) and an MCP-served runbook (`SKILL_bad_deploy.md` via `get_runbook`). Native TrueForge `skill`-table registration is **not** implemented/demonstrated (`0` rows).
+  - **Native Memory (not demonstrated):** Disabled (`memory.enabled: false`; `v0.188.0` requires an external Zep provider key).
+  - **Sandboxed Code Execution (not demonstrated):** Disabled (`sandbox.enabled: false`; native local sandboxing is unavailable on Windows `win32`).
+- **Python Reference Pipeline (`AEGIS_EXECUTION_MODE=stdio` / `main.py`, hosted Railway path):** Provides the deterministic investigation and simulated remediation workflow using `ThreadPoolExecutor` analysts, `EvidenceFusion` hypothesis scoring, local subprocess guardrails (`onset_check.py`, `pattern_check.py`), `MemoryStore`, and local `stdio` MCP subprocesses.
+- **Implemented vs. Simulated vs. Verified:** Operator auth/CSRF, HMAC single-use approval tokens, execution-time preconditions, AES-256-GCM envelope encryption, SHA-256 audit chaining, and SQLite WAL persistence are implemented in the codebase. Historical trained ML model artifacts (`models/*.pkl`) have been removed; active root-cause investigation relies on evidence fusion, deterministic guardrails, and LLM-assisted investigation, and the 3D topology dashboard (`Topology3D`) remains an active feature. The latest recorded verification results show `402 passed, 2 skipped, 63 subtests passed` for the backend suite and `25` passing frontend tests. All incident telemetry, logs, metrics, deployment histories, and remediation outcomes remain **simulated**.
 
 ---
 
 ## 5. Technology Stack
 
 - **Backend & Gateway:** Python 3.10+, FastAPI, Uvicorn, Pydantic, Starlette, `sse-starlette`, SQLite (WAL mode)
-- **Agent & Tooling Protocol:** Model Context Protocol (`mcp`), TrueForge (`@truefoundry/trueforge`, `google-gemini/gemini-3-1-flash-lite`)
+- **Agent & Tooling Protocol:** Model Context Protocol (`mcp`), TrueForge (`@truefoundry/trueforge@0.188.0`, `google-gemini/gemini-3-6-flash`)
 - **Security & Cryptography:** `cryptography` (AES-256-GCM envelope encryption), HMAC-SHA256 approval tokens, PBKDF2-HMAC-SHA256 operator credentials
 - **Frontend:** React 18.3 (`^18.3.1`), TypeScript, Vite 5, Tailwind CSS, Zustand, React Three Fiber / Three.js
 - **Optional Acceleration:** Rust ledger/index module (`rust_engine/`)

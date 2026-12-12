@@ -4,8 +4,13 @@
 
 # Local state ledgers and caches
 applied_fixes.jsonl
+applied_fixes.jsonl.lock
+applied_fixes.state.json
+applied_fixes.state.json.lock
 validations.jsonl
+validations.jsonl.lock
 mcp_audit.jsonl
+mcp_audit.jsonl.lock
 consumed_approvals.db*
 *.approvals.db*
 *.budget.db*

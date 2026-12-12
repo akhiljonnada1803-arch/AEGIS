@@ -167,7 +167,7 @@ if ($tfOnline) {
     Remove-Item Env:EVIDENCE_MCP_TOKEN, Env:ACTIONS_MCP_TOKEN, Env:INTEL_MCP_TOKEN, Env:APPROVAL_SIGNING_SECRET -ErrorAction SilentlyContinue
     $tfProc = $null
     try {
-        $tfProc = Start-Process -FilePath $npxCmd -ArgumentList "--yes", "@truefoundry/trueforge" -NoNewWindow -PassThru
+        $tfProc = Start-Process -FilePath $npxCmd -ArgumentList "--yes", "@truefoundry/trueforge@0.188.0" -NoNewWindow -PassThru
     } finally {
         if ($savedEv) { $env:EVIDENCE_MCP_TOKEN = $savedEv }
         if ($savedAct) { $env:ACTIONS_MCP_TOKEN = $savedAct }

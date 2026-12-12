@@ -20,7 +20,6 @@ def validate_transport_config(
     env_mode: Optional[str] = None,
     tls_cert_path: Optional[str] = None,
     tls_key_path: Optional[str] = None,
-    allow_internal_loopback: Optional[bool] = None,
 ) -> str:
     """Validates endpoint URL and TLS configuration; fails closed on insecure production transport."""
     mode = (env_mode or os.environ.get("AEGIS_ENV", "development")).strip().lower()
@@ -29,13 +28,6 @@ def validate_transport_config(
     host = (parsed.hostname or "").lower()
 
     if mode == "production":
-        loopback_flag = (
-            os.environ.get("AEGIS_ALLOW_LOOPBACK_INTERNAL_HTTP", "").strip() == "1"
-            if allow_internal_loopback is None
-            else bool(allow_internal_loopback)
-        )
-        if scheme == "http" and loopback_flag and host in _LOOPBACK_HOSTS:
-            return "prod_loopback_http"
         if scheme != "https":
             raise TransportSecurityError(
                 f"Production mode rejects insecure '{scheme or 'unknown'}' transport for '{url}'. HTTPS (TLS 1.2+) is required."
