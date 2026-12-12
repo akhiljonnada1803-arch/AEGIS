@@ -13,7 +13,7 @@ import json
 import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
-from state import issue_approval_token
+from state import build_canonical_action_payload, compute_action_payload_hash, issue_approval_token
 
 
 def verify_and_bridge_trueforge_approval(
@@ -87,12 +87,20 @@ def verify_and_bridge_trueforge_approval(
             f"Bridge rejected: TrueForge approval status for toolCallId '{matched_tool_call_id}' is '{decision_status or 'missing'}', not 'allow'.",
         )
 
+    action_payload_hash = compute_action_payload_hash(
+        build_canonical_action_payload(
+            action=act_w,
+            target=tgt_w,
+            change_id=cid_w,
+        )
+    )
     token = issue_approval_token(
         incident_id=inc_w,
         proposal_id=prop_w,
         action=act_w,
         target_service=tgt_w,
         change_id=cid_w,
+        action_payload_hash=action_payload_hash,
         decision="APPROVED",
         approver=approver,
         ttl_seconds=ttl_seconds,

@@ -177,25 +177,26 @@ def apply_fix(
             bool(rollback_params),
         ]
     )
-    caller_payload_hash = ""
-    if has_explicit_payload:
-        caller_payload = build_canonical_action_payload(
-            action=act_s,
-            target=tgt_s,
-            change_id=cid_s,
-            environment=env_s,
-            config_key=key_s,
-            expected_current_value=expected_current_value,
-            proposed_value=proposed_value,
-            rollback_params=rollback_params,
-        )
-        caller_payload_hash = compute_action_payload_hash(caller_payload)
-        if explicit_hash and not hmac.compare_digest(explicit_hash, caller_payload_hash):
-            return {
-                "status": "rejected",
-                "reason": "Payload integrity failed: provided action_payload_hash does not match action parameters.",
-            }
-    eff_payload_hash = caller_payload_hash or explicit_hash
+    caller_payload = build_canonical_action_payload(
+        action=act_s,
+        target=tgt_s,
+        change_id=cid_s,
+        environment=env_s,
+        config_key=key_s,
+        expected_current_value=expected_current_value,
+        proposed_value=proposed_value,
+        rollback_params=rollback_params,
+    )
+    caller_payload_hash = compute_action_payload_hash(caller_payload)
+    if explicit_hash and not hmac.compare_digest(explicit_hash, caller_payload_hash):
+        return {
+            "status": "rejected",
+            "reason": "Payload integrity failed: provided action_payload_hash does not match action parameters.",
+        }
+    # For validation-record comparison, only enforce hash match when caller supplied explicit payload fields
+    # (otherwise revert_config records enriched server-side parameters); for approval tokens, always bind a hash.
+    eff_payload_hash = (caller_payload_hash if has_explicit_payload else explicit_hash)
+    approval_payload_hash = caller_payload_hash
 
     enforce_val, enforce_appr, policy_err = resolve_enforcement_policy()
     if policy_err:
@@ -343,7 +344,7 @@ def apply_fix(
             expected_action=act_s,
             expected_target=tgt_s,
             expected_change_id=cid_s,
-            expected_action_payload_hash=eff_payload_hash,
+            expected_action_payload_hash=approval_payload_hash,
         )
         if not ok_appr:
             return {"status": "rejected", "reason": appr_err}

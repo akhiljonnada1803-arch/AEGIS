@@ -1,6 +1,10 @@
 # TrueForge Agent Platform Setup & Reproducibility Guide
 
-This guide details the exact steps and commands required to set up the **TrueForge Agent Platform** (`@truefoundry/trueforge`) and reproduce the AEGIS live agent environment on local loopback.
+This guide details the exact steps and commands required to set up the **TrueForge Agent Platform** (`@truefoundry/trueforge@0.188.0`) and reproduce the AEGIS live agent environment on local loopback.
+
+> **Deployment Boundary:**
+> - **Hosted AEGIS Prototype (Railway):** Runs the deterministic **Python reference pipeline** using synthetic incident data and simulated remediation (`Dockerfile`, `start_railway.sh`, `railway.toml`).
+> - **Standalone TrueForge Integration (This Guide):** Local development/demo runtime (`v0.188.0`) with separate Bearer-authenticated MCP servers (`:8791–:8793`) and independent configuration. It is **not** currently deployed to Railway and is **not** part of the hosted prototype execution path.
 
 ---
 
@@ -19,7 +23,7 @@ This guide details the exact steps and commands required to set up the **TrueFor
 
 ## 2. Gemini API Key Configuration
 
-The TrueForge cloud orchestrator uses `google-gemini/gemini-3-1-flash-lite`.
+The verified TrueForge cloud orchestrator model is `google-gemini/gemini-3-6-flash` (see `config/trueforge/agent_manifest.json`).
 
 ### Option A: Via TrueForge UI (Recommended)
 1. Open the TrueForge UI in your browser: `http://127.0.0.1:8790`.

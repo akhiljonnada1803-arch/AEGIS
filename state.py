@@ -40,6 +40,8 @@ SERVICE_ALLOWED_ACTIONS: Dict[str, set[str]] = {
 }
 
 _EPHEMERAL_APPROVAL_SECRET = secrets.token_hex(32)
+# Permitted forward clock skew when validating approval token issued_at timestamps.
+APPROVAL_CLOCK_SKEW_SECONDS = 30.0
 
 
 def resolve_production_mode(env: Optional[Dict[str, str]] = None) -> Tuple[bool, Optional[str]]:
@@ -149,8 +151,15 @@ def issue_approval_token(
         "expires_at": now + ttl_seconds,
     }
     ap_hash = (action_payload_hash or "").strip()
-    if ap_hash:
-        payload["action_payload_hash"] = ap_hash
+    if not ap_hash:
+        ap_hash = compute_action_payload_hash(
+            build_canonical_action_payload(
+                action=action,
+                target=target_service,
+                change_id=change_id,
+            )
+        )
+    payload["action_payload_hash"] = ap_hash
     raw_json = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     b64_payload = base64.urlsafe_b64encode(raw_json).decode("ascii").rstrip("=")
     sig = hmac.new(
@@ -197,8 +206,15 @@ def verify_approval_token(
     if payload.get("decision") != "APPROVED":
         return False, payload, f"Approval enforcement failed: decision is '{payload.get('decision')}', not APPROVED."
 
+    now = time.time()
+    issued_at = payload.get("issued_at")
+    if not isinstance(issued_at, (int, float)) or isinstance(issued_at, bool):
+        return False, payload, "Approval enforcement failed: invalid approval_token issued_at."
+    if issued_at > now + APPROVAL_CLOCK_SKEW_SECONDS:
+        return False, payload, "Approval enforcement failed: approval_token issued_at is in the future."
+
     exp = payload.get("expires_at", 0)
-    if not isinstance(exp, (int, float)) or time.time() > exp:
+    if not isinstance(exp, (int, float)) or isinstance(exp, bool) or now > exp:
         return False, payload, "Approval enforcement failed: approval_token has expired."
 
     if not payload.get("approval_id"):
@@ -220,6 +236,16 @@ def verify_approval_token(
 
     tok_hash = str(payload.get("action_payload_hash") or "").strip()
     exp_hash = (expected_action_payload_hash or "").strip()
+    strict_payload_hash = False
+    try:
+        strict_payload_hash = is_production_mode() or os.environ.get("ENFORCE_VALIDATION", "").strip() == "1"
+    except RuntimeError as mode_err:
+        return False, payload, f"Approval enforcement failed: {mode_err}"
+    if strict_payload_hash and (not tok_hash or not exp_hash):
+        return False, payload, (
+            "Approval enforcement failed: action_payload_hash is required in strict mode "
+            "(missing token or expected hash)."
+        )
     if tok_hash or exp_hash:
         if not tok_hash or not exp_hash or not hmac.compare_digest(tok_hash, exp_hash):
             return False, payload, (
